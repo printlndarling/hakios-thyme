@@ -13,7 +13,8 @@
 
 #define AFC_FILE_LIMIT (16u * 1024u * 1024u)
 #define AFC_WRITE_BUDGET (32u * 1024u * 1024u)
-#define AFC_REPLY_MAX (16u * 1024u)
+#define AFC_METADATA_MAX (16u * 1024u)
+#define AFC_READ_MAX (4u * 1024u * 1024u)
 #define AFC_PATH_MAX 1024u
 
 enum {
@@ -359,11 +360,24 @@ file_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_
 }
 
 size_t
+afc_reply_capacity(const uint8_t *request, size_t length)
+{
+	if (length == AFC_HEADER_SIZE + 16 && read64(request + 32) == AFC_READ &&
+	    read64(request + 16) == length) {
+		uint64_t wanted = read64(request + AFC_HEADER_SIZE + 8);
+		if (wanted > AFC_READ_MAX) wanted = AFC_READ_MAX;
+		return AFC_HEADER_SIZE + (wanted < 8 ? 8 : (size_t)wanted);
+	}
+	return AFC_METADATA_MAX;
+}
+
+size_t
 afc_ram_reply(struct afc_ram *afc, const uint8_t *request, size_t length, uint8_t *output, size_t capacity)
 {
 	if (afc->root < 0 || length < AFC_HEADER_SIZE || length != afc_request_size(request) ||
 	    capacity < AFC_HEADER_SIZE + 8) return 0;
-	if (capacity > AFC_REPLY_MAX) capacity = AFC_REPLY_MAX;
+	size_t limit = afc_reply_capacity(request, length);
+	if (capacity > limit) capacity = limit;
 	uint64_t operation = read64(request + 32);
 	const uint8_t *data = request + AFC_HEADER_SIZE;
 	size_t size = length - AFC_HEADER_SIZE, written = 0;

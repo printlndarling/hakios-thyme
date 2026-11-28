@@ -26,7 +26,7 @@ struct mux_connection {
 	uint16_t peer_port, local_port;
 	uint32_t response_offers, peer_next, device_next, id, transaction;
 	unsigned request_length, response_length, response_offset;
-	bool tls_stream, start_tls, new_service, abort_response;
+	bool tls_stream, start_tls, new_service, abort_response, continue_response;
 	uint8_t request[THYME_LOCKDOWN_MESSAGE_MAX];
 	uint8_t response[THYME_LOCKDOWN_MESSAGE_MAX];
 };
@@ -80,6 +80,7 @@ close_stream(struct mux_connection *connection)
 	connection->response_offers = 0;
 	connection->request_length = connection->response_length = connection->response_offset = 0;
 	connection->tls_stream = connection->start_tls = connection->new_service = connection->abort_response = false;
+	connection->continue_response = false;
 	if (pending == connection) {
 		pending = NULL;
 		request_read = response_ready = false;
@@ -150,7 +151,7 @@ thyme_usbmux_submit(const struct thyme_lockdown_message *message, unsigned lengt
 	struct mux_connection *connection = pending;
 	const uint32_t service_offers = THYME_LOCKDOWN_OFFER_DIAGNOSTICS | THYME_LOCKDOWN_OFFER_AFC |
 	    THYME_LOCKDOWN_OFFER_INSTALLATION;
-	const uint32_t controls = THYME_LOCKDOWN_START_TLS | service_offers | THYME_LOCKDOWN_ABORT;
+	const uint32_t controls = THYME_LOCKDOWN_START_TLS | service_offers | THYME_LOCKDOWN_ABORT | THYME_LOCKDOWN_MORE;
 	uint32_t action = message->transaction & controls;
 	if (!connection || !request_read || response_ready || length > sizeof(connection->response) ||
 	    (message->transaction & ~controls) != connection->transaction || message->connection != connection->id) {
@@ -162,8 +163,10 @@ thyme_usbmux_submit(const struct thyme_lockdown_message *message, unsigned lengt
 		return true;
 	}
 	if (connection->tls_stream) {
-		if (action && ((!length || connection->local_port != THYME_LOCKDOWN_PORT) ||
-		    (action & ~service_offers))) {
+		if (action == THYME_LOCKDOWN_MORE) {
+			if (!length) return false;
+		} else if ((action && (!length || connection->local_port != THYME_LOCKDOWN_PORT ||
+		    (action & ~service_offers))) || (!length && (connection->transaction & THYME_LOCKDOWN_CONTINUE))) {
 			return false;
 		}
 	} else if ((action && action != THYME_LOCKDOWN_START_TLS) ||
@@ -174,6 +177,7 @@ thyme_usbmux_submit(const struct thyme_lockdown_message *message, unsigned lengt
 	connection->response_length = length;
 	response_ready = true;
 	connection->start_tls = action == THYME_LOCKDOWN_START_TLS;
+	connection->continue_response = action == THYME_LOCKDOWN_MORE;
 	connection->response_offers = action & service_offers;
 	return true;
 }
@@ -215,7 +219,7 @@ send_response_segment(struct mux_connection *connection, uint8_t *reply)
 	unsigned size = remaining > MUX_SEGMENT_MAX ? MUX_SEGMENT_MAX : remaining;
 	bool last = size == remaining;
 	int length = tcp_reply(reply, connection->local_port, connection->peer_port, connection->device_next,
-	    connection->peer_next, last ? TCP_ACK | TCP_PSH : TCP_ACK,
+	    connection->peer_next, last && !connection->continue_response ? TCP_ACK | TCP_PSH : TCP_ACK,
 	    connection->response + connection->response_offset, size);
 	connection->device_next += size;
 	connection->response_offset += size;
@@ -309,6 +313,15 @@ open_stream(uint16_t source, uint16_t dest, uint32_t seq, uint8_t *reply)
 	return tcp_reply(reply, dest, source, 0, seq + 1, TCP_RST | TCP_ACK, NULL, 0);
 }
 
+static void
+request_daemon(struct mux_connection *connection, uint32_t flags)
+{
+	next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_CONTINUE - 1);
+	connection->transaction = next_transaction | flags | type_for_port(connection->local_port) |
+	    (connection->tls_stream ? THYME_LOCKDOWN_TLS_RECORD : 0);
+	pending = connection;
+}
+
 static int
 tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 {
@@ -337,6 +350,16 @@ tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 	if (connection->response_length) {
 		return flags == TCP_ACK && size == 0 ? send_response_segment(connection, reply) : -1;
 	}
+	if (connection->continue_response) {
+		if (flags == TCP_ACK && size == 0) {
+			request_daemon(connection, THYME_LOCKDOWN_CONTINUE);
+			return 0;
+		}
+		int response = tcp_reply(reply, dest, source, connection->device_next, connection->peer_next,
+		    TCP_RST | TCP_ACK, NULL, 0);
+		close_stream(connection);
+		return response;
+	}
 	if ((flags & ~TCP_PSH) != TCP_ACK) return -1;
 	if (size == 0) return 0;
 	connection->peer_next += size;
@@ -358,13 +381,8 @@ tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 				return tcp_reply(reply, dest, source, connection->device_next,
 				    connection->peer_next, TCP_ACK, NULL, 0);
 			}
-			next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_OFFER_INSTALLATION - 1);
-			connection->transaction = next_transaction |
-			    (connection->tls_stream ? THYME_LOCKDOWN_TLS_RECORD : 0) |
-			    type_for_port(dest) |
-			    (connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
+			request_daemon(connection, connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
 			connection->new_service = false;
-			pending = connection;
 			return 0;
 		}
 	}

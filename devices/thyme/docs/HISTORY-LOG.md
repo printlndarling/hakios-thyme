@@ -1,5 +1,30 @@
 ## Chronological Verification Logs & Evidence
 
+## Multi-megabyte authenticated USB replies on thyme (2026-11-29)
+
+- The 405 s guarded run used kernel `63a1e662c133`, companion
+  `6541b58cdc0a` and Lockdown daemon `031145d8b682`. Each kernel connection
+  retained its 32 KiB reply buffer. The bridge yielded between
+  batches and the daemon rechecked the pairing before each continuation.
+- In two runs the unmodified libimobiledevice AFC API requested a file
+  slightly larger than 4 MiB. A single reply returned 4,194,304 bytes in
+  21.45 s and 20.49 s, each with the expected SHA-256. A second read
+  returned the remaining 123 bytes and a third confirmed EOF. Both
+  fixtures were removed from the RAM volume.
+- Independent encrypted Lockdown and diagnostic requests completed
+  before each file read returned. The follow-up original
+  ideviceinstaller matched the registered paths of all 176 apps.
+- The sanitized wire replay covered a reply larger than 4 MiB,
+  interleaving, stale acknowledgements, a continuation timeout and
+  rejection of a stale daemon write. The host bridge and HDB tests passed.
+- The guard returned to Android. The complete logdump partition SHA-256
+  matched before and after the run.
+- Evidence is in `out/thyme-boot/usb-stream.iejmKFZO/`.
+  `stream.log` SHA-256
+  `48eeb63004dd4901a33c296b64f2a94ee73cab0c6f4f9ab35df84c3de54c060f`.
+  `stream-regression.log` SHA-256
+  `e99d15a634b602207860a92ded879e01c85180ed931eb03aa96381aef3782451`.
+
 ## Read-only application inventory over USB on thyme (2026-11-29)
 
 - The final 345 s guarded run used kernel `0ad505ad67e7`, companion

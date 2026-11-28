@@ -284,7 +284,7 @@ public static class ThymeUsbLoopback
     {
         public int Source, Port;
         public uint Seq = 0x01234567, Ack;
-        public bool Tls;
+        public bool Tls, Reading;
     }
 
     private static void SendTcp(IntPtr handle, TcpStream stream, byte flags,
@@ -308,7 +308,7 @@ public static class ThymeUsbLoopback
             request[0] >= 20 && request[0] <= 23 && request[1] == 3 && request[2] <= 3 &&
             (request[3] * 256 + request[4]) == request.Length - 5 :
             request.Length > 4 && request.Length <= LockdownMessageMax && Read32(request, 0) == request.Length - 4;
-        if (!framed) throw new IOException("Invalid Lockdown request frame");
+        if (!framed || stream.Reading) throw new IOException("Invalid Lockdown request frame or stream state");
         byte[] reply = null;
         for (int offset = 0; offset < request.Length;)
         {
@@ -326,6 +326,11 @@ public static class ThymeUsbLoopback
         if (stream.Tls && reply.Length == 28 && reply[21] == 0x10 &&
             Read32(reply, 12) == stream.Ack && Read32(reply, 16) == stream.Seq)
             return "empty";
+        return ReadResponse(handle, packet, stream, reply);
+    }
+
+    private static string ReadResponse(IntPtr handle, int packet, TcpStream stream, byte[] reply)
+    {
         using (var response = new MemoryStream())
         {
             while (true)
@@ -339,9 +344,16 @@ public static class ThymeUsbLoopback
                 stream.Ack = unchecked(stream.Ack + (uint)size);
                 if (reply[21] == 0x18) break;
                 if (reply[21] != 0x10) throw new IOException("Incomplete Lockdown response");
+                // Keep another maximum-size segment within the bridge's response limit.
+                if (stream.Tls && response.Length > LockdownMessageMax - 480)
+                {
+                    stream.Reading = true;
+                    return "more " + Convert.ToBase64String(response.ToArray());
+                }
                 SendTcp(handle, stream, 0x10);
                 reply = ReceiveTcp(handle, packet, stream);
             }
+            stream.Reading = false;
             byte[] bytes = response.ToArray();
             if (!stream.Tls && (bytes.Length <= 4 || Read32(bytes, 0) != bytes.Length - 4))
                 throw new IOException("Invalid Lockdown response length");
@@ -406,6 +418,13 @@ public static class ThymeUsbLoopback
                 else if (fields[0] == "D" && fields.Length == 3 && selected != null)
                 {
                     string result = Exchange(handle, packet, selected, Convert.FromBase64String(fields[2]));
+                    if (result == "reset") streams.Remove(number);
+                    Console.WriteLine(result);
+                }
+                else if (fields[0] == "R" && fields.Length == 2 && selected != null && selected.Reading)
+                {
+                    SendTcp(handle, selected, 0x10);
+                    string result = ReadResponse(handle, packet, selected, ReceiveTcp(handle, packet, selected));
                     if (result == "reset") streams.Remove(number);
                     Console.WriteLine(result);
                 }

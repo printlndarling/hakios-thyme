@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <resolv.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
 #include <time.h>
@@ -415,7 +416,10 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 		return 0;
 	}
 	uint32_t publish_offers = 0;
-	bool keep = lockdown_tls_receive(tls, message->data, length);
+	bool continuing = (message->transaction & THYME_LOCKDOWN_CONTINUE) != 0;
+	bool keep = continuing ? length == 0 && tls->connection && SSL_is_init_finished(tls->connection) :
+	    lockdown_tls_receive(tls, message->data, length);
+	bool deferred = false;
 	if (keep && SSL_is_init_finished(tls->connection)) {
 		struct lockdown_certificates certs;
 		keep = lockdown_pair_authorized(pairing, NULL, &certs) && certs.root_client == tls->root_client &&
@@ -438,20 +442,32 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 			break;
 		}
 		if (tls->plaintext_length < frame_size) break;
+		if (file_service && lockdown_tls_pending(tls) >= sizeof(message->data)) {
+			deferred = true;
+			break;
+		}
 		bool stop = false;
 		uint32_t offered = 0;
-		size_t reply;
-		if (file_service) {
-			reply = afc_ram_reply(afc, tls->plaintext, frame_size, message->data, sizeof(message->data));
-		} else {
-			reply = frame_reply(tls->plaintext + header, frame_size - header, message->data,
-			    sizeof(message->data), info, public_key, pairing, key, tls, true, port, offers, &stop, &offered);
-		}
-		size_t written = 0;
-		if (!reply || !SSL_write_ex(tls->connection, message->data, reply, &written) || written != reply) {
+		size_t reply_capacity = file_service ? afc_reply_capacity(tls->plaintext, frame_size) : sizeof(message->data);
+		uint8_t *output = reply_capacity > sizeof(message->data) ? malloc(reply_capacity) : message->data;
+		if (!output) {
 			keep = false;
 			break;
 		}
+		size_t reply;
+		if (file_service) {
+			reply = afc_ram_reply(afc, tls->plaintext, frame_size, output, reply_capacity);
+		} else {
+			reply = frame_reply(tls->plaintext + header, frame_size - header, output,
+			    reply_capacity, info, public_key, pairing, key, tls, true, port, offers, &stop, &offered);
+		}
+		size_t written = 0;
+		keep = reply && SSL_write_ex(tls->connection, output, reply, &written) && written == reply;
+		if (output != message->data) {
+			OPENSSL_cleanse(output, reply);
+			free(output);
+		}
+		if (!keep) break;
 		publish_offers |= offered;
 		tls->plaintext_length -= frame_size;
 		memmove(tls->plaintext, tls->plaintext + frame_size, tls->plaintext_length);
@@ -461,13 +477,22 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 			keep = false;
 		}
 	}
-	int output = lockdown_tls_output(tls, message->data, sizeof(message->data));
-	if (!keep || output < 0) {
+	int output = 0;
+	if (keep || (!continuing && lockdown_tls_pending(tls) <= sizeof(message->data))) {
+		output = lockdown_tls_output(tls, message->data, sizeof(message->data));
+	}
+	bool more = keep && (deferred || lockdown_tls_pending(tls));
+	if (output < 0 || (!keep && !output) || (continuing && (!keep || !output)) || (more && publish_offers)) {
+		message->transaction |= THYME_LOCKDOWN_ABORT;
+		output = 0;
+		keep = false;
+	}
+	if (!keep) {
 		lockdown_tls_clear(tls);
 		afc_ram_close(afc);
 	}
-	if (output > 0) message->transaction |= publish_offers;
-	return output < 0 ? 0 : output;
+	if (output > 0) message->transaction |= more ? THYME_LOCKDOWN_MORE : publish_offers;
+	return output;
 }
 
 int

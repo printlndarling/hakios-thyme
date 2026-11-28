@@ -409,11 +409,17 @@ Paths are resolved within that directory. Symlinks and parent path
 components are rejected. The volume supports directories, file
 metadata, open, read, write, seek, tell, close and removal.
 
-A write request can carry up to 1 MiB. Reads may return shorter chunks,
-so callers should read until EOF. Each file is capped at 16 MiB and the
-daemon tracks a shared 32 MiB write budget across sessions. The AFC
-volume information reports that development budget. Reconnecting to
-USB preserves files until the RAM Boot ends and clears open handles.
+A write request can carry up to 1 MiB and a read reply can carry up to
+4 MiB. Use repeated reads to reach EOF. Each file is capped at 16 MiB
+and the daemon tracks a shared 32 MiB write budget across sessions.
+The AFC volume information reports that development budget. Reconnecting
+to USB preserves files until the RAM Boot ends and clears open handles.
+
+The kernel keeps the 32 KiB reply buffer for each connection and asks
+the daemon for more ciphertext when the host acknowledges a chunk.
+The bridge forwards chunks as they arrive and lets other connections
+use the bus between them. The daemon checks the active RAM pairing
+before every continuation.
 
 The integration test uses the original libimobiledevice AFC API. It
 checks bidirectional bytes, software USB reattachment and confinement
@@ -427,6 +433,18 @@ python3 devices/thyme/tools/usbmux-winusb.py --pair-record "$fixture/pair.plist"
   python3 devices/thyme/tools/test-afc-ram.py --hdb-state ssh/hdb \
   --stock-record "$fixture/pair.plist"
 rmdir "$fixture"
+```
+
+For a large-reply test, start the USB-only RAM test companion described
+below. Run this test with the generated `$fixture/material`. It uploads a
+test file into RAM, reads 4 MiB with one stock AFC request, checks the
+remaining bytes and EOF, and removes the file. It also exercises independent
+Lockdown and diagnostics connections during the read.
+
+```sh
+python3 devices/thyme/tools/usbmux-winusb.py --pair-record "$fixture/pair.plist" -- \
+  python3 devices/thyme/tools/test-afc-stream.py --ram-fixture "$fixture/material" \
+  --stock-record "$fixture/pair.plist"
 ```
 
 #### Read registered applications over USB

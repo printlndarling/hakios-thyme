@@ -319,6 +319,95 @@ concurrent_connections(uint8_t *reply)
 }
 
 static void
+streamed_tls_response(uint8_t *reply)
+{
+	const uint8_t plist[] = {0, 0, 0, 1, 'x'};
+	const uint8_t record[] = {22, 3, 1, 0, 1, 42};
+	const uint32_t seq = sizeof(plist) + sizeof(record);
+	const unsigned total = 4u * 1024u * 1024u + 123u;
+	static struct thyme_lockdown_message message;
+	thyme_usbmux_reset();
+	thyme_usbmux_service(true);
+	open_lockdown(reply);
+	assert(data(plist, sizeof(plist), 0, 1, reply) == 0);
+	assert(read_request(&message, sizeof(message.data)) == sizeof(plist));
+	message.transaction |= THYME_LOCKDOWN_MORE;
+	assert(!thyme_usbmux_submit(&message, sizeof(plist)));
+	message.transaction ^= THYME_LOCKDOWN_MORE | THYME_LOCKDOWN_START_TLS;
+	assert(thyme_usbmux_submit(&message, sizeof(plist)));
+	assert(thyme_usbmux_complete(reply, false) == 28 + sizeof(plist));
+	uint32_t ack = sizeof(plist) + 1;
+	assert(data(record, sizeof(record), sizeof(plist), ack, reply) == 0);
+	assert(read_request(&message, sizeof(message.data)) == sizeof(record));
+	uint32_t id = message.connection;
+
+	for (unsigned offset = 0; offset < total;) {
+		unsigned size = total - offset;
+		if (size > sizeof(message.data)) size = sizeof(message.data);
+		bool more = size < total - offset;
+		uint32_t request = message.transaction;
+		for (unsigned i = 0; i < size; i++) {
+			unsigned absolute = offset + i;
+			message.data[i] = (uint8_t)(absolute ^ (absolute >> 12));
+		}
+		if (more) {
+			message.transaction |= THYME_LOCKDOWN_MORE;
+			assert(!thyme_usbmux_submit(&message, 0));
+		}
+		assert(thyme_usbmux_submit(&message, size));
+		int n = thyme_usbmux_complete(reply, false);
+		for (unsigned read = 0; read < size;) {
+			assert(n > 28 && n <= 508);
+			unsigned bytes = (unsigned)n - 28;
+			assert(bytes <= size - read);
+			assert(memcmp(reply + 28, message.data + read, bytes) == 0);
+			read += bytes;
+			ack += bytes;
+			assert(reply[21] == (read == size && !more ? 0x18 : 0x10));
+			if (read < size) n = data(NULL, 0, seq, ack, reply);
+		}
+		offset += size;
+		if (offset == sizeof(message.data)) {
+			/* A different stream can respond before this transfer acknowledges its last segment. */
+			assert(tcp_from(0xc001, THYME_LOCKDOWN_PORT, 2, NULL, 0, 20, 0, reply) == 28 && reply[21] == 0x12);
+			assert(tcp_from(0xc001, THYME_LOCKDOWN_PORT, 0x18, plist, sizeof(plist), 21, 1, reply) == 0);
+			struct thyme_lockdown_message other;
+			assert(read_request(&other, sizeof(other.data)) == sizeof(plist));
+			assert(other.connection != id && thyme_usbmux_submit(&other, sizeof(plist)));
+			assert(thyme_usbmux_complete(reply, false) == 28 + sizeof(plist) && reply[11] == 1);
+		}
+		if (!more) break;
+		assert(!thyme_usbmux_pending());
+		assert(data(NULL, 0, seq, ack - 1, reply) < 0);
+		assert(data(NULL, 0, seq, ack, reply) == 0 && thyme_usbmux_pending());
+		assert(thyme_usbmux_request(&message, 0) == THYME_LOCKDOWN_HEADER_SIZE);
+		uint32_t next = message.transaction;
+		assert(message.connection == id && next != request);
+		assert(next & THYME_LOCKDOWN_CONTINUE);
+		assert(next & THYME_LOCKDOWN_TLS_RECORD);
+		assert(!thyme_usbmux_submit(&message, 0));
+		message.transaction = request;
+		assert(!thyme_usbmux_submit(&message, sizeof(record)));
+		message.transaction = next;
+	}
+	assert(!thyme_usbmux_pending());
+	assert(data(record, sizeof(record), seq, ack, reply) == 0);
+	assert(read_request(&message, sizeof(message.data)) == sizeof(record));
+	message.transaction |= THYME_LOCKDOWN_MORE;
+	assert(thyme_usbmux_submit(&message, sizeof(record)));
+	assert(thyme_usbmux_complete(reply, false) == 28 + sizeof(record) && reply[21] == 0x10);
+	assert(data(NULL, 0, seq + sizeof(record), ack + sizeof(record), reply) == 0);
+	assert(thyme_usbmux_request(&message, 0) == THYME_LOCKDOWN_HEADER_SIZE);
+	uint32_t stale = message.transaction;
+	assert(thyme_usbmux_complete(reply, true) == 28 && reply[21] == 0x14);
+	assert(!thyme_usbmux_submit(&message, sizeof(record)) && message.transaction == stale);
+	assert(thyme_usbmux_request(&message, 0) == THYME_LOCKDOWN_HEADER_SIZE);
+	assert(message.transaction == THYME_LOCKDOWN_CLOSED && message.connection == id);
+	thyme_usbmux_reset();
+	thyme_usbmux_service(false);
+}
+
+static void
 parallel_service_offers(uint8_t *reply)
 {
 	const uint8_t plist[] = {0, 0, 0, 1, 'x'};
@@ -389,6 +478,7 @@ main(void)
 	service_admission(reply, THYME_INSTALLATION_PORT, THYME_LOCKDOWN_INSTALLATION, THYME_LOCKDOWN_OFFER_INSTALLATION);
 	concurrent_connections(reply);
 	parallel_service_offers(reply);
-	puts("usbmux v1 replay passed (small and 32 KiB records, stale ACKs, closed ports, TLS upgrade and concurrent connections)");
+	streamed_tls_response(reply);
+	puts("usbmux v1 replay passed (small and 32 KiB records, stale ACKs, closed ports, TLS upgrade, concurrent connections and streamed replies)");
 	return 0;
 }

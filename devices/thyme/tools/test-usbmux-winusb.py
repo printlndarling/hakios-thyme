@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Replay the local usbmuxd framing and check what reaches the WinUSB transport."""
 
+import base64
 from contextlib import contextmanager
 import errno
 from pathlib import Path
@@ -37,6 +38,46 @@ class Transport:
     def exchange(self, request):
         self.calls.append(request)
         return LOCKDOWN_HEADER.pack(5) + b"reply"
+
+    def exchange_chunks(self, request):
+        reply = self.exchange(request)
+        if reply:
+            yield reply
+
+
+class ReplyStreamTest(unittest.TestCase):
+    def test_drains_chunks_lazily_and_preserves_base64_plus(self):
+        maximum = bridge["LOCKDOWN_MESSAGE_MAX"]
+        head = b"x" * maximum
+        end = bytes([250, 171])
+        lines = iter([bridge["MORE_PREFIX"] + base64.b64encode(head), base64.b64encode(end)])
+        calls = []
+
+        class Carrier:
+            def transact(self, bus, command):
+                calls.append(command)
+                return next(lines)
+
+        session = bridge["WinUSBSession"](Carrier(), object(), 49152, bridge["AFC_PORT"])
+        chunks = session.exchange_chunks(b"request")
+        self.assertEqual(next(chunks), head)
+        self.assertEqual(calls, [b"D 49152 " + base64.b64encode(b"request")])
+        self.assertTrue(base64.b64encode(end).startswith(b"+"))
+        self.assertEqual(list(chunks), [end])
+        self.assertEqual(calls[-1], b"R 49152")
+
+    def test_does_not_accept_a_reset_as_the_end_of_the_reply(self):
+        lines = iter([bridge["MORE_PREFIX"] + base64.b64encode(b"incomplete"), b"reset"])
+
+        class Carrier:
+            def transact(self, bus, command):
+                return next(lines)
+
+        session = bridge["WinUSBSession"](Carrier(), object(), 49152, bridge["AFC_PORT"])
+        reply = session.exchange_chunks(b"request")
+        self.assertEqual(next(reply), b"incomplete")
+        with self.assertRaises(ConnectionResetError):
+            next(reply)
 
 
 class BridgeTest(unittest.TestCase):

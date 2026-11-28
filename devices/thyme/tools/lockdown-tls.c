@@ -134,16 +134,19 @@ lockdown_tls_receive(struct lockdown_tls *tls, const uint8_t *bytes, size_t leng
 	return error == SSL_ERROR_WANT_READ;
 }
 
+size_t
+lockdown_tls_pending(const struct lockdown_tls *tls)
+{
+	return tls->connection ? BIO_ctrl_pending(SSL_get_wbio(tls->connection)) : 0;
+}
+
 int
 lockdown_tls_output(struct lockdown_tls *tls, uint8_t *output, size_t capacity)
 {
-	if (!tls->connection) {
-		return 0;
-	}
-	BIO *bio = SSL_get_wbio(tls->connection);
-	size_t pending = BIO_ctrl_pending(bio);
-	if (pending > capacity || pending > INT_MAX) {
-		return -1;
-	}
-	return pending ? BIO_read(bio, output, (int)pending) : 0;
+	size_t pending = lockdown_tls_pending(tls);
+	size_t count = pending < capacity ? pending : capacity;
+	if (count > INT_MAX) return -1;
+	if (!count) return 0;
+	int read = BIO_read(SSL_get_wbio(tls->connection), output, (int)count);
+	return read == (int)count ? read : -1;
 }

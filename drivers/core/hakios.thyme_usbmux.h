@@ -25,6 +25,8 @@
 #define THYME_LOCKDOWN_CLOSED 0x00800000u
 #define THYME_LOCKDOWN_INSTALLATION 0x00400000u
 #define THYME_LOCKDOWN_OFFER_INSTALLATION 0x00200000u
+#define THYME_LOCKDOWN_MORE 0x00100000u
+#define THYME_LOCKDOWN_CONTINUE 0x00080000u
 
 /* The native-endian transaction ID precedes a framed plist or, when
  * TLS_RECORD is set, one TLS record. Echo the ID on write. A TLS write
@@ -33,6 +35,8 @@
  * The service bit identifies the stream, and NEW_SERVICE marks
  * its first record. An OFFER bit admits one connection to that
  * service after this TLS reply. ABORT resets the current stream.
+ * MORE keeps a TLS response open. After the host acknowledges the
+ * chunk, CONTINUE is a header-only request with a new transaction ID.
  * Echo the connection ID on write. CLOSED is a header-only event. */
 struct thyme_lockdown_message {
 	uint32_t transaction;

@@ -38,7 +38,9 @@ INSTALLATION_PORT = 62082
 SERVICE_PORTS = (DIAGNOSTICS_PORT, AFC_PORT, INSTALLATION_PORT)
 TLS_HEADER = struct.Struct(">BBBH")
 TLS_PAYLOAD_MAX = 18432
-MAX_ENCODED_LINE = 4 * ((LOCKDOWN_MESSAGE_MAX + 2) // 3) + 2
+MORE_PREFIX = b"more "
+TLS_REPLY_MAX = 20 * 1024 * 1024
+MAX_ENCODED_LINE = len(MORE_PREFIX) + 4 * ((LOCKDOWN_MESSAGE_MAX + 2) // 3) + 2
 PROBE = Path(__file__).with_name("test-usb-bulk.ps1").resolve()
 
 
@@ -225,18 +227,30 @@ class WinUSBSession:
         line = self.transport.transact(self.bus, self.command(b"D") + b" " + base64.b64encode(request))
         if line == b"reset":
             raise ConnectionResetError("usbmux peer closed the stream")
-        if self.tls and line == b"empty":
-            return b""
         reply = base64.b64decode(line, validate=True)
-        if self.tls:
-            if not 0 < len(reply) <= LOCKDOWN_MESSAGE_MAX:
-                raise ValueError("unexpected TLS response length")
-            return reply
         if not LOCKDOWN_HEADER.size < len(reply) <= LOCKDOWN_MESSAGE_MAX:
             raise ValueError("unexpected Lockdown response length")
         if LOCKDOWN_HEADER.unpack_from(reply)[0] != len(reply) - LOCKDOWN_HEADER.size:
             raise ValueError("incomplete Lockdown response")
         return reply
+
+    def exchange_chunks(self, request):
+        line = self.transport.transact(self.bus, self.command(b"D") + b" " + base64.b64encode(request))
+        if line == b"empty":
+            return
+        total = 0
+        while True:
+            if line == b"reset":
+                raise ConnectionResetError("usbmux peer closed the stream")
+            more = line.startswith(MORE_PREFIX)
+            reply = base64.b64decode(line[len(MORE_PREFIX):] if more else line, validate=True)
+            total += len(reply)
+            if not 0 < len(reply) <= LOCKDOWN_MESSAGE_MAX or total > TLS_REPLY_MAX:
+                raise ValueError("unexpected TLS response length")
+            yield reply
+            if not more:
+                return
+            line = self.transport.transact(self.bus, self.command(b"R"))
 
 
 def attached(location):
@@ -427,8 +441,7 @@ class Client(socketserver.StreamRequestHandler):
             payload = self.rfile.read(size)
             if len(payload) != size:
                 return
-            reply = session.exchange(header + payload)
-            if reply:
+            for reply in session.exchange_chunks(header + payload):
                 self.wfile.write(reply)
 
 

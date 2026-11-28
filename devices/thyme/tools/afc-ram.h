@@ -27,6 +27,7 @@ bool afc_ram_open(struct afc_ram *);
 void afc_ram_close(struct afc_ram *);
 /* Call with at least AFC_HEADER_SIZE bytes. Zero indicates an invalid header. */
 size_t afc_request_size(const uint8_t *);
+size_t afc_reply_capacity(const uint8_t *, size_t);
 size_t afc_ram_reply(struct afc_ram *, const uint8_t *, size_t, uint8_t *, size_t);
 
 #endif
