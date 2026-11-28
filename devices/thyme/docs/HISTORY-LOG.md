@@ -1,5 +1,34 @@
 ## Chronological Verification Logs & Evidence
 
+## Concurrent authenticated USB sockets on thyme (2026-11-29)
+
+- Initial guarded runs with kernel `2a5310613e24` exposed two issues
+  during Windows discovery and reconnect. The bridge now probes from
+  its existing WinUSB handle. The driver publishes the reconnecting
+  state throughout temporary controller shutdown and keeps the
+  Lockdown daemon available.
+- The final 300 s run used kernel `d474f3f27b35` and companion
+  `28055b847fe5`. Two suites kept TLS Lockdown and diagnostics open
+  during an unmodified libimobiledevice 1 MiB AFC upload. Diagnostics
+  and Lockdown requests completed during transfer. Closing diagnostics
+  preserved the other two streams.
+- Software USB reattachment invalidated the old TLS connection and AFC
+  handle. A fresh AFC connection read back the same SHA-256 in both
+  suites. The second held six plain Lockdown sockets, saw the seventh
+  refused, and opened a new socket after releasing one.
+- Original ideviceinfo and idevicediagnostics regressions passed.
+  Native Windows WinUSB discovery passed. Pinned HDB observed
+  configuration 1, two software reconnects and zero invalid frames.
+- The guard returned to Android. The complete logdump SHA-256 matched
+  before and after. The private WinUSB device list was empty.
+- Evidence is in `out/thyme-boot/usb-multi.KjTcS43s/`.
+  `multi-afc-capacity.log` SHA-256
+  `ae8dcdd34b0f9b2f212f622a18e7fbd4fd6c5f8cea21c210fe725b9858447bee`.
+  `multi-stock-final.log` SHA-256
+  `6b1d5e24dcc9031869f3ea4e92e69db9a4aeb76cbcb2f20b6f6328fc5fea568f`.
+  `hdb-after-capacity.log` SHA-256
+  `1f71e51444a960d7203897f5a71edf7526a530f9507405459e9aa630a386bb8c`.
+
 ## Standard AFC file transfer in RAM on thyme (2026-11-29)
 
 - The 300 s guarded run used kernel `4fbb328832d1` and companion

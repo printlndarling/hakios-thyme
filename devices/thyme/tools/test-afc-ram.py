@@ -2,9 +2,12 @@
 """Exercise the RAM AFC volume with the installed libimobiledevice library."""
 
 import argparse
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, nullcontext
 import ctypes as c
 import hashlib
+import os
+import ssl
 from pathlib import Path
 import plistlib
 import random
@@ -90,7 +93,70 @@ def pairs(fields):
     return dict(zip(fields[::2], fields[1::2], strict=True))
 
 
-def run(state, pair_file, large=False):
+@contextmanager
+def parallel_channels(locator, pins, record, credentials):
+    address = os.environ["USBMUXD_SOCKET_ADDRESS"].removeprefix("UNIX:")
+    mux, request = fixture["mux_request"], fixture["plist_request"]
+    device = next(item for item in mux(address, {"MessageType": "ListDevices"})["DeviceList"]
+                  if item["Properties"]["SerialNumber"] == locator)
+
+    def connect(port):
+        return mux(address, {"MessageType": "Connect", "DeviceID": device["DeviceID"],
+                             "PortNumber": socket.htons(port)}, switch=True)
+
+    with connect(62078) as (reply, stream):
+        check("persistent Lockdown socket connected", reply["Number"], 0)
+        upgraded = request(stream, {"Request": "StartSession", "HostID": pins["HostID"],
+                                    "SystemBUID": pins["SystemBUID"]})
+        check("persistent Lockdown requires TLS", upgraded.get("EnableSessionSSL"), True)
+        tls = fixture["tls_context"](record, credentials)
+        with tls.wrap_socket(stream, server_hostname="thyme.hakios.test") as control:
+            for service, port in (("com.apple.mobile.diagnostics_relay", 62080), ("com.apple.afc", 62081)):
+                offer = request(control, {"Request": "StartService", "Service": service})
+                check(f"Lockdown offered {service}", offer.get("Port"), port)
+                check("service requires independent TLS", offer.get("EnableServiceSSL"), True)
+            with connect(62080) as (reply, socket_stream):
+                check("diagnostics opens with Lockdown still connected", reply["Number"], 0)
+                with tls.wrap_socket(socket_stream, server_hostname="thyme.hakios.test") as diag:
+                    yield control, diag
+
+
+def hardware_model(control):
+    reply = fixture["plist_request"](control, {"Request": "GetValue", "Key": "HardwareModel"})
+    check("parallel Lockdown HardwareModel", reply.get("Value"), "thyme")
+
+
+def diagnostics_stage(diag):
+    reply = fixture["plist_request"](diag, {"Request": "All"})
+    check("parallel diagnostics controller stage", reply["Diagnostics"]["USB"]["Stage"], 2)
+
+def check_capacity(locator):
+    address = os.environ["USBMUXD_SOCKET_ADDRESS"].removeprefix("UNIX:")
+    mux, request = fixture["mux_request"], fixture["plist_request"]
+    entry = next(item for item in mux(address, {"MessageType": "ListDevices"})["DeviceList"]
+                 if item["Properties"]["SerialNumber"] == locator)
+    connect = {"MessageType": "Connect", "DeviceID": entry["DeviceID"], "PortNumber": socket.htons(62078)}
+    query_model = {"Request": "GetValue", "Key": "HardwareModel"}
+    with ExitStack() as active:
+        for _ in range(5):
+            reply, stream = active.enter_context(mux(address, connect, switch=True))
+            if reply["Number"] != 0 or request(stream, query_model).get("Value") != "thyme":
+                raise RuntimeError("a Lockdown slot did not answer")
+        with mux(address, connect, switch=True) as (reply, stream):
+            check("sixth independent Lockdown socket", reply["Number"], 0)
+            check("sixth Lockdown socket answered", request(stream, query_model).get("Value"), "thyme")
+            check("seventh simultaneous socket refused", mux(address, connect)["Number"], 3)
+        for _ in range(8):
+            with mux(address, connect, switch=True) as (reply, stream):
+                if reply["Number"] == 0:
+                    check("released slot accepted a new connection", request(stream, query_model).get("Value"), "thyme")
+                    break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("the closed USB socket did not release its slot")
+
+
+def run(state, pair_file, large=False, concurrent=False):
     ids = subprocess.check_output(["idevice_id", "-l"], text=True, timeout=15).split()
     if len(ids) != 1 or not re.fullmatch(r"thyme-usb-[a-f0-9]{20}", ids[0]):
         raise ValueError("expected one thyme development device")
@@ -128,7 +194,8 @@ def run(state, pair_file, large=False):
         with afc.lockdown.connection() as client:
             check("AFC test Pair", afc.lib.lockdownd_pair(client, record), 0)
 
-        with fixture["stock_pair_record"](pair_file, locator, record, credentials[2][1]):
+        channels = parallel_channels(locator, pins, record, credentials[2]) if concurrent else nullcontext((None, None))
+        with fixture["stock_pair_record"](pair_file, locator, record, credentials[2][1]), channels as (control, diag):
             with afc.connection() as client:
                 report = pairs(afc.strings("get_device_info", client))
                 check("AFC device model", report["Model"], "Xiaomi Mi 10S")
@@ -136,10 +203,21 @@ def run(state, pair_file, large=False):
                 folder_created = True
                 with afc.file(client, path, 3) as handle:
                     written = U32()
-                    check(f"write one {len(payload) // 1024} KiB AFC packet",
-                          afc.lib.afc_file_write(client, handle, payload, len(payload), c.byref(written)), 0)
+                    with ThreadPoolExecutor(max_workers=2) as executor:
+                        jobs = [executor.submit(hardware_model, control), executor.submit(diagnostics_stage, diag)] \
+                            if concurrent else []
+                        check(f"write one {len(payload) // 1024} KiB AFC packet",
+                              afc.lib.afc_file_write(client, handle, payload, len(payload), c.byref(written)), 0)
+                        for job in jobs:
+                            job.result()
                     check("AFC write length", written.value, len(payload))
                     previous_handle = handle
+                if concurrent:
+                    reply = fixture["plist_request"](diag, {"Request": "Goodbye"})
+                    check("diagnostics closed independently", reply.get("Status"), "Success")
+                    check("diagnostics TLS reached EOF", diag.recv(1), b"")
+                    diag.close()
+                    hardware_model(control)
                 info = pairs(afc.strings("get_file_info", client, path))
                 check("RAM file reported by AFC", int(info["st_size"]), len(payload))
                 check("AFC directory lists uploaded file", "sample.bin" in afc.strings("read_directory", client, folder), True)
@@ -162,6 +240,22 @@ def run(state, pair_file, large=False):
             else:
                 raise RuntimeError("thyme did not reappear after USB reattachment")
 
+            if concurrent:
+                try:
+                    hardware_model(control)
+                except (EOFError, ConnectionResetError, BrokenPipeError, ssl.SSLEOFError):
+                    print("software USB reattach invalidated the old Lockdown stream", flush=True)
+                else:
+                    raise RuntimeError("Lockdown stream survived USB reattachment")
+            for _ in range(6):
+                try:
+                    if query(locator, "HardwareModel").strip() == b"thyme":
+                        break
+                except subprocess.CalledProcessError:
+                    pass
+                time.sleep(2)
+            else:
+                raise RuntimeError("USB interface appeared but Lockdown did not become ready")
             with afc.connection() as client:
                 stale_buffer, stale_size = c.create_string_buffer(1), U32()
                 check("old AFC file handle rejected after reconnect",
@@ -197,6 +291,8 @@ def run(state, pair_file, large=False):
         if folder_created:
             hdb("shell", "/var/jb/bin/rm", "-f", on_device + "/link", on_device + "/sample.bin")
             hdb("shell", "/var/jb/bin/rmdir", on_device)
+    if concurrent:
+        check_capacity(locator)
 
 
 if __name__ == "__main__":
@@ -204,5 +300,6 @@ if __name__ == "__main__":
     parser.add_argument("--hdb-state", type=Path, required=True)
     parser.add_argument("--stock-record", type=Path, required=True)
     parser.add_argument("--large", action="store_true", help="send one 1 MiB AFC write request")
+    parser.add_argument("--concurrent", action="store_true", help="keep diagnostics and Lockdown alive during AFC")
     args = parser.parse_args()
-    run(args.hdb_state, args.stock_record, args.large)
+    run(args.hdb_state, args.stock_record, args.large, args.concurrent)

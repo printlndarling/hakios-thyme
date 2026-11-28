@@ -157,7 +157,7 @@ static int
 lockdown_dev_read(__unused dev_t dev, struct uio *uio, __unused int flags)
 {
 	user_ssize_t capacity = uio_resid(uio);
-	if (capacity <= (user_ssize_t)sizeof(uint32_t)) {
+	if (capacity < (user_ssize_t)THYME_LOCKDOWN_HEADER_SIZE) {
 		return EMSGSIZE;
 	}
 	struct thyme_lockdown_message *message = kalloc_data(sizeof(*message), Z_WAITOK);
@@ -165,12 +165,12 @@ lockdown_dev_read(__unused dev_t dev, struct uio *uio, __unused int flags)
 		return ENOMEM;
 	}
 	unsigned payload = capacity >= (user_ssize_t)sizeof(*message) ?
-	    sizeof(message->data) : (unsigned)capacity - sizeof(message->transaction);
+	    sizeof(message->data) : (unsigned)capacity - THYME_LOCKDOWN_HEADER_SIZE;
 	int error = 0, length = 0;
 	lck_mtx_lock(&mux_lock);
 	while (lockdown_open && error == 0) {
 		int current_stage = os_atomic_load(&stage, relaxed);
-		if (current_stage != USB_RUNNING && current_stage != USB_RECONNECTING) {
+		if (current_stage != USB_RUNNING && current_stage != USB_RECONNECTING && current_stage != USB_OWNED) {
 			break;
 		}
 		length = thyme_usbmux_request(message, payload);
@@ -185,7 +185,7 @@ lockdown_dev_read(__unused dev_t dev, struct uio *uio, __unused int flags)
 	}
 	lck_mtx_unlock(&mux_lock);
 	if (length > 0) {
-		error = uiomove((char *)message, (int)sizeof(message->transaction) + length, uio);
+		error = uiomove((char *)message, length, uio);
 	} else if (length < 0) {
 		error = EMSGSIZE;
 	} else if (!error) {
@@ -199,7 +199,7 @@ static int
 lockdown_dev_write(__unused dev_t dev, struct uio *uio, __unused int flags)
 {
 	user_ssize_t size = uio_resid(uio);
-	if (size < (user_ssize_t)sizeof(uint32_t) || size > (user_ssize_t)sizeof(struct thyme_lockdown_message)) {
+	if (size < (user_ssize_t)THYME_LOCKDOWN_HEADER_SIZE || size > (user_ssize_t)sizeof(struct thyme_lockdown_message)) {
 		return EMSGSIZE;
 	}
 	struct thyme_lockdown_message *message = kalloc_data(sizeof(*message), Z_WAITOK);
@@ -210,7 +210,7 @@ lockdown_dev_write(__unused dev_t dev, struct uio *uio, __unused int flags)
 	if (!error) {
 		lck_mtx_lock(&mux_lock);
 		bool accepted = lockdown_open &&
-		    thyme_usbmux_submit(message, (unsigned)size - sizeof(message->transaction));
+		    thyme_usbmux_submit(message, (unsigned)size - THYME_LOCKDOWN_HEADER_SIZE);
 		lck_mtx_unlock(&mux_lock);
 		error = accepted ? 0 : ESTALE;
 	}
@@ -231,6 +231,7 @@ reset_mux(void)
 	lck_mtx_lock(&mux_lock);
 	thyme_usbmux_reset();
 	lockdown_deadline = 0;
+	wakeup(&lockdown_open);
 	lck_mtx_unlock(&mux_lock);
 }
 
@@ -457,10 +458,8 @@ pump_usbmux(unsigned received)
 		response = thyme_usbmux_feed(NULL, 0, dma.echo);
 	}
 	bool pending = thyme_usbmux_pending();
-	if (pending) {
-		clock_interval_to_deadline(2, NSEC_PER_SEC, &lockdown_deadline);
-		wakeup(&lockdown_open);
-	}
+	if (pending) clock_interval_to_deadline(2, NSEC_PER_SEC, &lockdown_deadline);
+	if (pending || thyme_usbmux_has_events()) wakeup(&lockdown_open);
 	lck_mtx_unlock(&mux_lock);
 	if (response > 0) {
 		return send_mux((unsigned)response);
@@ -479,6 +478,7 @@ poll_mux_reply(void)
 	int response = thyme_usbmux_complete(dma.echo, mach_absolute_time() >= lockdown_deadline);
 	if (response > 0) {
 		lockdown_deadline = 0;
+		if (thyme_usbmux_has_events()) wakeup(&lockdown_open);
 	}
 	lck_mtx_unlock(&mux_lock);
 	return response == 0 || send_mux((unsigned)response);
@@ -815,14 +815,13 @@ process_event(uint32_t event)
 	return false;
 }
 
-void
-hakios_thyme_usb_quiesce(void)
+static void
+quiesce_controller(enum usb_stage next_stage)
 {
-	if (stage != USB_OWNED && stage != USB_RUNNING) {
+	if (stage != USB_OWNED && stage != USB_RUNNING && stage != USB_RECONNECTING) {
 		return;
 	}
-	/* On loader return the other CPUs are stopped. The timer will not run again. */
-	os_atomic_store(&stage, USB_STOPPED, relaxed);
+	os_atomic_store(&stage, next_stage, relaxed);
 	stop_bulk();
 	end_transfer();
 	wr(DCTL, rd(DCTL) & ~DCTL_RUN);
@@ -842,6 +841,13 @@ hakios_thyme_usb_quiesce(void)
 		vbus_override = 0;
 	}
 	/* The DMA page stays reserved until the EFI loader cold-resets. */
+}
+
+void
+hakios_thyme_usb_quiesce(void)
+{
+	/* On loader return the other CPUs are stopped. The timer will not run again. */
+	quiesce_controller(USB_STOPPED);
 }
 
 static void
@@ -884,15 +890,13 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 		}
 	}
 	if (os_atomic_xchg(&reconnect_requested, 0, acquire)) {
-		if (profile == 2) {
-			reset_mux();
-		}
-		hakios_thyme_usb_quiesce();
+		/* Readers keep their daemon open through a software reattach. */
+		quiesce_controller(USB_RECONNECTING);
+		if (profile == 2) reset_mux();
 		if (!(hw_status & DSTS_HALTED)) {
 			os_atomic_store(&stage, USB_FAILED, relaxed);
 			return;
 		}
-		os_atomic_store(&stage, USB_RECONNECTING, relaxed);
 		schedule_events(750);
 		return;
 	}

@@ -128,14 +128,34 @@ debug_address(void)
 	return CFStringCreateWithCString(kCFAllocatorDefault, local, kCFStringEncodingASCII);
 }
 
-/* The current USB carrier allows one socket at a time. Keep the grant
- * across Lockdown teardown until the new service proves the same identity. */
+/* Keep a separate grant for each service until it proves the same
+ * pairing on its own TLS connection. */
 struct service_offer {
 	CFArrayRef record;
 	bool root_client;
-	int port;
 	time_t deadline;
 };
+
+enum { DIAGNOSTICS_OFFER, AFC_OFFER, SERVICE_OFFERS };
+
+static unsigned
+service_index(int port)
+{
+	return port == THYME_AFC_PORT ? AFC_OFFER : DIAGNOSTICS_OFFER;
+}
+
+struct daemon_stream {
+	uint32_t id;
+	struct lockdown_tls tls;
+	struct afc_ram afc;
+};
+
+static void
+clear_session(struct daemon_stream *stream)
+{
+	lockdown_tls_clear(&stream->tls);
+	afc_ram_close(&stream->afc);
+}
 
 static void
 clear_offer(struct service_offer *offer)
@@ -152,10 +172,10 @@ open_service(struct service_offer *offer, struct lockdown_pairing *pairing,
 	afc_ram_close(afc);
 	struct timespec now;
 	struct lockdown_certificates certs;
-	bool allowed = offer->record && offer->port == port && clock_gettime(CLOCK_MONOTONIC, &now) == 0 &&
+	bool allowed = offer->record && clock_gettime(CLOCK_MONOTONIC, &now) == 0 &&
 	    now.tv_sec < offer->deadline && lockdown_pair_authorized(pairing, NULL, &certs) &&
 	    certs.root_client == offer->root_client && CFEqual(offer->record, pairing->accepted);
-	bool ready = allowed && lockdown_tls_start(tls, &certs, key, port == THYME_AFC_PORT ? AFC_REQUEST_MAX : THYME_LOCKDOWN_MESSAGE_MAX);
+	bool ready = allowed && lockdown_tls_start(tls, &certs, pairing->accepted, key, port == THYME_AFC_PORT ? AFC_REQUEST_MAX : THYME_LOCKDOWN_MESSAGE_MAX);
 	clear_offer(offer);
 	return ready;
 }
@@ -210,7 +230,7 @@ dispatch_diagnostics(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDi
 static void
 dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef info, CFDataRef public_key,
     struct lockdown_pairing *pairing, SecKeyRef key, struct lockdown_tls *tls, bool encrypted,
-    struct service_offer *offer)
+    struct service_offer *offers)
 {
 	CFTypeRef name = request ? CFDictionaryGetValue(request, CFSTR("Request")) : NULL;
 	if (!name || CFGetTypeID(name) != CFStringGetTypeID()) {
@@ -252,7 +272,7 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 		struct lockdown_certificates certs;
 		if (!lockdown_pair_authorized(pairing, request, &certs)) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("InvalidHostID"));
-		} else if (!lockdown_tls_start(tls, &certs, key, THYME_LOCKDOWN_MESSAGE_MAX)) {
+		} else if (!lockdown_tls_start(tls, &certs, pairing->accepted, key, THYME_LOCKDOWN_MESSAGE_MAX)) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("SessionFailed"));
 		} else {
 			CFDictionarySetValue(reply, CFSTR("SessionID"), tls->id);
@@ -271,10 +291,10 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 			CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
 			struct timespec now;
 			if (number && clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+				struct service_offer *offer = &offers[service_index(port)];
 				clear_offer(offer);
 				offer->record = CFRetain(pairing->accepted);
 				offer->root_client = tls->root_client;
-				offer->port = port;
 				offer->deadline = now.tv_sec + 15;
 				CFDictionarySetValue(reply, CFSTR("Port"), number);
 				CFDictionarySetValue(reply, CFSTR("EnableServiceSSL"), kCFBooleanTrue);
@@ -322,7 +342,7 @@ static size_t
 frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capacity,
     CFDictionaryRef info, CFDataRef public_key, struct lockdown_pairing *pairing,
     SecKeyRef key, struct lockdown_tls *tls, bool encrypted, bool diagnostics,
-    struct service_offer *offer, bool *stop, bool *offered)
+    struct service_offer *offers, bool *stop, uint32_t *offered)
 {
 	CFDataRef bytes = CFDataCreate(kCFAllocatorDefault, payload, (CFIndex)length);
 	if (!bytes) return 0;
@@ -335,15 +355,19 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		return 0;
 	}
 	CFDictionaryRef request = list && CFGetTypeID(list) == CFDictionaryGetTypeID() ? list : NULL;
-	*offered = false;
+	*offered = 0;
 	if (diagnostics) {
 		*stop = dispatch_diagnostics(request, reply, info);
 	} else {
-		dispatch(request, reply, info, public_key, pairing, key, tls, encrypted, offer);
+		dispatch(request, reply, info, public_key, pairing, key, tls, encrypted, offers);
 		CFTypeRef verb = CFDictionaryGetValue(reply, CFSTR("Request"));
 		*stop = encrypted && verb && CFEqual(verb, CFSTR("StopSession")) &&
 		    !CFDictionaryContainsKey(reply, CFSTR("Error"));
-		*offered = encrypted && CFDictionaryContainsKey(reply, CFSTR("Port"));
+		CFNumberRef number = CFDictionaryGetValue(reply, CFSTR("Port"));
+		int port;
+		if (encrypted && number && CFNumberGetValue(number, kCFNumberIntType, &port)) {
+			*offered = port == THYME_AFC_PORT ? THYME_LOCKDOWN_OFFER_AFC : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
+		}
 	}
 	if (list) CFRelease(list);
 	CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, reply, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
@@ -365,20 +389,21 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 static int
 process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, size_t length,
     CFDictionaryRef info, CFDataRef public_key, struct lockdown_pairing *pairing, SecKeyRef key,
-    struct service_offer *offer, struct afc_ram *afc)
+    struct service_offer *offers, struct afc_ram *afc)
 {
 	bool diagnostics = (message->transaction & THYME_LOCKDOWN_DIAGNOSTICS) != 0;
 	bool file_service = (message->transaction & THYME_LOCKDOWN_AFC) != 0;
 	int port = file_service ? THYME_AFC_PORT : diagnostics ? THYME_DIAGNOSTICS_PORT : THYME_LOCKDOWN_PORT;
-	if ((message->transaction & THYME_LOCKDOWN_NEW_SERVICE) && !open_service(offer, pairing, tls, key, afc, port)) {
+	if ((message->transaction & THYME_LOCKDOWN_NEW_SERVICE) && !open_service(&offers[service_index(port)], pairing, tls, key, afc, port)) {
 		message->transaction |= THYME_LOCKDOWN_ABORT;
 		return 0;
 	}
-	bool publish_offer = false;
+	uint32_t publish_offers = 0;
 	bool keep = lockdown_tls_receive(tls, message->data, length);
 	if (keep && SSL_is_init_finished(tls->connection)) {
 		struct lockdown_certificates certs;
-		keep = lockdown_pair_authorized(pairing, NULL, &certs) && certs.root_client == tls->root_client;
+		keep = lockdown_pair_authorized(pairing, NULL, &certs) && certs.root_client == tls->root_client &&
+		    CFEqual(pairing->accepted, tls->pairing);
 		if (keep && file_service && afc->root < 0) keep = afc_ram_open(afc);
 		if (!keep) SSL_shutdown(tls->connection);
 	}
@@ -397,20 +422,21 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 			break;
 		}
 		if (tls->plaintext_length < frame_size) break;
-		bool stop = false, offered = false;
+		bool stop = false;
+		uint32_t offered = 0;
 		size_t reply;
 		if (file_service) {
 			reply = afc_ram_reply(afc, tls->plaintext, frame_size, message->data, sizeof(message->data));
 		} else {
 			reply = frame_reply(tls->plaintext + header, frame_size - header, message->data,
-			    sizeof(message->data), info, public_key, pairing, key, tls, true, diagnostics, offer, &stop, &offered);
+			    sizeof(message->data), info, public_key, pairing, key, tls, true, diagnostics, offers, &stop, &offered);
 		}
 		size_t written = 0;
 		if (!reply || !SSL_write_ex(tls->connection, message->data, reply, &written) || written != reply) {
 			keep = false;
 			break;
 		}
-		publish_offer |= offered;
+		publish_offers |= offered;
 		tls->plaintext_length -= frame_size;
 		memmove(tls->plaintext, tls->plaintext + frame_size, tls->plaintext_length);
 		OPENSSL_cleanse(tls->plaintext + tls->plaintext_length, frame_size);
@@ -424,10 +450,7 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 		lockdown_tls_clear(tls);
 		afc_ram_close(afc);
 	}
-	if (publish_offer && output > 0) {
-		message->transaction |= offer->port == THYME_AFC_PORT ?
-		    THYME_LOCKDOWN_OFFER_AFC : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
-	}
+	if (output > 0) message->transaction |= publish_offers;
 	return output < 0 ? 0 : output;
 }
 
@@ -451,11 +474,15 @@ main(void)
 		fputs("Lockdown device public key unavailable\n", stderr);
 	}
 	struct lockdown_pairing pairing = {0};
-	struct lockdown_tls tls = {0};
-	struct service_offer offer = {0};
-	struct afc_ram afc = {.root = -1};
+	struct daemon_stream streams[THYME_USBMUX_STREAMS] = {0};
+	struct service_offer offers[SERVICE_OFFERS] = {0};
+	struct afc_volume volume = {0};
+	for (unsigned i = 0; i < THYME_USBMUX_STREAMS; i++) {
+		streams[i].afc.root = -1;
+		streams[i].afc.volume = &volume;
+	}
 	struct thyme_lockdown_message message;
-	const size_t header = sizeof(message.transaction);
+	const size_t header = THYME_LOCKDOWN_HEADER_SIZE;
 	int status = 0;
 	for (;;) {
 		ssize_t n = read(fd, &message, sizeof(message));
@@ -465,39 +492,50 @@ main(void)
 		if (n < 0 && errno == ENXIO) {
 			break;
 		}
-		if (n <= (ssize_t)header) {
+		unsigned slot = n >= (ssize_t)header ? message.connection & THYME_USBMUX_SLOT_MASK : THYME_USBMUX_STREAMS;
+		if (slot >= THYME_USBMUX_STREAMS) {
 			fputs("cannot read a framed Lockdown request\n", stderr);
 			status = 1;
 			break;
 		}
+		struct daemon_stream *stream = &streams[slot];
 		size_t length = (size_t)n - header;
+		if (length == 0 && message.transaction == THYME_LOCKDOWN_CLOSED) {
+			if (stream->id == message.connection) {
+				clear_session(stream);
+				stream->id = 0;
+			}
+			continue;
+		}
+		if (stream->id != message.connection) {
+			clear_session(stream);
+			stream->id = message.connection;
+		}
 		if (message.transaction & THYME_LOCKDOWN_TLS_RECORD) {
-			length = (size_t)process_tls(&tls, &message, length, info, public_key, &pairing, key, &offer, &afc);
+			length = (size_t)process_tls(&stream->tls, &message, length, info, public_key,
+			    &pairing, key, offers, &stream->afc);
 		} else {
-			lockdown_tls_clear(&tls);
-			afc_ram_close(&afc);
 			size_t size;
 			if (length <= sizeof(uint32_t) || !parse_size(message.data, &size) || length != sizeof(uint32_t) + size) {
-				fputs("invalid Lockdown frame length\n", stderr);
-				status = 1;
-				break;
+				length = 0;
+			} else {
+				bool stop;
+				uint32_t offered;
+				length = frame_reply(message.data + sizeof(uint32_t), size, message.data, sizeof(message.data),
+				    info, public_key, &pairing, key, &stream->tls, false, false, offers, &stop, &offered);
 			}
-			bool stop, offered;
-			length = frame_reply(message.data + sizeof(uint32_t), size, message.data, sizeof(message.data),
-			    info, public_key, &pairing, key, &tls, false, false, &offer, &stop, &offered);
 			if (!length) {
-				fputs("cannot encode a bounded Lockdown reply\n", stderr);
-				status = 1;
-				break;
+				clear_session(stream);
+				message.transaction |= THYME_LOCKDOWN_ABORT;
+			} else if (stream->tls.connection) {
+				message.transaction |= THYME_LOCKDOWN_START_TLS;
 			}
-			if (tls.connection) message.transaction |= THYME_LOCKDOWN_START_TLS;
 		}
 		do {
 			n = write(fd, &message, header + length);
 		} while (n < 0 && errno == EINTR);
 		if (n < 0 && errno == ESTALE) {
-			lockdown_tls_clear(&tls);
-			afc_ram_close(&afc);
+			clear_session(stream);
 			continue; /* USB disconnected during the user-space request. */
 		}
 		if (n != (ssize_t)(header + length)) {
@@ -506,9 +544,8 @@ main(void)
 			break;
 		}
 	}
-	afc_ram_close(&afc);
-	clear_offer(&offer);
-	lockdown_tls_clear(&tls);
+	for (unsigned i = 0; i < THYME_USBMUX_STREAMS; i++) clear_session(&streams[i]);
+	for (unsigned i = 0; i < SERVICE_OFFERS; i++) clear_offer(&offers[i]);
 	lockdown_pair_clear(&pairing);
 	if (public_key) {
 		CFRelease(public_key);

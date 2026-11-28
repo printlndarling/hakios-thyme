@@ -10,11 +10,12 @@ struct lockdown_tls {
 	X509 *client;
 	bool root_client;
 	CFStringRef id;
+	CFArrayRef pairing;
 	size_t plaintext_length, plaintext_capacity;
 	uint8_t *plaintext;
 };
 
-bool lockdown_tls_start(struct lockdown_tls *, const struct lockdown_certificates *, SecKeyRef, size_t);
+bool lockdown_tls_start(struct lockdown_tls *, const struct lockdown_certificates *, CFArrayRef, SecKeyRef, size_t);
 void lockdown_tls_clear(struct lockdown_tls *);
 bool lockdown_tls_receive(struct lockdown_tls *, const uint8_t *, size_t);
 int lockdown_tls_output(struct lockdown_tls *, uint8_t *, size_t);

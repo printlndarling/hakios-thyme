@@ -37,6 +37,7 @@ lockdown_tls_clear(struct lockdown_tls *tls)
 	SSL_free(tls->connection);
 	X509_free(tls->client);
 	if (tls->id) CFRelease(tls->id);
+	if (tls->pairing) CFRelease(tls->pairing);
 	if (tls->plaintext) {
 		OPENSSL_cleanse(tls->plaintext, tls->plaintext_length);
 		free(tls->plaintext);
@@ -44,12 +45,14 @@ lockdown_tls_clear(struct lockdown_tls *tls)
 	tls->connection = NULL;
 	tls->client = NULL;
 	tls->id = NULL;
+	tls->pairing = NULL;
 	tls->plaintext = NULL;
 	tls->plaintext_length = tls->plaintext_capacity = 0;
 }
 
 bool
-lockdown_tls_start(struct lockdown_tls *tls, const struct lockdown_certificates *certs, SecKeyRef key, size_t capacity)
+lockdown_tls_start(struct lockdown_tls *tls, const struct lockdown_certificates *certs,
+    CFArrayRef pairing, SecKeyRef key, size_t capacity)
 {
 	CFUUIDRef uuid = CFUUIDCreate(kCFAllocatorDefault);
 	tls->id = uuid ? CFUUIDCreateString(kCFAllocatorDefault, uuid) : NULL;
@@ -93,6 +96,7 @@ lockdown_tls_start(struct lockdown_tls *tls, const struct lockdown_certificates 
 		return false;
 	}
 	tls->plaintext_capacity = capacity;
+	tls->pairing = CFRetain(pairing);
 	SSL_set_bio(tls->connection, input, output);
 	SSL_set_accept_state(tls->connection);
 	return true;

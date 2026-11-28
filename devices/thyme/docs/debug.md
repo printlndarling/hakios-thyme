@@ -215,9 +215,14 @@ field. The physical serial is unavailable in this profile. A
 `Connect` request opens a new connection on the same verified interface.
 The device refuses every port while the service is offline and accepts
 only 62078 when the development Lockdown program has opened the node.
-The bridge relays one framed request at a time using the private WinUSB
-interface. Requests and responses may use multiple USB packets, up to
-32 KiB including the Lockdown length prefix. See the upstream
+The bridge owns one WinUSB handle and routes up to six logical
+connections by their TCP ports. Bulk exchanges share the handle at
+record boundaries. Each socket has independent framing, sequence
+numbers and TLS state. A software USB reattach discards existing
+sockets and keeps the development daemon available for fresh sessions.
+Responses are driven by client requests. Requests and responses may
+use multiple USB packets, up to 32 KiB including the Lockdown length
+prefix. See the upstream
 [USB filter](https://github.com/libimobiledevice/usbmuxd/blob/master/src/usb.c#L763)
 and [local socket handling](https://github.com/libimobiledevice/libusbmuxd/blob/master/src/libusbmuxd.c#L155).
 
@@ -374,8 +379,8 @@ An authenticated Lockdown session can request
 `com.apple.mobile.diagnostics_relay` with `StartService`. The returned
 port is 62080 in the development profile. The offer is single use,
 expires after 15 seconds, and requires a fresh mutual TLS handshake
-using the same approved pairing identity. The private carrier services
-one connection at a time. The original diagnostics CLI closes Lockdown
+using the same approved pairing identity. A client can keep Lockdown
+open while it connects. The original diagnostics CLI closes Lockdown
 before connecting to the service port.
 [libimobiledevice diagnostics CLI](https://github.com/libimobiledevice/libimobiledevice/blob/1.3.0/tools/idevicediagnostics.c#L198-L215)
 
@@ -408,7 +413,8 @@ USB preserves files until the RAM Boot ends and clears open handles.
 The integration test uses the original libimobiledevice AFC API. It
 checks bidirectional bytes, software USB reattachment and confinement
 to the RAM directory. The optional `--large` argument sends a single
-1 MiB write request.
+1 MiB write request. Add `--concurrent` to keep separate Lockdown and
+diagnostics connections active during the AFC upload.
 
 ```sh
 fixture=$(mktemp -d /dev/shm/thyme-afc.XXXXXXXX)
@@ -483,9 +489,9 @@ reset.
    Export other verified thyme hardware and OS information as needed.
 3. Extend AFC coverage and add authenticated installation proxy, logs
    and screenshots. The installer opens its proxy while Lockdown is
-   still connected and keeps it open during AFC upload. Verify multiple
-   USB streams before testing installation with an approved developer
-   app and files in RAM. [ideviceinstaller connection flow](https://github.com/libimobiledevice/ideviceinstaller/blob/master/src/ideviceinstaller.c#L817-L958)
+   still connected and keeps it open during AFC upload. Integrate and
+   validate the installation service with an approved developer app
+   and files in RAM. [ideviceinstaller connection flow](https://github.com/libimobiledevice/ideviceinstaller/blob/master/src/ideviceinstaller.c#L817-L958)
 4. Test host identification and device management separately in
    i4Tools, 3uTools, iMazing, iTunes and Finder wherever available.
    Keep vendor-service and authorization results separate. Flashing

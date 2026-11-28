@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from xml.parsers.expat import ExpatError
 
@@ -44,6 +45,9 @@ class WinUSB:
         self.path = str(PROBE) if sys.platform == "win32" else subprocess.check_output(
             ["wslpath", "-aw", str(PROBE)], text=True,
         ).strip()
+        self.wire = threading.Lock()
+        self.bus = None
+        self.location = None
 
     def argv(self, options):
         quoted = self.path.replace("'", "''")
@@ -56,48 +60,129 @@ class WinUSB:
         return ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
     def probe(self):
-        result = subprocess.run(
-            self.argv("-BridgePort 0"),
-            capture_output=True, text=True, check=True, timeout=10,
-        )
-        value = result.stdout.strip()
-        if not value:
-            return None
-        if not re.fullmatch(r"[a-f0-9]{64}", value):
-            raise ValueError("unexpected WinUSB probe response")
-        return value
+        with self.wire:
+            if self.bus:
+                try:
+                    if self.transact_locked(self.bus, b"P 1") == b"ready":
+                        return self.location
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass  # The stale handle has been released.
+                self.close_locked()
+            result = subprocess.run(
+                self.argv("-BridgePort 0"), capture_output=True, text=True, check=True, timeout=10,
+            )
+            value = result.stdout.strip() or None
+            if value and not re.fullmatch(r"[a-f0-9]{64}", value):
+                raise ValueError("unexpected WinUSB probe response")
+            return value
+
+    def close_locked(self):
+        bus, self.bus = self.bus, None
+        self.location = None
+        if bus:
+            bus.close()
+
+    def close(self):
+        with self.wire:
+            self.close_locked()
+
+    def open_locked(self, location):
+        if self.bus and self.location != location:
+            self.close_locked()
+        if self.bus:
+            return b"ready"
+        options = f"-BridgeBus -BridgeLocation {location}"
+        process = subprocess.Popen(self.argv(options), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.bus = WinUSBBus(process)
+        self.location = location
+        try:
+            status = self.bus.line(10)
+            if status == b"ready":
+                return status
+            if status not in (b"missing", b"busy"):
+                raise ValueError("unexpected WinUSB carrier status")
+            self.close_locked()
+            return status
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.close_locked()
+            raise
+
+    def transact_locked(self, bus, request):
+        if bus is not self.bus:
+            raise ConnectionResetError("WinUSB carrier changed")
+        try:
+            bus.process.stdin.write(request + b"\n")
+            bus.process.stdin.flush()
+            return bus.line(10)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.close_locked()
+            raise
+
+    def transact(self, bus, request):
+        with self.wire:
+            return self.transact_locked(bus, request)
 
     @contextmanager
     def connect(self, port, location):
         if not re.fullmatch(r"[a-f0-9]{64}", location):
             raise ValueError("invalid WinUSB location")
-        options = f"-BridgeStream -BridgePort {port} -BridgeLocation {location}"
-        with subprocess.Popen(self.argv(options), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            session = WinUSBSession(process)
-            session.tls = port in (DIAGNOSTICS_PORT, AFC_PORT)
-            try:
-                state = session.line(10)
-                if state not in (b"connected", b"refused", b"missing"):
-                    raise ValueError("unexpected WinUSB connection result")
-                yield state, session
-            finally:
+        session = None
+        with self.wire:
+            for attempt in range(3):
                 try:
-                    process.stdin.close()
-                    process.wait(timeout=4)
-                except (BrokenPipeError, subprocess.TimeoutExpired):
-                    process.kill()
-                    process.wait()
+                    state = self.open_locked(location)
+                    if state == b"ready":
+                        reply = self.transact_locked(self.bus, f"O {port}".encode())
+                        match = re.fullmatch(rb"connected ([0-9]{1,5})", reply)
+                        if match:
+                            session = WinUSBSession(self, self.bus, int(match[1]), port)
+                            state = b"connected"
+                        elif reply == b"refused":
+                            state = reply
+                        else:
+                            self.close_locked()
+                            raise ValueError("unexpected WinUSB connection result")
+                    elif state == b"busy":
+                        state = b"refused"
+                    if state != b"missing" or attempt == 2:
+                        break
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    if attempt == 2:
+                        raise
+                # Windows can expose the device path before WinUSB can open
+                # the descriptor. Retry only socket setup, never client data.
+                time.sleep(0.5)
+        try:
+            yield state, session
+        finally:
+            if session:
+                with self.wire:
+                    if session.bus is self.bus:
+                        try:
+                            if self.transact_locked(session.bus, session.command(b"C")) != b"closed":
+                                self.close_locked()
+                        except (OSError, ValueError, subprocess.SubprocessError):
+                            pass
 
 
-class WinUSBSession:
+class WinUSBBus:
     def __init__(self, process):
         self.process = process
-        self.tls = False
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+            self.process.wait(timeout=3)
+        except (BrokenPipeError, subprocess.TimeoutExpired):
+            self.process.kill()
+            self.process.wait()
+        finally:
+            self.process.stdout.close()
 
     def line(self, timeout):
         if sys.platform == "win32":
             # Windows select() only accepts sockets. A timed-out read is
-            # unblocked when connect() closes the child process.
+            # unblocked when the carrier closes the child process.
             result = queue.SimpleQueue()
             def read():
                 try:
@@ -119,15 +204,25 @@ class WinUSBSession:
             raise ValueError("incomplete WinUSB response")
         return line.strip()
 
+class WinUSBSession:
+    def __init__(self, transport, bus, source, port):
+        self.transport = transport
+        self.bus = bus
+        self.source = str(source).encode()
+        self.tls = port in (DIAGNOSTICS_PORT, AFC_PORT)
+
+    def command(self, verb):
+        return verb + b" " + self.source
+
     def start_tls(self):
-        self.process.stdin.write(b"TLS\n")
-        self.process.stdin.flush()
+        if self.transport.transact(self.bus, self.command(b"T")) != b"ok":
+            raise ValueError("unexpected WinUSB TLS state")
         self.tls = True
 
     def exchange(self, request):
-        self.process.stdin.write(base64.b64encode(request) + b"\n")
-        self.process.stdin.flush()
-        line = self.line(10)
+        line = self.transport.transact(self.bus, self.command(b"D") + b" " + base64.b64encode(request))
+        if line == b"reset":
+            raise ConnectionResetError("usbmux peer closed the stream")
         if self.tls and line == b"empty":
             return b""
         reply = base64.b64decode(line, validate=True)
@@ -191,11 +286,12 @@ def read_pair_record(path, locator):
 # The socket adapter is only constructed inside WSL. Native Windows
 # imports this program for direct WinUSB discovery.
 class MuxServer(getattr(socketserver, "ThreadingUnixStreamServer", socketserver.BaseServer)):
+    daemon_threads = True
+
     def __init__(self, address, transport, pair_record=None):
         self.transport = transport
         self.pair_record = pair_record
         self.location = None
-        self.wire = threading.Lock()
         self.buid = str(uuid.uuid4()).upper()
         super().__init__(address, Client)
 
@@ -251,27 +347,15 @@ class Client(socketserver.StreamRequestHandler):
             return {"PairRecordData": pair[0]} if pair else result(errno.ENOENT)
         if command != "ListDevices":
             return result(BAD_COMMAND)
-        if self.server.wire.acquire(blocking=False):
-            try:
-                self.server.location = self.server.transport.probe()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                print("WinUSB probe failed (" + type(error).__name__ + ")", file=sys.stderr)
-                self.server.location = None
-            finally:
-                self.server.wire.release()
+        try:
+            self.server.location = self.server.transport.probe()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print("WinUSB probe failed (" + type(error).__name__ + ")", file=sys.stderr)
+            self.server.location = None
         location = self.server.location
         return {"DeviceList": [attached(location)] if location else []}
 
     def connect(self, request, tag):
-        if not self.server.wire.acquire(timeout=2):
-            self.reply(result(CONNECTION_REFUSED), tag)
-            return
-        try:
-            self.connect_locked(request, tag)
-        finally:
-            self.server.wire.release()
-
-    def connect_locked(self, request, tag):
         raw_port = request.get("PortNumber")
         identifier = request.get("DeviceID")
         if type(raw_port) is not int or not 1 <= raw_port <= 65535 or type(identifier) is not int:
@@ -293,6 +377,7 @@ class Client(socketserver.StreamRequestHandler):
                     self.reply(result(CONNECTION_REFUSED), tag)
                     return
                 connected = True
+                self.connection.settimeout(None)
                 self.reply(result(0), tag)
                 if port in (DIAGNOSTICS_PORT, AFC_PORT):
                     self.relay_tls(session)
@@ -373,10 +458,15 @@ def main():
     if args.ssh_address:
         if command or args.pair_record:
             parser.error("--ssh-address does not take a client command or pair record")
+        transport = None
         try:
-            print(ssh_address(WinUSB()))
+            transport = WinUSB()
+            print(ssh_address(transport))
         except (OSError, ValueError, ExpatError, subprocess.SubprocessError) as error:
             parser.exit(1, f"WinUSB discovery failed: {error}\n")
+        finally:
+            if transport:
+                transport.close()
         return 0
     if sys.platform == "win32":
         parser.error("use --ssh-address on native Windows or run the socket bridge within WSL")
@@ -395,6 +485,7 @@ def main():
             finally:
                 server.shutdown()
                 worker.join()
+                transport.close()
 
 
 if __name__ == "__main__":

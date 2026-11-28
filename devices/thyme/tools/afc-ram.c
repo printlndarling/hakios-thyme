@@ -217,7 +217,7 @@ open_file(struct afc_ram *afc, const uint8_t *data, size_t length, uint64_t *res
 		return status;
 	}
 	slot->fd = fd;
-	slot->id = ++afc->next_handle;
+	slot->id = ++afc->volume->next_handle;
 	*result = slot->id;
 	return AFC_OK;
 }
@@ -317,7 +317,7 @@ file_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_
 		uint64_t end = (uint64_t)(offset > st.st_size ? offset : st.st_size);
 		size_t bytes = length - 8;
 		if (end > AFC_FILE_LIMIT || bytes > AFC_FILE_LIMIT - end ||
-		    bytes > AFC_WRITE_BUDGET - afc->bytes_written) return AFC_NO_SPACE;
+		    bytes > AFC_WRITE_BUDGET - afc->volume->bytes_written) return AFC_NO_SPACE;
 		const uint8_t *start = data + 8;
 		while (bytes) {
 			ssize_t n = write(fd, start, bytes);
@@ -325,7 +325,7 @@ file_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_
 			if (n <= 0) return n < 0 ? afc_error(errno) : AFC_IO;
 			bytes -= (size_t)n;
 			start += n;
-			afc->bytes_written += (size_t)n;
+			afc->volume->bytes_written += (size_t)n;
 		}
 		return AFC_OK;
 	}
@@ -383,7 +383,7 @@ afc_ram_reply(struct afc_ram *afc, const uint8_t *request, size_t length, uint8_
 			}
 			int n = snprintf((char *)body, available, "Model%cXiaomi Mi 10S%cFSBlockSize%c%u%c"
 			    "FSTotalBytes%c%u%cFSFreeBytes%c%" PRIu64, 0, 0, 0, fs.f_bsize, 0, 0,
-			    AFC_WRITE_BUDGET, 0, 0, AFC_WRITE_BUDGET - afc->bytes_written);
+			    AFC_WRITE_BUDGET, 0, 0, AFC_WRITE_BUDGET - afc->volume->bytes_written);
 			status = n >= 0 && (size_t)n < available ? AFC_OK : AFC_LIMIT;
 			if (status == AFC_OK) written = (size_t)n + 1;
 			reply = AFC_DATA;

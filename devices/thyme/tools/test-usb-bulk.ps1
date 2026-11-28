@@ -3,7 +3,7 @@ param(
     [ValidateRange(5, 360)] [int] $WaitSeconds = 90,
     [ValidateRange(1, 6)] [int] $Rounds = 3,
     [switch] $UsbMux,
-    [switch] $BridgeStream,
+    [switch] $BridgeBus,
     [ValidateRange(0, 65535)] [int] $BridgePort,
     [ValidatePattern("^[a-f0-9]{64}$")] [string] $BridgeLocation
 )
@@ -13,6 +13,8 @@ if (-not ('ThymeUsbLoopback' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
+using System.Threading;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -198,7 +200,7 @@ public static class ThymeUsbLoopback
                 .Replace("-", "").ToLowerInvariant();
     }
 
-    private static bool Negotiate(IntPtr handle)
+    private static bool IsDevelopment(IntPtr handle)
     {
         var descriptor = new byte[18];
         uint count;
@@ -206,6 +208,12 @@ public static class ThymeUsbLoopback
         if (count != 18 || descriptor[8] != 9 || descriptor[9] != 0x12 || descriptor[10] != 1 ||
             descriptor[11] != 0 || descriptor[12] != 3 || descriptor[13] != 1)
             return false; // The separate loopback profile uses revision 0102.
+        return true;
+    }
+
+    private static bool Negotiate(IntPtr handle)
+    {
+        if (!IsDevelopment(handle)) return false;
         Send(handle, VersionRequest);
         Expect(handle, VersionReply);
         return true;
@@ -218,7 +226,7 @@ public static class ThymeUsbLoopback
             return null;
         return WithPipes(path, (handle, packet) =>
         {
-            if (!Negotiate(handle)) return null;
+            if (!(port == 0 ? IsDevelopment(handle) : Negotiate(handle))) return null;
             if (port != 0)
             {
                 Send(handle, ConnectRequest(port));
@@ -252,11 +260,11 @@ public static class ThymeUsbLoopback
         return bytes;
     }
 
-    private static byte[] ReceiveTcp(IntPtr handle, int maxPacket, int port)
+    private static byte[] ReceiveTcp(IntPtr handle, int maxPacket, TcpStream stream)
     {
         byte[] frame = ReadBulk(handle, maxPacket);
-        if (frame.Length < 28 || Read32(frame, 0) != 6 || frame[8] != (port >> 8) ||
-            frame[9] != (byte)port || frame[10] != 0xc0 || frame[11] != 0 || frame[20] != 0x50)
+        if (frame.Length < 28 || Read32(frame, 0) != 6 || frame[8] != (stream.Port >> 8) ||
+            frame[9] != (byte)stream.Port || frame[10] != (stream.Source >> 8) || frame[11] != (byte)stream.Source || frame[20] != 0x50)
             throw new IOException("Unexpected usbmux TCP header");
         uint length = Read32(frame, 4);
         if (length < frame.Length || length > 508)
@@ -272,110 +280,185 @@ public static class ThymeUsbLoopback
         return frame;
     }
 
-    private static void SendTcp(IntPtr handle, int port, uint seq, uint ack, byte flags,
-        byte[] data, int offset, int length)
+    private sealed class TcpStream
+    {
+        public int Source, Port;
+        public uint Seq = 0x01234567, Ack;
+        public bool Tls;
+    }
+
+    private static void SendTcp(IntPtr handle, TcpStream stream, byte flags,
+        byte[] data = null, int offset = 0, int length = 0)
     {
         var frame = new byte[28 + length];
-        Array.Copy(ConnectRequest(port), frame, 28);
+        Array.Copy(ConnectRequest(stream.Port), frame, 28);
         Write32(frame, 4, (uint)frame.Length);
-        Write32(frame, 12, seq);
-        Write32(frame, 16, ack);
+        frame[8] = (byte)(stream.Source >> 8);
+        frame[9] = (byte)stream.Source;
+        Write32(frame, 12, stream.Seq);
+        Write32(frame, 16, stream.Ack);
         frame[21] = flags;
         if (length > 0) Array.Copy(data, offset, frame, 28, length);
         Send(handle, frame);
     }
 
-    public static void Stream(string path, int port, string expectedLocation)
+    private static string Exchange(IntPtr handle, int packet, TcpStream stream, byte[] request)
+    {
+        bool framed = stream.Tls ? request.Length >= 5 && request.Length <= 18437 &&
+            request[0] >= 20 && request[0] <= 23 && request[1] == 3 && request[2] <= 3 &&
+            (request[3] * 256 + request[4]) == request.Length - 5 :
+            request.Length > 4 && request.Length <= LockdownMessageMax && Read32(request, 0) == request.Length - 4;
+        if (!framed) throw new IOException("Invalid Lockdown request frame");
+        byte[] reply = null;
+        for (int offset = 0; offset < request.Length;)
+        {
+            int size = Math.Min(request.Length - offset, packet - 28);
+            SendTcp(handle, stream, 0x18, request, offset, size);
+            stream.Seq = unchecked(stream.Seq + (uint)size);
+            offset += size;
+            reply = ReceiveTcp(handle, packet, stream);
+            if (reply.Length == 28 && reply[21] == 0x14) return "reset";
+            if (offset < request.Length &&
+                (reply.Length != 28 || reply[21] != 0x10 ||
+                 Read32(reply, 12) != stream.Ack || Read32(reply, 16) != stream.Seq))
+                throw new IOException("Unexpected acknowledgement of the Lockdown request");
+        }
+        if (stream.Tls && reply.Length == 28 && reply[21] == 0x10 &&
+            Read32(reply, 12) == stream.Ack && Read32(reply, 16) == stream.Seq)
+            return "empty";
+        using (var response = new MemoryStream())
+        {
+            while (true)
+            {
+                if (reply.Length == 28 && reply[21] == 0x14) return "reset";
+                int size = reply.Length - 28;
+                if (size <= 0 || size > LockdownMessageMax - response.Length ||
+                    Read32(reply, 12) != stream.Ack || Read32(reply, 16) != stream.Seq)
+                    throw new IOException("Unexpected Lockdown response segment");
+                response.Write(reply, 28, size);
+                stream.Ack = unchecked(stream.Ack + (uint)size);
+                if (reply[21] == 0x18) break;
+                if (reply[21] != 0x10) throw new IOException("Incomplete Lockdown response");
+                SendTcp(handle, stream, 0x10);
+                reply = ReceiveTcp(handle, packet, stream);
+            }
+            byte[] bytes = response.ToArray();
+            if (!stream.Tls && (bytes.Length <= 4 || Read32(bytes, 0) != bytes.Length - 4))
+                throw new IOException("Invalid Lockdown response length");
+            return Convert.ToBase64String(bytes);
+        }
+    }
+
+    private static void RunBus(IntPtr handle, int packet)
+    {
+        var streams = new Dictionary<int, TcpStream>();
+        int next = 0xbfff;
+        try
+        {
+            for (string line; (line = Console.ReadLine()) != null;)
+            {
+                string[] fields = line.Split(new[] {' '}, 3);
+                int number;
+                if (fields.Length < 2 || !Int32.TryParse(fields[1], out number) || number <= 0 || number > 65535)
+                    throw new IOException("Invalid WinUSB bridge command");
+                if (fields[0] == "P" && fields.Length == 2)
+                {
+                    Console.WriteLine(IsDevelopment(handle) ? "ready" : "missing");
+                    continue;
+                }
+                if (fields[0] == "O" && fields.Length == 2)
+                {
+                    do { next = next == 65535 ? 0xc000 : next + 1; } while (streams.ContainsKey(next));
+                    var stream = new TcpStream { Source = next, Port = number, Tls = number == 62080 || number == 62081 };
+                    SendTcp(handle, stream, 2);
+                    stream.Seq++;
+                    byte[] reply = ReceiveTcp(handle, packet, stream);
+                    if (reply.Length != 28 || Read32(reply, 16) != stream.Seq)
+                        throw new IOException("Unexpected usbmux connection reply");
+                    if (reply[21] == 0x14)
+                    {
+                        Console.WriteLine("refused");
+                        continue;
+                    }
+                    if (reply[21] != 0x12) throw new IOException("Unexpected usbmux SYN/ACK");
+                    stream.Ack = unchecked(Read32(reply, 12) + 1);
+                    SendTcp(handle, stream, 0x10);
+                    streams.Add(next, stream);
+                    Console.WriteLine("connected " + next);
+                    continue;
+                }
+                TcpStream selected;
+                streams.TryGetValue(number, out selected);
+                if (fields[0] == "C" && fields.Length == 2)
+                {
+                    if (selected != null)
+                    {
+                        SendTcp(handle, selected, 4);
+                        streams.Remove(number);
+                    }
+                    Console.WriteLine("closed");
+                }
+                else if (fields[0] == "T" && fields.Length == 2 && selected != null && !selected.Tls)
+                {
+                    selected.Tls = true;
+                    Console.WriteLine("ok");
+                }
+                else if (fields[0] == "D" && fields.Length == 3 && selected != null)
+                {
+                    string result = Exchange(handle, packet, selected, Convert.FromBase64String(fields[2]));
+                    if (result == "reset") streams.Remove(number);
+                    Console.WriteLine(result);
+                }
+                else
+                {
+                    throw new IOException("Unexpected WinUSB bridge stream command");
+                }
+            }
+        }
+        finally
+        {
+            foreach (TcpStream stream in streams.Values)
+            {
+                try { SendTcp(handle, stream, 4); }
+                catch (IOException) { break; }
+                catch (Win32Exception) { break; }
+            }
+        }
+    }
+
+    public static void Bus(string path, string expectedLocation)
     {
         if (path == null || Location(path) != expectedLocation)
         {
             Console.WriteLine("missing");
             return;
         }
-        WithPipes(path, (handle, packet) =>
+        using (var mutex = new Mutex(false, @"Local\HakiOSThymeWinUSB-" + expectedLocation))
         {
-            if (!Negotiate(handle))
+            bool acquired;
+            try { acquired = mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired)
             {
-                Console.WriteLine("missing");
-                return null;
+                Console.WriteLine("busy");
+                return;
             }
-            Send(handle, ConnectRequest(port));
-            byte[] reply = ReceiveTcp(handle, packet, port);
-            uint seq = 0x01234568;
-            if (reply.Length != 28 || Read32(reply, 16) != seq)
-                throw new IOException("Unexpected usbmux connection reply");
-            if (reply[21] == 0x14)
-            {
-                Console.WriteLine("refused");
-                return null;
-            }
-            if ((port != 62078 && port != 62080 && port != 62081) || reply[21] != 0x12)
-                throw new IOException("Unexpected usbmux SYN/ACK");
-            uint ack = unchecked(Read32(reply, 12) + 1);
-            SendTcp(handle, port, seq, ack, 0x10, null, 0, 0);
-            Console.WriteLine("connected");
             try
             {
-                bool tls = port == 62080 || port == 62081;
-                for (string line; (line = Console.ReadLine()) != null;)
+                WithPipes(path, (handle, packet) =>
                 {
-                    if (line == "TLS" && !tls)
+                    if (!Negotiate(handle))
                     {
-                        tls = true;
-                        continue;
+                        Console.WriteLine("missing");
+                        return null;
                     }
-                    byte[] request = Convert.FromBase64String(line);
-                    bool framed = tls ? request.Length >= 5 && request.Length <= 18437 &&
-                        request[0] >= 20 && request[0] <= 23 && request[1] == 3 && request[2] <= 3 &&
-                        (request[3] * 256 + request[4]) == request.Length - 5 :
-                        request.Length > 4 && request.Length <= LockdownMessageMax && Read32(request, 0) == request.Length - 4;
-                    if (!framed) throw new IOException("Invalid Lockdown request frame");
-                    for (int offset = 0; offset < request.Length;)
-                    {
-                        int size = Math.Min(request.Length - offset, packet - 28);
-                        SendTcp(handle, port, seq, ack, 0x18, request, offset, size);
-                        seq = unchecked(seq + (uint)size);
-                        offset += size;
-                        reply = ReceiveTcp(handle, packet, port);
-                        if (offset < request.Length &&
-                            (reply.Length != 28 || reply[21] != 0x10 ||
-                             Read32(reply, 12) != ack || Read32(reply, 16) != seq))
-                            throw new IOException("Unexpected acknowledgement of the Lockdown request");
-                    }
-                    if (tls && reply.Length == 28 && reply[21] == 0x10 &&
-                        Read32(reply, 12) == ack && Read32(reply, 16) == seq)
-                    {
-                        Console.WriteLine("empty");
-                        continue;
-                    }
-                    using (var response = new MemoryStream())
-                    {
-                        while (true)
-                        {
-                            int size = reply.Length - 28;
-                            if (size <= 0 || size > LockdownMessageMax - response.Length ||
-                                Read32(reply, 12) != ack || Read32(reply, 16) != seq)
-                                throw new IOException("Unexpected Lockdown response segment");
-                            response.Write(reply, 28, size);
-                            ack = unchecked(ack + (uint)size);
-                            if (reply[21] == 0x18) break;
-                            if (reply[21] != 0x10) throw new IOException("Incomplete Lockdown response");
-                            SendTcp(handle, port, seq, ack, 0x10, null, 0, 0);
-                            reply = ReceiveTcp(handle, packet, port);
-                        }
-                        byte[] bytes = response.ToArray();
-                        if (!tls && (bytes.Length <= 4 || Read32(bytes, 0) != bytes.Length - 4))
-                            throw new IOException("Invalid Lockdown response length");
-                        Console.WriteLine(Convert.ToBase64String(bytes));
-                    }
-                }
+                    Console.WriteLine("ready");
+                    RunBus(handle, packet);
+                    return null;
+                });
             }
-            finally
-            {
-                if ((reply[21] & 4) == 0) SendTcp(handle, port, seq, ack, 0x04, null, 0, 0);
-            }
-            return null;
-        });
+            finally { mutex.ReleaseMutex(); }
+        }
     }
 
     private static string WithPipes(string path, Func<IntPtr, int, string> action)
@@ -455,9 +538,9 @@ public static class ThymeUsbLoopback
 '@
 }
 
-if ($BridgeStream) {
-    if (!$BridgePort -or !$BridgeLocation) { throw 'A port and matching WinUSB location are required' }
-    [ThymeUsbLoopback]::Stream([ThymeUsbLoopback]::Find(), $BridgePort, $BridgeLocation)
+if ($BridgeBus) {
+    if (!$BridgeLocation) { throw 'A matching WinUSB location is required' }
+    [ThymeUsbLoopback]::Bus([ThymeUsbLoopback]::Find(), $BridgeLocation)
     return
 }
 

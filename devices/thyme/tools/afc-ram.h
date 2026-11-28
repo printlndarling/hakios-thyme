@@ -13,11 +13,14 @@ struct afc_handle {
 	uint64_t id;
 };
 
+struct afc_volume {
+	uint64_t next_handle, bytes_written;
+};
+
 struct afc_ram {
 	int root;
 	struct afc_handle files[16];
-	uint64_t next_handle;
-	uint64_t bytes_written;
+	struct afc_volume *volume;
 };
 
 bool afc_ram_open(struct afc_ram *);

@@ -10,6 +10,7 @@ import socket
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import uuid
 
 bridge = runpy.run_path(str(Path(__file__).with_name("usbmux-winusb.py")))
@@ -96,6 +97,23 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(stream.read(), b"")
         self.assertEqual(self.server.transport.calls, [("list",), (62078, LOCATION), message])
 
+    def test_second_socket_opens_and_closes_while_first_remains_active(self):
+        device = self.request(MessageType="ListDevices")["DeviceList"][0]
+        connect = plistlib.dumps(dict(MessageType="Connect", DeviceID=device["DeviceID"], PortNumber=socket.htons(62078)))
+        first = LOCKDOWN_HEADER.pack(1) + b"a"
+        second = LOCKDOWN_HEADER.pack(1) + b"b"
+        framed_reply = LOCKDOWN_HEADER.pack(5) + b"reply"
+        with self.exchange(connect) as (reply, client, stream):
+            self.assertEqual(reply["Number"], 0)
+            with self.exchange(connect) as (other_reply, other_client, other_stream):
+                self.assertEqual(other_reply["Number"], 0)
+                other_client.sendall(second)
+                self.assertEqual(other_stream.read(len(framed_reply)), framed_reply)
+            client.sendall(first)
+            self.assertEqual(stream.read(len(framed_reply)), framed_reply)
+        self.assertEqual(self.server.transport.calls, [("list",), (62078, LOCATION),
+                                                       (62078, LOCATION), second, first])
+
     def test_tls_upgrade_relays_records_and_skips_empty_output(self):
         identifier = self.request(MessageType="ListDevices")["DeviceList"][0]["DeviceID"]
         connect = plistlib.dumps(dict(MessageType="Connect", DeviceID=identifier, PortNumber=socket.htons(62078)))
@@ -165,7 +183,7 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(self.request(MessageType="ListDevices"), {"DeviceList": [entry]})
             client.sendall(message)
             self.assertEqual(stream.read(9), LOCKDOWN_HEADER.pack(5) + b"reply")
-        self.assertEqual(self.server.transport.calls, [("list",), (62078, LOCATION), message])
+        self.assertEqual(self.server.transport.calls, [("list",), (62078, LOCATION), ("list",), message])
 
     def test_explicit_record_only_for_the_attached_device(self):
         entry = self.request(MessageType="ListDevices")["DeviceList"][0]
@@ -206,6 +224,16 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.request(MessageType="Connect", DeviceID=1, PortNumber=65536)["Number"], 1)
         self.assertEqual(self.request(MessageType="Connect", DeviceID=1, PortNumber=62078)["Number"], 2)
         self.assertEqual(self.server.transport.calls, [])
+
+
+class CarrierDiscoveryTest(unittest.TestCase):
+    def test_probe_reuses_the_active_winusb_handle(self):
+        transport = bridge["WinUSB"].__new__(bridge["WinUSB"])
+        transport.wire = threading.Lock()
+        transport.bus, transport.location = object(), LOCATION
+        with patch.object(transport, "transact_locked", return_value=b"ready") as query:
+            self.assertEqual(transport.probe(), LOCATION)
+        query.assert_called_once_with(transport.bus, b"P 1")
 
 
 class DirectAddressTest(unittest.TestCase):

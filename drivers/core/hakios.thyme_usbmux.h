@@ -2,11 +2,14 @@
 #define HAKIOS_THYME_USBMUX_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define THYME_LOCKDOWN_PORT 62078u
 #define THYME_DIAGNOSTICS_PORT 62080u
 #define THYME_AFC_PORT 62081u
+#define THYME_USBMUX_STREAMS 6u
+#define THYME_USBMUX_SLOT_MASK 0xffu
 #define THYME_LOCKDOWN_MESSAGE_MAX 32768u
 #define THYME_LOCKDOWN_NODE "/dev/hakios-lockdown"
 
@@ -18,6 +21,7 @@
 #define THYME_LOCKDOWN_ABORT 0x04000000u
 #define THYME_LOCKDOWN_AFC 0x02000000u
 #define THYME_LOCKDOWN_OFFER_AFC 0x01000000u
+#define THYME_LOCKDOWN_CLOSED 0x00800000u
 
 /* The native-endian transaction ID precedes a framed plist or, when
  * TLS_RECORD is set, one TLS record. Echo the ID on write. A TLS write
@@ -25,11 +29,15 @@
  * plist reply to upgrade this stream once the complete reply is sent.
  * DIAGNOSTICS or AFC identifies a service, and NEW_SERVICE marks its
  * first record. OFFER_DIAGNOSTICS or OFFER_AFC admits one connection
- * to that service after this TLS reply. ABORT resets the current stream. */
+ * to that service after this TLS reply. ABORT resets the current stream.
+ * Echo the connection ID on write. CLOSED is a header-only event. */
 struct thyme_lockdown_message {
 	uint32_t transaction;
+	uint32_t connection;
 	uint8_t data[THYME_LOCKDOWN_MESSAGE_MAX];
 };
+
+#define THYME_LOCKDOWN_HEADER_SIZE offsetof(struct thyme_lockdown_message, data)
 
 void thyme_usbmux_reset(void);
 void thyme_usbmux_service(bool online);
@@ -37,6 +45,7 @@ int thyme_usbmux_feed(const uint8_t *input, unsigned length, uint8_t *reply);
 int thyme_usbmux_request(struct thyme_lockdown_message *message, unsigned capacity);
 bool thyme_usbmux_submit(const struct thyme_lockdown_message *message, unsigned length);
 bool thyme_usbmux_pending(void);
+bool thyme_usbmux_has_events(void);
 int thyme_usbmux_complete(uint8_t *reply, bool timeout);
 
 #endif
