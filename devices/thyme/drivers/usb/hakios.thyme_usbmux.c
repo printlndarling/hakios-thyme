@@ -36,7 +36,7 @@ static struct mux_connection *pending;
 static uint32_t closed[THYME_USBMUX_STREAMS];
 static uint32_t next_transaction, next_connection;
 static bool request_read, response_ready;
-static bool diagnostics_offered, afc_offered;
+static uint32_t offered_services;
 static uint8_t stream[2 * MUX_FRAME_MAX];
 static unsigned used;
 static bool negotiated, online;
@@ -87,12 +87,6 @@ close_stream(struct mux_connection *connection)
 }
 
 static void
-clear_offers(void)
-{
-	diagnostics_offered = afc_offered = false;
-}
-
-static void
 close_all(void)
 {
 	for (unsigned i = 0; i < THYME_USBMUX_STREAMS; i++) {
@@ -105,7 +99,7 @@ thyme_usbmux_reset(void)
 {
 	used = 0;
 	negotiated = false;
-	clear_offers();
+	offered_services = 0;
 	close_all();
 }
 
@@ -114,7 +108,7 @@ thyme_usbmux_service(bool enabled)
 {
 	online = enabled;
 	if (!online) {
-		clear_offers();
+		offered_services = 0;
 		for (unsigned i = 0; i < THYME_USBMUX_STREAMS; i++) {
 			if (&connections[i] != pending) close_stream(&connections[i]);
 		}
@@ -154,7 +148,8 @@ bool
 thyme_usbmux_submit(const struct thyme_lockdown_message *message, unsigned length)
 {
 	struct mux_connection *connection = pending;
-	const uint32_t service_offers = THYME_LOCKDOWN_OFFER_DIAGNOSTICS | THYME_LOCKDOWN_OFFER_AFC;
+	const uint32_t service_offers = THYME_LOCKDOWN_OFFER_DIAGNOSTICS | THYME_LOCKDOWN_OFFER_AFC |
+	    THYME_LOCKDOWN_OFFER_INSTALLATION;
 	const uint32_t controls = THYME_LOCKDOWN_START_TLS | service_offers | THYME_LOCKDOWN_ABORT;
 	uint32_t action = message->transaction & controls;
 	if (!connection || !request_read || response_ready || length > sizeof(connection->response) ||
@@ -226,8 +221,7 @@ send_response_segment(struct mux_connection *connection, uint8_t *reply)
 	connection->response_offset += size;
 	if (last) {
 		connection->response_offset = connection->response_length = 0;
-		if (connection->response_offers & THYME_LOCKDOWN_OFFER_DIAGNOSTICS) diagnostics_offered = true;
-		if (connection->response_offers & THYME_LOCKDOWN_OFFER_AFC) afc_offered = true;
+		offered_services |= connection->response_offers;
 		connection->response_offers = 0;
 		if (connection->start_tls) {
 			connection->tls_stream = true;
@@ -268,12 +262,33 @@ find_connection(uint16_t source, uint16_t dest)
 	return NULL;
 }
 
+static uint32_t
+offer_for_port(uint16_t port)
+{
+	switch (port) {
+	case THYME_DIAGNOSTICS_PORT: return THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
+	case THYME_AFC_PORT: return THYME_LOCKDOWN_OFFER_AFC;
+	case THYME_INSTALLATION_PORT: return THYME_LOCKDOWN_OFFER_INSTALLATION;
+	default: return 0;
+	}
+}
+
+static uint32_t
+type_for_port(uint16_t port)
+{
+	switch (port) {
+	case THYME_DIAGNOSTICS_PORT: return THYME_LOCKDOWN_DIAGNOSTICS;
+	case THYME_AFC_PORT: return THYME_LOCKDOWN_AFC;
+	case THYME_INSTALLATION_PORT: return THYME_LOCKDOWN_INSTALLATION;
+	default: return 0;
+	}
+}
+
 static int
 open_stream(uint16_t source, uint16_t dest, uint32_t seq, uint8_t *reply)
 {
-	bool *offer = dest == THYME_DIAGNOSTICS_PORT ? &diagnostics_offered :
-	    dest == THYME_AFC_PORT ? &afc_offered : NULL;
-	if (online && (dest == THYME_LOCKDOWN_PORT || (offer && *offer)) && !find_connection(source, dest)) {
+	uint32_t offer = offer_for_port(dest);
+	if (online && (dest == THYME_LOCKDOWN_PORT || (offered_services & offer)) && !find_connection(source, dest)) {
 		for (unsigned i = 0; i < THYME_USBMUX_STREAMS; i++) {
 			struct mux_connection *connection = &connections[i];
 			if (connection->peer_port) continue;
@@ -285,7 +300,7 @@ open_stream(uint16_t source, uint16_t dest, uint32_t seq, uint8_t *reply)
 			connection->peer_next = seq + 1;
 			connection->device_next = 1;
 			if (offer) {
-				*offer = false;
+				offered_services &= ~offer;
 				connection->new_service = connection->tls_stream = true;
 			}
 			return tcp_reply(reply, dest, source, 0, seq + 1, TCP_SYN | TCP_ACK, NULL, 0);
@@ -343,11 +358,10 @@ tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 				return tcp_reply(reply, dest, source, connection->device_next,
 				    connection->peer_next, TCP_ACK, NULL, 0);
 			}
-			next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_CLOSED - 1);
+			next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_OFFER_INSTALLATION - 1);
 			connection->transaction = next_transaction |
 			    (connection->tls_stream ? THYME_LOCKDOWN_TLS_RECORD : 0) |
-			    (dest == THYME_DIAGNOSTICS_PORT ? THYME_LOCKDOWN_DIAGNOSTICS : 0) |
-			    (dest == THYME_AFC_PORT ? THYME_LOCKDOWN_AFC : 0) |
+			    type_for_port(dest) |
 			    (connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
 			connection->new_service = false;
 			pending = connection;
@@ -372,7 +386,7 @@ respond(const uint8_t *frame, unsigned length, uint8_t *reply)
 		memset(reply, 0, MUX_VERSION_SIZE);
 		put_be32(reply + 4, MUX_VERSION_SIZE);
 		put_be32(reply + MUX_HEADER_SIZE, 1);
-		clear_offers();
+		offered_services = 0;
 		close_all();
 		negotiated = true;
 		return MUX_VERSION_SIZE;

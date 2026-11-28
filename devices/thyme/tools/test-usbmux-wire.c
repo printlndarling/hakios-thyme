@@ -386,6 +386,7 @@ main(void)
 	tls_upgrade(reply);
 	service_admission(reply, THYME_DIAGNOSTICS_PORT, THYME_LOCKDOWN_DIAGNOSTICS, THYME_LOCKDOWN_OFFER_DIAGNOSTICS);
 	service_admission(reply, THYME_AFC_PORT, THYME_LOCKDOWN_AFC, THYME_LOCKDOWN_OFFER_AFC);
+	service_admission(reply, THYME_INSTALLATION_PORT, THYME_LOCKDOWN_INSTALLATION, THYME_LOCKDOWN_OFFER_INSTALLATION);
 	concurrent_connections(reply);
 	parallel_service_offers(reply);
 	puts("usbmux v1 replay passed (small and 32 KiB records, stale ACKs, closed ports, TLS upgrade and concurrent connections)");

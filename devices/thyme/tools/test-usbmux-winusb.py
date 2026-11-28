@@ -144,7 +144,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_service_port_relays_tls_from_the_first_record(self):
         device = self.request(MessageType="ListDevices")["DeviceList"][0]
-        for port in (bridge["DIAGNOSTICS_PORT"], bridge["AFC_PORT"]):
+        for port in bridge["SERVICE_PORTS"]:
             with self.subTest(port=port):
                 self.check_service_port(device, port)
 

@@ -8,6 +8,7 @@
 #define THYME_LOCKDOWN_PORT 62078u
 #define THYME_DIAGNOSTICS_PORT 62080u
 #define THYME_AFC_PORT 62081u
+#define THYME_INSTALLATION_PORT 62082u
 #define THYME_USBMUX_STREAMS 6u
 #define THYME_USBMUX_SLOT_MASK 0xffu
 #define THYME_LOCKDOWN_MESSAGE_MAX 32768u
@@ -22,14 +23,16 @@
 #define THYME_LOCKDOWN_AFC 0x02000000u
 #define THYME_LOCKDOWN_OFFER_AFC 0x01000000u
 #define THYME_LOCKDOWN_CLOSED 0x00800000u
+#define THYME_LOCKDOWN_INSTALLATION 0x00400000u
+#define THYME_LOCKDOWN_OFFER_INSTALLATION 0x00200000u
 
 /* The native-endian transaction ID precedes a framed plist or, when
  * TLS_RECORD is set, one TLS record. Echo the ID on write. A TLS write
  * can contain zero or more outbound TLS records. Set START_TLS on a
  * plist reply to upgrade this stream once the complete reply is sent.
- * DIAGNOSTICS or AFC identifies a service, and NEW_SERVICE marks its
- * first record. OFFER_DIAGNOSTICS or OFFER_AFC admits one connection
- * to that service after this TLS reply. ABORT resets the current stream.
+ * The service bit identifies the stream, and NEW_SERVICE marks
+ * its first record. An OFFER bit admits one connection to that
+ * service after this TLS reply. ABORT resets the current stream.
  * Echo the connection ID on write. CLOSED is a header-only event. */
 struct thyme_lockdown_message {
 	uint32_t transaction;

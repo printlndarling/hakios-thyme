@@ -240,13 +240,18 @@ mkdir -p out/thyme-boot
 openssl_headers=/usr/include/node/openssl/archs/darwin64-arm64-cc/no-asm/include
 jb_lib="$PWD/jb/root/var/jb/usr/lib"
 xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
+  -O2 -Wall -Wextra -fobjc-arc -I devices/thyme/tools \
+  -c devices/thyme/tools/installation-inventory.m \
+  -o out/thyme-boot/installation-inventory.o
+xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
   -O2 -Wall -Wextra -I drivers/core -I userland/src \
   -I "$openssl_headers" -I /usr/include/node \
-  -framework CoreFoundation -framework Security -lresolv \
+  -framework CoreFoundation -framework Security -framework Foundation \
+  -framework MobileCoreServices -lobjc -lresolv \
   "$jb_lib/libssl.3.dylib" "$jb_lib/libcrypto.3.dylib" -Wl,-rpath,/var/jb/usr/lib \
   -o out/thyme-boot/lockdown-usb devices/thyme/tools/lockdown-usb.c \
   devices/thyme/tools/lockdown-pairing.c devices/thyme/tools/lockdown-tls.c \
-  devices/thyme/tools/afc-ram.c
+  devices/thyme/tools/afc-ram.c out/thyme-boot/installation-inventory.o
 python3 tools/hdb.py --host PHONE_LAN_IP push out/thyme-boot/lockdown-usb /private/var/tmp/lockdown-usb
 python3 tools/hdb.py --host PHONE_LAN_IP shell chmod 700 /private/var/tmp/lockdown-usb
 python3 tools/hdb.py --host PHONE_LAN_IP shell /private/var/tmp/lockdown-usb
@@ -327,7 +332,7 @@ The device presents the paired device certificate, requires proof of
 the exact approved client certificate, and rechecks the active RAM
 approval before processing encrypted requests. This supports encrypted read-only queries and ends
 the session on StopSession or revocation. Open a fresh connection for
-another session. System management services are still pending.
+another session.
 
 The default TLS client identity is the approved host leaf. The OpenSSL
 backend in libimobiledevice 1.3.0 presents the pair record's root as its
@@ -424,6 +429,47 @@ python3 devices/thyme/tools/usbmux-winusb.py --pair-record "$fixture/pair.plist"
 rmdir "$fixture"
 ```
 
+#### Read registered applications over USB
+
+An authenticated development host can open
+`com.apple.mobile.installation_proxy` on port 62082 through a single-use
+StartService grant and a separate mutual TLS session. `Browse` and
+`Lookup` read the current LaunchServices registry, with application type,
+bundle ID and attribute filters. Records include the registered bundle
+path and available bundle metadata. Replies use the current 32 KiB
+USB buffer. An inventory that exceeds the reply limit returns
+`LookupFailed`. Installation, removal and other mutation commands return
+`PermissionDenied`.
+
+On an active USB profile 2 development boot, compare the applications
+returned by the original libimobiledevice API and ideviceinstaller 1.1.1
+with `uicache -l` over pinned SSH. Add `--reattach` to query the service
+after a software detach and reattach. This uses the private WinUSB bridge.
+
+```sh
+fixture=$(mktemp -d /dev/shm/thyme-inventory.XXXXXXXX)
+python3 devices/thyme/tools/usbmux-winusb.py --pair-record "$fixture/pair.plist" -- \
+  python3 devices/thyme/tools/test-installation-inventory.py --hdb-state ssh/hdb \
+  --stock-record "$fixture/pair.plist" --cli
+rmdir "$fixture"
+```
+
+When LAN is unavailable, create a dedicated RAM test companion. Run
+`test-installation-inventory.py --prepare-ram-fixture "$fixture/material"`
+on the host. Cross-compile `test-installation-capture.c` with the same arm64
+SDK as the daemon. Add the resulting `inventory-capture` and only the
+generated `approval.plist` to the local companion as `inventory-approval`.
+Add `/redwood/bin/inventory-capture /redwood/bin/inventory-approval &` to its
+development scenario alongside the daemon. The helper checks ramfs
+before staging the certificate pins. It refreshes the `uicache -l`
+snapshot during first-boot app registration. Give the device about two
+minutes to finish registering applications after USB handoff. The stock
+AFC API fetches the latest snapshot over an authenticated connection.
+Replace `--hdb-state ssh/hdb` with `--ram-fixture "$fixture/material"` in the
+test command. Keep the temporary root key and pair record on the host in
+`/dev/shm`. The guarded reboot clears the companion's RAM approval and
+snapshot. Remove the local temporary credentials after the run.
+
 #### Discover the SSH address over USB
 
 When the development scene contains both HDB and the USB Lockdown
@@ -487,11 +533,10 @@ reset.
    Extend the USB bulk transport to support concurrent system services.
 2. Verify native host discovery and the standard device trust prompt.
    Export other verified thyme hardware and OS information as needed.
-3. Extend AFC coverage and add authenticated installation proxy, logs
-   and screenshots. The installer opens its proxy while Lockdown is
-   still connected and keeps it open during AFC upload. Integrate and
-   validate the installation service with an approved developer app
-   and files in RAM. [ideviceinstaller connection flow](https://github.com/libimobiledevice/ideviceinstaller/blob/master/src/ideviceinstaller.c#L817-L958)
+3. Extend AFC coverage and add logs and screenshots. Integrate and
+   validate installation with an approved developer app and files in
+   RAM through the authenticated installation proxy.
+   [ideviceinstaller connection flow](https://github.com/libimobiledevice/ideviceinstaller/blob/master/src/ideviceinstaller.c#L817-L958)
 4. Test host identification and device management separately in
    i4Tools, 3uTools, iMazing, iTunes and Finder wherever available.
    Keep vendor-service and authorization results separate. Flashing

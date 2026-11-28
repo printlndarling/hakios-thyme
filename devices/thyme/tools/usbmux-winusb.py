@@ -34,6 +34,8 @@ LOCKDOWN_HEADER = struct.Struct(">I")
 LOCKDOWN_MESSAGE_MAX = 32768
 DIAGNOSTICS_PORT = 62080
 AFC_PORT = 62081
+INSTALLATION_PORT = 62082
+SERVICE_PORTS = (DIAGNOSTICS_PORT, AFC_PORT, INSTALLATION_PORT)
 TLS_HEADER = struct.Struct(">BBBH")
 TLS_PAYLOAD_MAX = 18432
 MAX_ENCODED_LINE = 4 * ((LOCKDOWN_MESSAGE_MAX + 2) // 3) + 2
@@ -209,7 +211,7 @@ class WinUSBSession:
         self.transport = transport
         self.bus = bus
         self.source = str(source).encode()
-        self.tls = port in (DIAGNOSTICS_PORT, AFC_PORT)
+        self.tls = port in SERVICE_PORTS
 
     def command(self, verb):
         return verb + b" " + self.source
@@ -379,7 +381,7 @@ class Client(socketserver.StreamRequestHandler):
                 connected = True
                 self.connection.settimeout(None)
                 self.reply(result(0), tag)
-                if port in (DIAGNOSTICS_PORT, AFC_PORT):
+                if port in SERVICE_PORTS:
                     self.relay_tls(session)
                 else:
                     self.relay_lockdown(session)

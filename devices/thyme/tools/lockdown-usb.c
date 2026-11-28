@@ -14,6 +14,7 @@
 #include "hdb_network.h"
 #include "lockdown-tls.h"
 #include "afc-ram.h"
+#include "installation-inventory.h"
 
 static SecKeyRef
 create_device_key(void)
@@ -136,12 +137,16 @@ struct service_offer {
 	time_t deadline;
 };
 
-enum { DIAGNOSTICS_OFFER, AFC_OFFER, SERVICE_OFFERS };
+enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SERVICE_OFFERS };
 
 static unsigned
 service_index(int port)
 {
-	return port == THYME_AFC_PORT ? AFC_OFFER : DIAGNOSTICS_OFFER;
+	switch (port) {
+	case THYME_AFC_PORT: return AFC_OFFER;
+	case THYME_INSTALLATION_PORT: return INSTALLATION_OFFER;
+	default: return DIAGNOSTICS_OFFER;
+	}
 }
 
 struct daemon_stream {
@@ -282,7 +287,8 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 		CFDictionarySetValue(reply, CFSTR("Request"), name);
 		CFTypeRef service = CFDictionaryGetValue(request, CFSTR("Service"));
 		const int port = service && CFEqual(service, CFSTR("com.apple.mobile.diagnostics_relay")) ? THYME_DIAGNOSTICS_PORT :
-		    service && CFEqual(service, CFSTR("com.apple.afc")) ? THYME_AFC_PORT : 0;
+		    service && CFEqual(service, CFSTR("com.apple.afc")) ? THYME_AFC_PORT :
+		    service && CFEqual(service, CFSTR("com.apple.mobile.installation_proxy")) ? THYME_INSTALLATION_PORT : 0;
 		if (!encrypted) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("SessionInactive"));
 		} else if (!port) {
@@ -341,22 +347,30 @@ parse_size(const uint8_t *frame, size_t *size)
 static size_t
 frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capacity,
     CFDictionaryRef info, CFDataRef public_key, struct lockdown_pairing *pairing,
-    SecKeyRef key, struct lockdown_tls *tls, bool encrypted, bool diagnostics,
+    SecKeyRef key, struct lockdown_tls *tls, bool encrypted, int service_port,
     struct service_offer *offers, bool *stop, uint32_t *offered)
 {
 	CFDataRef bytes = CFDataCreate(kCFAllocatorDefault, payload, (CFIndex)length);
 	if (!bytes) return 0;
 	CFPropertyListRef list = CFPropertyListCreateWithData(kCFAllocatorDefault, bytes, kCFPropertyListImmutable, NULL, NULL);
 	CFRelease(bytes);
+	CFDictionaryRef request = list && CFGetTypeID(list) == CFDictionaryGetTypeID() ? list : NULL;
+	if (service_port == THYME_INSTALLATION_PORT) {
+		*stop = false;
+		*offered = 0;
+		/* Leave room for the two TLS record headers and authentication tags. */
+		size_t written = capacity > 256 ? installation_inventory_reply(request, output, capacity - 256) : 0;
+		if (list) CFRelease(list);
+		return written;
+	}
 	CFMutableDictionaryRef reply = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
 	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	if (!reply) {
 		if (list) CFRelease(list);
 		return 0;
 	}
-	CFDictionaryRef request = list && CFGetTypeID(list) == CFDictionaryGetTypeID() ? list : NULL;
 	*offered = 0;
-	if (diagnostics) {
+	if (service_port == THYME_DIAGNOSTICS_PORT) {
 		*stop = dispatch_diagnostics(request, reply, info);
 	} else {
 		dispatch(request, reply, info, public_key, pairing, key, tls, encrypted, offers);
@@ -366,7 +380,8 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		CFNumberRef number = CFDictionaryGetValue(reply, CFSTR("Port"));
 		int port;
 		if (encrypted && number && CFNumberGetValue(number, kCFNumberIntType, &port)) {
-			*offered = port == THYME_AFC_PORT ? THYME_LOCKDOWN_OFFER_AFC : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
+			*offered = port == THYME_AFC_PORT ? THYME_LOCKDOWN_OFFER_AFC :
+			    port == THYME_INSTALLATION_PORT ? THYME_LOCKDOWN_OFFER_INSTALLATION : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
 		}
 	}
 	if (list) CFRelease(list);
@@ -391,9 +406,10 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
     CFDictionaryRef info, CFDataRef public_key, struct lockdown_pairing *pairing, SecKeyRef key,
     struct service_offer *offers, struct afc_ram *afc)
 {
-	bool diagnostics = (message->transaction & THYME_LOCKDOWN_DIAGNOSTICS) != 0;
 	bool file_service = (message->transaction & THYME_LOCKDOWN_AFC) != 0;
-	int port = file_service ? THYME_AFC_PORT : diagnostics ? THYME_DIAGNOSTICS_PORT : THYME_LOCKDOWN_PORT;
+	int port = file_service ? THYME_AFC_PORT :
+	    message->transaction & THYME_LOCKDOWN_DIAGNOSTICS ? THYME_DIAGNOSTICS_PORT :
+	    message->transaction & THYME_LOCKDOWN_INSTALLATION ? THYME_INSTALLATION_PORT : THYME_LOCKDOWN_PORT;
 	if ((message->transaction & THYME_LOCKDOWN_NEW_SERVICE) && !open_service(&offers[service_index(port)], pairing, tls, key, afc, port)) {
 		message->transaction |= THYME_LOCKDOWN_ABORT;
 		return 0;
@@ -429,7 +445,7 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 			reply = afc_ram_reply(afc, tls->plaintext, frame_size, message->data, sizeof(message->data));
 		} else {
 			reply = frame_reply(tls->plaintext + header, frame_size - header, message->data,
-			    sizeof(message->data), info, public_key, pairing, key, tls, true, diagnostics, offers, &stop, &offered);
+			    sizeof(message->data), info, public_key, pairing, key, tls, true, port, offers, &stop, &offered);
 		}
 		size_t written = 0;
 		if (!reply || !SSL_write_ex(tls->connection, message->data, reply, &written) || written != reply) {
@@ -522,7 +538,7 @@ main(void)
 				bool stop;
 				uint32_t offered;
 				length = frame_reply(message.data + sizeof(uint32_t), size, message.data, sizeof(message.data),
-				    info, public_key, &pairing, key, &stream->tls, false, false, offers, &stop, &offered);
+				    info, public_key, &pairing, key, &stream->tls, false, THYME_LOCKDOWN_PORT, offers, &stop, &offered);
 			}
 			if (!length) {
 				clear_session(stream);

@@ -1,5 +1,37 @@
 ## Chronological Verification Logs & Evidence
 
+## Read-only application inventory over USB on thyme (2026-11-29)
+
+- The final 345 s guarded run used kernel `0ad505ad67e7`, companion
+  `97520a331f12` and Lockdown daemon `ecc8b95aa8d5`. The earlier test
+  used a LaunchServices selector that omitted nine registered embedded
+  apps. Four rootless apps also changed registered paths during first
+  boot. The final run enumerated the complete registry and compared
+  paths after initial registration settled.
+- Unmodified libimobiledevice passed `Browse`, `Lookup`, application
+  type filtering and requested attribute projection. Two independent
+  host connections read the same 176 bundle IDs and paths as on-device
+  `uicache -l`. Unmodified ideviceinstaller 1.1.1 matched both lists.
+  Lockdown remained active while the separate installation proxy
+  connection queried the registry.
+- Without an offer the port refused connections. Plaintext StartService
+  failed, the granted port required mutual TLS, and the grant could be
+  used once. An Install request returned PermissionDenied, and malformed
+  listing options returned InvalidArgument. Unmodified ideviceinfo and
+  idevicediagnostics passed regression checks on the same image.
+- The host's default route selected a different source from the enrolled
+  HDB peer. The final run used a dedicated local RAM test companion. It
+  staged the test host's existing approval format on ramfs and captured
+  `uicache -l` for retrieval over authenticated AFC. Windows still bound
+  the development device to WinUSB. Native i4Tools discovery remains open.
+- The guard returned to Android. The complete logdump partition SHA-256
+  matched before and after.
+- Evidence is in `out/thyme-boot/usb-apps-final.PKFRoFu1/`.
+  `installation-inventory.log` SHA-256
+  `c7b26b7d096835713a11f68963fcbe3982aba40057ef45f82cb614cb705e025c`.
+  `installation-and-stock-regression.log` SHA-256
+  `96dcd7b758513cb35fce43a7d2eedf2b184fbe6100dd6f4f352bdc8a0b29c165`.
+
 ## Concurrent authenticated USB sockets on thyme (2026-11-29)
 
 - Initial guarded runs with kernel `2a5310613e24` exposed two issues
