@@ -381,7 +381,7 @@ public static class ThymeUsbLoopback
                 if (fields[0] == "O" && fields.Length == 2)
                 {
                     do { next = next == 65535 ? 0xc000 : next + 1; } while (streams.ContainsKey(next));
-                    var stream = new TcpStream { Source = next, Port = number, Tls = number == 62080 || number == 62081 || number == 62082 };
+                    var stream = new TcpStream { Source = next, Port = number, Tls = number == 62080 || number == 62081 || number == 62082 || number == 62083 };
                     SendTcp(handle, stream, 2);
                     stream.Seq++;
                     byte[] reply = ReceiveTcp(handle, packet, stream);

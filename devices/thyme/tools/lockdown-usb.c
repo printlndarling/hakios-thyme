@@ -16,6 +16,7 @@
 #include "lockdown-tls.h"
 #include "afc-ram.h"
 #include "installation-inventory.h"
+#include "screenshot-link.h"
 
 static SecKeyRef
 create_device_key(void)
@@ -138,7 +139,7 @@ struct service_offer {
 	time_t deadline;
 };
 
-enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SERVICE_OFFERS };
+enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SCREENSHOT_OFFER, SERVICE_OFFERS };
 
 static unsigned
 service_index(int port)
@@ -146,6 +147,7 @@ service_index(int port)
 	switch (port) {
 	case THYME_AFC_PORT: return AFC_OFFER;
 	case THYME_INSTALLATION_PORT: return INSTALLATION_OFFER;
+	case THYME_SCREENSHOT_PORT: return SCREENSHOT_OFFER;
 	default: return DIAGNOSTICS_OFFER;
 	}
 }
@@ -154,6 +156,7 @@ struct daemon_stream {
 	uint32_t id;
 	struct lockdown_tls tls;
 	struct afc_ram afc;
+	enum screenshot_phase screenshot;
 };
 
 static void
@@ -161,6 +164,7 @@ clear_session(struct daemon_stream *stream)
 {
 	lockdown_tls_clear(&stream->tls);
 	afc_ram_close(&stream->afc);
+	stream->screenshot = SCREENSHOT_NEW;
 }
 
 static void
@@ -289,10 +293,11 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 		CFTypeRef service = CFDictionaryGetValue(request, CFSTR("Service"));
 		const int port = service && CFEqual(service, CFSTR("com.apple.mobile.diagnostics_relay")) ? THYME_DIAGNOSTICS_PORT :
 		    service && CFEqual(service, CFSTR("com.apple.afc")) ? THYME_AFC_PORT :
-		    service && CFEqual(service, CFSTR("com.apple.mobile.installation_proxy")) ? THYME_INSTALLATION_PORT : 0;
+		    service && CFEqual(service, CFSTR("com.apple.mobile.installation_proxy")) ? THYME_INSTALLATION_PORT :
+		    service && CFEqual(service, CFSTR("com.apple.mobile.screenshotr")) ? THYME_SCREENSHOT_PORT : 0;
 		if (!encrypted) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("SessionInactive"));
-		} else if (!port) {
+		} else if (!port || (port == THYME_SCREENSHOT_PORT && !screenshot_enabled())) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("InvalidService"));
 		} else {
 			CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
@@ -382,7 +387,8 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		int port;
 		if (encrypted && number && CFNumberGetValue(number, kCFNumberIntType, &port)) {
 			*offered = port == THYME_AFC_PORT ? THYME_LOCKDOWN_OFFER_AFC :
-			    port == THYME_INSTALLATION_PORT ? THYME_LOCKDOWN_OFFER_INSTALLATION : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
+			    port == THYME_INSTALLATION_PORT ? THYME_LOCKDOWN_OFFER_INSTALLATION :
+			    port == THYME_SCREENSHOT_PORT ? THYME_LOCKDOWN_OFFER_SCREENSHOT : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
 		}
 	}
 	if (list) CFRelease(list);
@@ -402,13 +408,29 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 	return written;
 }
 
-static int
-process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, size_t length,
-    CFDictionaryRef info, CFDataRef public_key, struct lockdown_pairing *pairing, SecKeyRef key,
-    struct service_offer *offers, struct afc_ram *afc)
+static bool
+write_tls_plist(struct lockdown_tls *tls, CFDataRef data)
 {
+	if (!data) return false;
+	size_t size = (size_t)CFDataGetLength(data), written = 0;
+	uint32_t length = htonl((uint32_t)size);
+	bool sent = size && size <= UINT32_MAX &&
+	    SSL_write_ex(tls->connection, &length, sizeof(length), &written) && written == sizeof(length) &&
+	    SSL_write_ex(tls->connection, CFDataGetBytePtr(data), size, &written) && written == size;
+	CFRelease(data);
+	return sent;
+}
+
+static int
+process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message, size_t length,
+    CFDictionaryRef info, CFDataRef public_key, struct lockdown_pairing *pairing, SecKeyRef key,
+    struct service_offer *offers)
+{
+	struct lockdown_tls *tls = &stream->tls;
+	struct afc_ram *afc = &stream->afc;
 	bool file_service = (message->transaction & THYME_LOCKDOWN_AFC) != 0;
-	int port = file_service ? THYME_AFC_PORT :
+	bool screen_service = (message->transaction & THYME_LOCKDOWN_SCREENSHOT) != 0;
+	int port = file_service ? THYME_AFC_PORT : screen_service ? THYME_SCREENSHOT_PORT :
 	    message->transaction & THYME_LOCKDOWN_DIAGNOSTICS ? THYME_DIAGNOSTICS_PORT :
 	    message->transaction & THYME_LOCKDOWN_INSTALLATION ? THYME_INSTALLATION_PORT : THYME_LOCKDOWN_PORT;
 	if ((message->transaction & THYME_LOCKDOWN_NEW_SERVICE) && !open_service(&offers[service_index(port)], pairing, tls, key, afc, port)) {
@@ -425,6 +447,9 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 		keep = lockdown_pair_authorized(pairing, NULL, &certs) && certs.root_client == tls->root_client &&
 		    CFEqual(pairing->accepted, tls->pairing);
 		if (keep && file_service && afc->root < 0) keep = afc_ram_open(afc);
+		if (keep && screen_service && stream->screenshot == SCREENSHOT_NEW) {
+			keep = screenshot_enabled() && write_tls_plist(tls, screenshot_announce(&stream->screenshot));
+		}
 		if (!keep) SSL_shutdown(tls->connection);
 	}
 	size_t header = file_service ? AFC_HEADER_SIZE : sizeof(uint32_t);
@@ -442,30 +467,36 @@ process_tls(struct lockdown_tls *tls, struct thyme_lockdown_message *message, si
 			break;
 		}
 		if (tls->plaintext_length < frame_size) break;
-		if (file_service && lockdown_tls_pending(tls) >= sizeof(message->data)) {
+		if ((file_service || screen_service) && lockdown_tls_pending(tls) >= sizeof(message->data)) {
 			deferred = true;
 			break;
 		}
 		bool stop = false;
 		uint32_t offered = 0;
-		size_t reply_capacity = file_service ? afc_reply_capacity(tls->plaintext, frame_size) : sizeof(message->data);
-		uint8_t *output = reply_capacity > sizeof(message->data) ? malloc(reply_capacity) : message->data;
-		if (!output) {
-			keep = false;
-			break;
-		}
-		size_t reply;
-		if (file_service) {
-			reply = afc_ram_reply(afc, tls->plaintext, frame_size, output, reply_capacity);
+		if (screen_service) {
+			CFDataRef reply = screenshot_reply(&stream->screenshot, tls->plaintext + header,
+			    frame_size - header, &stop);
+			keep = stop || write_tls_plist(tls, reply);
 		} else {
-			reply = frame_reply(tls->plaintext + header, frame_size - header, output,
-			    reply_capacity, info, public_key, pairing, key, tls, true, port, offers, &stop, &offered);
-		}
-		size_t written = 0;
-		keep = reply && SSL_write_ex(tls->connection, output, reply, &written) && written == reply;
-		if (output != message->data) {
-			OPENSSL_cleanse(output, reply);
-			free(output);
+			size_t reply_capacity = file_service ? afc_reply_capacity(tls->plaintext, frame_size) : sizeof(message->data);
+			uint8_t *output = reply_capacity > sizeof(message->data) ? malloc(reply_capacity) : message->data;
+			if (!output) {
+				keep = false;
+				break;
+			}
+			size_t reply;
+			if (file_service) {
+				reply = afc_ram_reply(afc, tls->plaintext, frame_size, output, reply_capacity);
+			} else {
+				reply = frame_reply(tls->plaintext + header, frame_size - header, output,
+				    reply_capacity, info, public_key, pairing, key, tls, true, port, offers, &stop, &offered);
+			}
+			size_t written = 0;
+			keep = reply && SSL_write_ex(tls->connection, output, reply, &written) && written == reply;
+			if (output != message->data) {
+				OPENSSL_cleanse(output, reply);
+				free(output);
+			}
 		}
 		if (!keep) break;
 		publish_offers |= offered;
@@ -553,8 +584,7 @@ main(void)
 			stream->id = message.connection;
 		}
 		if (message.transaction & THYME_LOCKDOWN_TLS_RECORD) {
-			length = (size_t)process_tls(&stream->tls, &message, length, info, public_key,
-			    &pairing, key, offers, &stream->afc);
+			length = (size_t)process_tls(stream, &message, length, info, public_key, &pairing, key, offers);
 		} else {
 			size_t size;
 			if (length <= sizeof(uint32_t) || !parse_size(message.data, &size) || length != sizeof(uint32_t) + size) {

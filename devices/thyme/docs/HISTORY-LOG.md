@@ -1,5 +1,31 @@
 ## Chronological Verification Logs & Evidence
 
+## Authenticated full-resolution USB screenshots on thyme (2026-11-29)
+
+- The 405 s guarded run used kernel `930a4633c199`, companion
+  `a6196ca0e465` and Lockdown daemon `f8307580f9ed`. It enabled the
+  root-only HDB framebuffer and exposed the screenshot service on 62083.
+- Original idevicescreenshot captured a 1080×2340 PNG of 2,230,232 bytes
+  in 12.86 s. After display idle, a new request returned a full-resolution
+  black frame. Waking the display with the lock button via pinned HDB
+  produced a 2,775,682-byte color PNG in 14.29 s. The two awake captures
+  differed in 2,516,881 rendered pixels.
+- The service refused access with no grant and refused plaintext
+  StartService. An authorized grant required mutual TLS. A client with
+  the correct server CA and no client certificate was refused.
+  Reusing the grant failed while the authenticated Lockdown connection
+  still returned the hardware model.
+- The original installation proxy regression matched all 176
+  registered paths. The ASan/UBSan wire replay and the host bridge
+  and HDB tests passed.
+- The guard returned to Android. The complete logdump partition SHA-256
+  matched before and after the run.
+- Evidence is in `out/thyme-boot/usb-screenshot.ALkZhpI1/`.
+  `wake-capture.log` SHA-256
+  `b841be8e4b339eaa4dd6404303e75834e31c173e8e4b021835d4e2443145aeaa`.
+  `inventory-regression.log` SHA-256
+  `c7b26b7d096835713a11f68963fcbe3982aba40057ef45f82cb614cb705e025c`.
+
 ## Multi-megabyte authenticated USB replies on thyme (2026-11-29)
 
 - The 405 s guarded run used kernel `63a1e662c133`, companion

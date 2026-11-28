@@ -476,6 +476,7 @@ main(void)
 	service_admission(reply, THYME_DIAGNOSTICS_PORT, THYME_LOCKDOWN_DIAGNOSTICS, THYME_LOCKDOWN_OFFER_DIAGNOSTICS);
 	service_admission(reply, THYME_AFC_PORT, THYME_LOCKDOWN_AFC, THYME_LOCKDOWN_OFFER_AFC);
 	service_admission(reply, THYME_INSTALLATION_PORT, THYME_LOCKDOWN_INSTALLATION, THYME_LOCKDOWN_OFFER_INSTALLATION);
+	service_admission(reply, THYME_SCREENSHOT_PORT, THYME_LOCKDOWN_SCREENSHOT, THYME_LOCKDOWN_OFFER_SCREENSHOT);
 	concurrent_connections(reply);
 	parallel_service_offers(reply);
 	streamed_tls_response(reply);
