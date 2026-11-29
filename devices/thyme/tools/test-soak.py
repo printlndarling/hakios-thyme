@@ -50,6 +50,7 @@ class SoakTest(unittest.TestCase):
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_TEMP="310", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
+            SOAK_TURNSTILE_BATCH="0", TEST_TURNSTILE_BATCH="0",
             SOAK_ADSP_DELAY_S="0", TEST_ADSP_DELAY_S="0",
             SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
         )
@@ -85,6 +86,12 @@ case "$1" in
         for arg in thermal=1 thermal_stop=60 thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
+        case " $XL_CMDLINE :$TEST_TURNSTILE_BATCH" in
+            *" turnstile_batch=1 "*:1) ;;
+            *" turnstile_batch="*) exit 29 ;;
+            *:0) ;;
+            *) exit 30 ;;
+        esac
         case " $XL_CMDLINE :$TEST_ADSP_DELAY_S" in
             *" adsp_start_delay=$TEST_ADSP_DELAY_S "*:*) [ "$TEST_ADSP_DELAY_S" != 0 ] || exit 27 ;;
             *" adsp_start_delay="*) exit 27 ;;
@@ -203,6 +210,15 @@ esac
                 result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
                                    SOAK_THERMAL_STOP_C="60", SOAK_POWER_TRACE="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_turnstile_batch_requires_opt_in_power_trace(self):
+        for options in ({"SOAK_TURNSTILE_BATCH": "1"}, {"SOAK_TURNSTILE_BATCH": "2"}):
+            result = self.soak(**options)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SOAK_TURNSTILE_BATCH", result.stderr)
+            self.assertFalse((self.root / "uploaded").exists())
+        enabled = self.soak(SOAK_TURNSTILE_BATCH="1", SOAK_POWER_TRACE="1", TEST_TURNSTILE_BATCH="1")
+        self.assertEqual(enabled.returncode, 0, enabled.stderr)
 
     def test_adsp_delay_is_opt_in_and_bounded(self):
         valid = self.soak(SOAK_ADSP_DELAY_S="12", TEST_ADSP_DELAY_S="12")

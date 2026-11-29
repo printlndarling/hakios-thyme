@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Turnstile deallocation wakeup batching trial on thyme (2026-11-29)
+
+- Kernel `6a1a7b7a9c5c` added opt-in batching with a requested 2 ms
+  delay. At nominal governor second 14 the turnstile queue completed
+  619 items in 274 µs of worker CPU time and recorded 139 forwarded
+  notifications. The daemon accounted for 129 of 4,703 immediate
+  ordinary preemption candidates. The comparison with the previous
+  build and workload needs a same-kernel control.
+- Rapid startup heating persisted. The sustained-rise guard triggered
+  at 58.8 °C and the thermal worker reached handoff in 1.371 s.
+  Android boot and the logdump digest comparison passed. Console
+  `logs/soak.WrmKyn2x/kernel.log`, SHA-256
+  `02702644de9aa81ffc90e2f32d68b5cc389f743087c576f421be046f9ba21e2b`.
+
 ## Deferred deallocation workload during thyme startup (2026-11-29)
 
 - Kernel `7317d638c96c` identified TID 105 as the deferred

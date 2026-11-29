@@ -105,6 +105,11 @@ while the rest of the system starts. A shutdown wakes and cancels
 a delayed worker. Use the original scene with and without the
 delay on a guarded run, and examine the DSP startup markers.
 
+`SOAK_TURNSTILE_BATCH=1` enables the 2 ms turnstile
+deallocation wakeup trial and requires `SOAK_POWER_TRACE=1`.
+Compare `powermpsc` and temperature traces with the option
+disabled on the same guarded profile.
+
 For a lock-screen comparison, `SOAK_DISABLE_AUTO_UNLOCK=1` sends
 `autounlock=0` to suppress SpringBoard's development fallback.
 Pair it with a companion that schedules no unlock gesture during the

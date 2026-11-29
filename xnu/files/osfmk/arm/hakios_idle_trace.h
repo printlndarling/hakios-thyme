@@ -65,8 +65,11 @@ struct hakios_mpsc_counters {
 	uint32_t invoke_offset;
 	uint64_t items;
 	uint64_t cpu_ticks;
+	uint64_t wakeups;
 };
 
+struct mpsc_daemon_queue;
+void ml_hakios_turnstile_batch_init(struct mpsc_daemon_queue *queue);
 extern bool hakios_idle_trace_enabled;
 uint64_t ml_hakios_mpsc_trace_totals(struct hakios_mpsc_counters queues[HAKIOS_MPSC_TRACE_QUEUES]);
 void ml_hakios_sched_kernel_thread_entry(uint64_t tid, uintptr_t entry);

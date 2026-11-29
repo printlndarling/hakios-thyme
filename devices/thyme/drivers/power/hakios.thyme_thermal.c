@@ -371,11 +371,12 @@ trace_mpsc_work(uint64_t governor_ms)
 
 	for (unsigned int i = 0; i < HAKIOS_MPSC_TRACE_QUEUES; i++) {
 		uint64_t items = now[i].items - before[i].items;
+		uint64_t wakeups = now[i].wakeups - before[i].wakeups;
 		uint64_t cpu_ns;
 		absolutetime_to_nanoseconds(now[i].cpu_ticks - before[i].cpu_ticks, &cpu_ns);
-		if (governor_ms != 0 && (items != 0 || cpu_ns != 0)) {
-			tell("powermpsc: governor_ms=%llu tid=%llu invoke_offset=%#x items=%llu cpu_us=%llu\n",
-			    governor_ms, tid, now[i].invoke_offset, items, cpu_ns / NSEC_PER_USEC);
+		if (governor_ms != 0 && (items != 0 || cpu_ns != 0 || wakeups != 0)) {
+			tell("powermpsc: governor_ms=%llu tid=%llu invoke_offset=%#x items=%llu cpu_us=%llu wakeups=%llu\n",
+			    governor_ms, tid, now[i].invoke_offset, items, cpu_ns / NSEC_PER_USEC, wakeups);
 		}
 		before[i] = now[i];
 	}

@@ -867,6 +867,52 @@ The console is `logs/soak.FDI1WIzj/kernel.log`, SHA-256
 Starting conditions and checksums are in
 `out/thyme-boot/startup-mpsc-work-run.UDUKsxLV/`.
 
+### Turnstile wakeup batching trial
+
+Setting `turnstile_batch=1` with `power_trace=1` delays the
+turnstile deallocation queue's first notification of the shared
+deferred deallocation daemon by a requested 2 ms. The MPSC
+queue's existing pending-wakeup state prevents later arrivals
+from moving the deadline. Other child queues can still notify
+the shared daemon directly. `powermpsc wakeups` counts forwarded
+child notifications. That count describes a different event from
+CPU preemption candidates.
+
+The timed host profile enables the trial with
+`SOAK_TURNSTILE_BATCH=1` and requires `SOAK_POWER_TRACE=1`.
+The default forwards notifications directly. Timer delivery and dispatch may
+add latency after the requested deadline.
+
+A guarded 45-second RAM Boot used kernel `6a1a7b7a9c5c` (Mach-O UUID
+`60D9CF9A-7CB5-33C0-8D68-0216497F71B4`), with automatic unlock
+suppressed, `slpi=0` and `adsp_start_delay=12`. The preceding
+attribution run used the same profile on kernel `7317d638c96c`.
+
+| Measurement | Earlier attribution run | Batching trial |
+|---|---:|---:|
+| Android before reboot, maximum CPU/GPU | 30.0 °C | 30.3 °C |
+| Android before reboot, battery | 27.0 °C | 27.5 °C |
+| Immediate ordinary preemptions at nominal governor second 14 | 7,945 | 4,703 |
+| Deferred deallocation daemon candidates in that interval | 984 | 129 |
+| Completed turnstile work items in that interval | 1,295 | 619 |
+| Forwarded turnstile notifications in that interval | — | 139 |
+| CPU time of completed turnstile callbacks | 1,052 µs | 274 µs |
+| Sustained-rise guard trigger | 55.3 °C | 58.8 °C |
+
+The trial recorded about 4.5 turnstile items per forwarded notification during
+that interval. The builds, starting temperatures and observed workloads
+differed. Run the new kernel with the option off under matched conditions
+to establish a notification baseline and isolate the scheduling effect.
+Rapid startup heating still triggered protection before desktop steady state.
+The thermal worker reached handoff 1.371 s after the trigger. Android
+completed boot and the pre- and post-run logdump digests matched.
+
+The kernel built in WSL2 and all 18 host soak tests passed. Console
+`logs/soak.WrmKyn2x/kernel.log` has SHA-256
+`02702644de9aa81ffc90e2f32d68b5cc389f743087c576f421be046f9ba21e2b`.
+The local run directory is
+`out/thyme-boot/startup-turnstile-batch-run.4oCFqeXt/`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second

@@ -4185,23 +4185,25 @@ index 3ebc295117a3..de101eafc83b 100755
      for c in s:
          if ord(c) >= 0x80: return True
 diff --git a/osfmk/kern/mpsc_queue.c b/osfmk/kern/mpsc_queue.c
-index 6c0813f..e61cc2e 100644
+index 6c0813f..e37526a 100644
 --- a/osfmk/kern/mpsc_queue.c
 +++ b/osfmk/kern/mpsc_queue.c
-@@ -31,6 +31,12 @@
+@@ -31,6 +31,14 @@
  #include <kern/mpsc_queue.h>
  #include <kern/queue.h>
  #include <kern/thread.h>
 +#if defined(__arm64__)
 +#include <arm/hakios_idle_trace.h>
 +#include <arm/machine_routines.h>
++#include <kern/clock.h>
 +#include <kern/recount.h>
++#include <kern/timer_call.h>
 +#include <mach/vm_param.h>
 +#endif
  
  #pragma mark Validaation panics for queues in general
  
-@@ -133,6 +139,70 @@ mpsc_queue_batch_next(mpsc_queue_chain_t cur, mpsc_queue_chain_t tail)
+@@ -133,6 +141,74 @@ mpsc_queue_batch_next(mpsc_queue_chain_t cur, mpsc_queue_chain_t tail)
  
  static void _mpsc_daemon_queue_drain(mpsc_daemon_queue_t, thread_t);
  static void _mpsc_daemon_queue_enqueue(mpsc_daemon_queue_t, mpsc_queue_chain_t);
@@ -4215,6 +4217,9 @@ index 6c0813f..e61cc2e 100644
 +
 +static struct hakios_mpsc_slot mpsc_trace[HAKIOS_MPSC_TRACE_QUEUES];
 +static unsigned int mpsc_trace_registered;
++static mpsc_daemon_queue_t turnstile_batch_queue;
++static struct timer_call turnstile_batch_timer;
++#define TURNSTILE_BATCH_MS 2
 +
 +static void
 +mpsc_trace_register(mpsc_daemon_queue_t dq, mpsc_daemon_invoke_fn_t invoke)
@@ -4264,6 +4269,7 @@ index 6c0813f..e61cc2e 100644
 +			queues[slot].invoke_offset = entry->totals.invoke_offset;
 +			queues[slot].items = os_atomic_load(&entry->totals.items, relaxed);
 +			queues[slot].cpu_ticks = os_atomic_load(&entry->totals.cpu_ticks, relaxed);
++			queues[slot].wakeups = os_atomic_load(&entry->totals.wakeups, relaxed);
 +		}
 +	}
 +	return thread_tid(thread_deferred_deallocation_queue.mpd_thread);
@@ -4272,7 +4278,62 @@ index 6c0813f..e61cc2e 100644
  
  /* thread based queues */
  
-@@ -305,17 +375,41 @@ again:
+@@ -250,11 +326,53 @@ mpsc_daemon_queue_nested_invoke(mpsc_queue_chain_t elm,
+ }
+ 
+ static void
+-_mpsc_daemon_queue_nested_wakeup(mpsc_daemon_queue_t dq)
++_mpsc_daemon_queue_nested_forward(mpsc_daemon_queue_t dq)
+ {
++#if defined(__arm64__)
++	if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++		struct hakios_mpsc_slot *trace = mpsc_trace_slot(dq);
++		if (trace != NULL) {
++			os_atomic_inc(&trace->totals.wakeups, relaxed);
++		}
++	}
++#endif
+ 	_mpsc_daemon_queue_enqueue(dq->mpd_target, &dq->mpd_chain);
+ }
+ 
++#if defined(__arm64__)
++static void
++mpsc_turnstile_batch_timer(timer_call_param_t arg, __unused timer_call_param_t unused)
++{
++	_mpsc_daemon_queue_nested_forward(arg);
++}
++
++void
++ml_hakios_turnstile_batch_init(struct mpsc_daemon_queue *queue)
++{
++	/* This queue is registered once and lives until shutdown. */
++	timer_call_setup(&turnstile_batch_timer, mpsc_turnstile_batch_timer, queue);
++	turnstile_batch_queue = queue;
++	printf("turnstile: %u ms deferred wake trial armed for power tracing\n", TURNSTILE_BATCH_MS);
++}
++#endif
++
++static void
++_mpsc_daemon_queue_nested_wakeup(mpsc_daemon_queue_t dq)
++{
++#if defined(__arm64__)
++	if (__improbable(dq == turnstile_batch_queue &&
++	    os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++		/* The first item set WAKEUP. That bit keeps later arrivals
++		 * from scheduling or sliding this timer. */
++		uint64_t deadline;
++		clock_interval_to_deadline(TURNSTILE_BATCH_MS, NSEC_PER_MSEC, &deadline);
++		timer_call_enter(&turnstile_batch_timer, deadline, TIMER_CALL_SYS_CRITICAL);
++		return;
++	}
++#endif
++	_mpsc_daemon_queue_nested_forward(dq);
++}
++
+ void
+ mpsc_daemon_queue_init_with_target(mpsc_daemon_queue_t dq,
+     mpsc_daemon_invoke_fn_t invoke, mpsc_daemon_queue_t target,
+@@ -305,17 +423,41 @@ again:
  
  	os_atomic_dependency_t dep = os_atomic_make_dependency((uintptr_t)st);
  	if ((head = mpsc_queue_dequeue_batch(&dq->mpd_queue, &tail, dep))) {
@@ -4314,7 +4375,7 @@ index 6c0813f..e61cc2e 100644
  	}
  
  	if (self) {
-@@ -473,8 +567,6 @@ mpsc_daemon_queue_cancel_and_wait(mpsc_daemon_queue_t dq)
+@@ -473,8 +615,6 @@ mpsc_daemon_queue_cancel_and_wait(mpsc_daemon_queue_t dq)
  
  #pragma mark deferred deallocation daemon
  
@@ -4323,7 +4384,7 @@ index 6c0813f..e61cc2e 100644
  void
  thread_deallocate_daemon_init(void)
  {
-@@ -495,4 +587,7 @@ thread_deallocate_daemon_register_queue(mpsc_daemon_queue_t dq,
+@@ -495,4 +635,7 @@ thread_deallocate_daemon_register_queue(mpsc_daemon_queue_t dq,
  {
  	mpsc_daemon_queue_init_with_target(dq, invoke,
  	    &thread_deferred_deallocation_queue, MPSC_DAEMON_INIT_NONE);
@@ -4331,3 +4392,30 @@ index 6c0813f..e61cc2e 100644
 +	mpsc_trace_register(dq, invoke);
 +#endif
  }
+diff --git a/osfmk/kern/turnstile.c b/osfmk/kern/turnstile.c
+index 1d6c068..0734925 100644
+--- a/osfmk/kern/turnstile.c
++++ b/osfmk/kern/turnstile.c
+@@ -34,6 +34,9 @@
+ #include <kern/kalloc.h>
+ #include <kern/thread.h>
+ #include <kern/clock.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ #include <kern/policy_internal.h>
+ #include <kern/task.h>
+ #include <kern/waitq.h>
+@@ -792,6 +795,12 @@ turnstiles_init(void)
+ 
+ 	thread_deallocate_daemon_register_queue(&turnstile_deallocate_queue,
+ 	    turnstile_deallocate_queue_invoke);
++#if defined(__arm64__)
++	uint32_t batch = 0;
++	if (PE_parse_boot_argn("turnstile_batch", &batch, sizeof(batch)) && batch == 1) {
++		ml_hakios_turnstile_batch_init(&turnstile_deallocate_queue);
++	}
++#endif
+ 
+ #if DEVELOPMENT || DEBUG
+ 	/* Initialize turnstile test primitive */

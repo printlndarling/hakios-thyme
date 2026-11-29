@@ -66,6 +66,17 @@ isolated|equal-quantum)
 *) echo "soak: SOAK_POWER_PROFILE must be daily, isolated, or equal-quantum" >&2; exit 1 ;;
 esac
 export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=$pcie2_test pcie2_bhi=$pcie2_bhi ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=$pcie2_mhi pcie2_nr=0"
+case "${SOAK_TURNSTILE_BATCH:-0}" in
+0) ;;
+1)
+	if [ "${SOAK_POWER_TRACE:-0}" != 1 ]; then
+		echo "soak: SOAK_TURNSTILE_BATCH requires SOAK_POWER_TRACE=1" >&2
+		exit 1
+	fi
+	XL_CMDLINE="$XL_CMDLINE turnstile_batch=1"
+	;;
+*) echo "soak: SOAK_TURNSTILE_BATCH must be 0 or 1" >&2; exit 1 ;;
+esac
 case "${SOAK_ADSP_DELAY_S:-0}" in
 0) ;;
 [1-9]|[12][0-9]|30) XL_CMDLINE="$XL_CMDLINE adsp_start_delay=$SOAK_ADSP_DELAY_S" ;;
