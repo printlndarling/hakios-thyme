@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## Thermal return ownership and timer fallback on thyme (2026-11-29)
+
+- Kernel `465e180f5832` allows a single orderly shutdown worker.
+  The 45-second timer expired during thermal audio cleanup, waited
+  the two-second grace period and entered final quiesce.
+- The audio and sensor DSPs acknowledged shutdown. The last
+  governor sample measured 39.7 °C after 33.110 s, down from
+  the 55.3 °C trigger. Android boot completed and the logdump
+  checksum matched.
+- Console `logs/soak.ujBxJWYA/kernel.log`, SHA-256
+  `6d98f3445f0443741a1d7429466a11b0bf2d169123afe0e3b1dd73bf5e491914`.
+  The normal handoff timing and lengthy driver waits remain open.
+
 ## Thermal shutdown sampling on thyme (2026-11-29)
 
 - Kernel `8a5c5f1b5cca` kept TSENS sampling active while the

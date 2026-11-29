@@ -31,6 +31,7 @@
 
 extern void loader_log_putc(char c);
 extern void loader_return(void);
+extern bool loader_return_claim_orderly(void);
 extern void hakios_var_save_on_return(void);
 extern void hakios_adreno_stop(void);
 extern void hakios_wifi_stop(void);
@@ -77,6 +78,9 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	strikes = (known && (uint32_t)soc <= stop_percent) ? strikes + 1 : 0;
 	if (strikes >= 3 && !stopping) {
 		stopping = true;
+		if (!loader_return_claim_orderly()) {
+			return;
+		}
 		say("\n--- battguard: the charge is %d%%, at or below battery_stop=%u three looks in a row: back to the loader ---\n", soc,
 		    stop_percent);
 		hakios_var_save_on_return();

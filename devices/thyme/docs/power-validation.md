@@ -257,6 +257,44 @@ mocked soak cases and eight HDB host cases passed. The console is
 Starting measurements and digests are in
 `out/thyme-boot/thermal-exit-monitor-run.fbBFS2LC/`.
 
+## Coordinating thermal, timed and host-requested shutdowns
+
+The thermal and low-battery guards, the run timer and the host's
+`xl stop` request share one claim for the driver cleanup that can
+sleep. A thermal trigger still caps frequency and monitors TSENS
+when another request already owns cleanup. A timer or host stop
+arriving during active cleanup allows up to two more seconds for
+the existing request to finish. If it remains active, the first
+such request enters the existing final quiesce path directly.
+That path stops the other CPUs and quiesces the devices before
+returning to the loader. The critical thermal emergency and the
+explicit panic test continue to enter the panic path.
+
+Kernel `465e180f5832` repeated the isolated locked-startup scene
+with loader `28591ef0777a`, companion `9ee09e91bfd4` and the same
+45-second timer. The Android start was 32.7 °C maximum CPU/GPU
+and 29.7 °C battery. The rapid-rise guard fired on `cpu-1-1` at
+55.3 °C. At 1.003 s the hottest reading was 41.3 °C. It was
+39.7 °C at 33.110 s, the final governor sample.
+
+The timer expired while the thermal worker was still in the audio
+stage. It recorded the two-second grace period and then entered final
+quiesce. The audio and sensor DSPs each acknowledged stop and their
+firmware shutdown returned successfully. The loader returned, Android
+boot completed and the logdump checksum matched. This run covers
+the timer fallback when thermal cleanup owns the exit. Normal thermal
+handoff latency and the causes of the remaining WLAN and audio delays
+are still open.
+
+Five mocked ownership cases passed, covering the regular timer and
+host paths, a forced fallback, a redundant host stop, and the
+explicit panic path. The kernel build, thermal guard fixture and
+16 mocked soak cases also passed. Hardware evidence is
+`logs/soak.ujBxJWYA/kernel.log`, SHA-256
+`6d98f3445f0443741a1d7429466a11b0bf2d169123afe0e3b1dd73bf5e491914`.
+Starting measurements and checksums are in
+`out/thyme-boot/thermal-exit-ownership-run.JIYvFgbp/`.
+
 ## Loader battery temperature telemetry
 
 With `power_trace=1`, `powerbattery` reports the provider, the

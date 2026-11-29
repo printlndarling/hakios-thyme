@@ -44,6 +44,7 @@ extern void gic_v3_irq_cpu_shutdown(void);
 
 void loader_log_putc(char c);
 void loader_return(void);
+bool loader_return_claim_orderly(void);
 extern void hakios_adreno_quiesce(void);
 extern void hakios_adreno_stop(void);
 extern void hakios_adreno_minute(void);
@@ -70,6 +71,8 @@ void loader_checkpoint(uint64_t n);
 char     loader_log[LOADER_LOG_SIZE];
 uint32_t loader_log_len;
 static bool     loader_return_entered;
+static bool     loader_orderly_claimed;
+static bool     loader_fallback_claimed;
 
 /* One L1 table and one L2 table are enough to map a single 2 MB block. */
 static uint64_t loader_l1[512] __attribute__((aligned(4096)));
@@ -439,6 +442,28 @@ loader_return_test(void *as_panic)
 	loader_return();
 }
 
+/* Only one thread may run the driver shutdown routines that sleep. */
+bool
+loader_return_claim_orderly(void)
+{
+	return os_atomic_cmpxchg(&loader_orderly_claimed, false, true, acq_rel);
+}
+
+/* Let the active cleanup finish, while retaining a bounded exit at a
+ * timer expiration or host stop. The final quiesce path can run without
+ * calling the sleeping driver stops a second time. */
+static bool
+loader_return_wait_for_cleanup(void)
+{
+	if (!os_atomic_cmpxchg(&loader_fallback_claimed, false, true, acq_rel)) {
+		return false;
+	}
+	loader_log_puts("\n--- orderly loader return in progress; starting 2 s fallback timer ---\n");
+	delay_for_interval(2000, NSEC_PER_MSEC);
+	loader_log_puts("\n--- orderly loader return did not finish; forcing final quiesce ---\n");
+	return true;
+}
+
 static void
 loader_return_timer(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
@@ -449,13 +474,15 @@ loader_return_timer(__unused thread_call_param_t p0, __unused thread_call_param_
 		loader_log_putc(*c);
 	}
 	PE_parse_boot_argn("return_panic", &as_panic, sizeof(as_panic));
-	if (!as_panic) {
+	if (!as_panic && loader_return_claim_orderly()) {
 		hakios_var_save_on_return();   /* the data volume kept, while the system is still whole */
 		hakios_adreno_stop();          /* a GPU kept for the system is given back while there is a thread to wait in */
 		hakios_wifi_stop();            /* and the Wi-Fi DSP, if it runs, shut down */
 		hakios_adsp_stop();            /* and the audio DSP */
 		hakios_slpi_stop();            /* and the sensor DSP */
 		hakios_mpss_stop();            /* and the modem */
+	} else if (!as_panic && !loader_return_wait_for_cleanup()) {
+		return;
 	}
 	if (PE_parse_boot_argn("return_cpu", &cpu, sizeof(cpu)) && cpu <= (uint32_t)ml_get_max_cpu_number() &&
 	    cpu_xcall((int)cpu, loader_return_test, (void *)(uintptr_t)(as_panic ? 2 : 1)) == KERN_SUCCESS) {
@@ -498,11 +525,16 @@ loader_stop_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p
 		for (const char *c = banner; *c; c++) {
 			loader_log_putc(*c);
 		}
-		hakios_var_save_on_return();
-		hakios_adreno_stop();
-		hakios_wifi_stop();
-		hakios_adsp_stop();
+		if (loader_return_claim_orderly()) {
+			hakios_var_save_on_return();
+			hakios_adreno_stop();
+			hakios_wifi_stop();
+			hakios_adsp_stop();
+		} else if (!loader_return_wait_for_cleanup()) {
+			return;
+		}
 		loader_return();
+		return;
 	}
 	clock_interval_to_deadline(1, NSEC_PER_SEC, &deadline);
 	thread_call_enter_delayed(loader_stop_call, deadline);

@@ -53,6 +53,7 @@
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
 extern void loader_return(void);
+extern bool loader_return_claim_orderly(void);
 extern kern_return_t thread_terminate(thread_t thread);
 extern void hakios_var_save_on_return(void);
 
@@ -454,7 +455,9 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			exit_peak = gov.hottest_temp;
 			thermal_exit_sample(0, exit_peak, battery);
 			thread_t shutdown_thread;
-			if (kernel_thread_start(thermal_exit_shutdown, NULL, &shutdown_thread) == KERN_SUCCESS) {
+			if (!loader_return_claim_orderly()) {
+				thermal_exit_stage("existing-orderly-return");
+			} else if (kernel_thread_start(thermal_exit_shutdown, NULL, &shutdown_thread) == KERN_SUCCESS) {
 				thread_deallocate(shutdown_thread);
 			} else {
 				tell("thermal-exit: no shutdown thread; returning synchronously\n");
