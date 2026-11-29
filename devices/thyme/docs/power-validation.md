@@ -67,6 +67,16 @@ do not establish the power state entered during idle. The existing
 battery and timer protections remain active. Stop on unexpectedly fast
 heating and record the sensor, time and return outcome.
 
+With the CPU idle instrumentation, the same opt-in trace emits
+`poweridle` for each governor sample. Its columns are CPU indices 0–7.
+`wfi` counts entries to the ARM wait-for-interrupt path. `irq` counts
+entries to the ARM64 interrupt prologue. `ipi` and `timer` count the
+corresponding handlers, which can run within an interrupt entry. Each
+value is the delta since the previous sample. `-1` represents the
+first sample or an unavailable CPU. WFI entry counts help verify the
+scheduler's busy estimates. Measuring power-domain residency requires
+separate platform counters.
+
 The development USB gadget schedules a 1 ms event poll and explicitly
 keeps UTMI clocks awake. Compare with the gadget disabled to measure
 its contribution. Correlate per-core activity with process CPU time,
@@ -143,3 +153,29 @@ partition checksum. It retained the Android starting sample in
 `out/thyme-boot/thermal-no-modem.M7WBiIkn/android-before.log`, SHA-256
 `8cb9cdae0e739ddce8851e2a83b06bde283621f7ea6e0484fda93c8f1b7f48e2`. The corresponding guard marker and trace are indexed
 in the [verification history](HISTORY-LOG.md).
+
+## CPU idle entry and interrupt counts
+
+A guarded RAM Boot used kernel `dce9fb8a9d31` with the idle counters
+enabled, companion `f2573e9c268f` and the same SDX55-disabled profile.
+Stock Android Dozing started at a 34.2 °C CPU/GPU maximum and 30.5 °C
+battery reading. HakiOS started at 41.3 °C. The kernel kept its default
+DDR bandwidth request of 16,383 on MC0 and SH0.
+
+| Nominal governor sample | Hottest TSENS | Busy CPU counters | WFI entries | Interrupt entries | IPI handler calls | Timer handler calls |
+|---|---|---|---:|---:|---:|---:|
+| 15 s | 65.8 °C | Seven at 1000‰ | 0 | 16,065 | 11,243 | 5,000 |
+| 16 s | 69.3 °C | Seven at 1000‰ | 0 | 20,147 | 14,752 | 5,526 |
+
+Counts are summed across the seven online CPUs for each sampling
+interval. Handler counts and interrupt entries overlap. Earlier
+samples showed WFI entries on the online CPUs. The two hottest
+intervals had no WFI entries on any CPU, while IPI handling increased.
+The trace narrows the investigation to active startup work and the
+origin of the cross-core signals. The max DDR vote is another
+independent variable that can be removed using `ddr=0` while keeping
+the CPU frequency policy active.
+
+The guard returned at 69.3 °C. Android boot and the logdump checksum
+passed. See the [verification history](HISTORY-LOG.md) for the trace
+hash.

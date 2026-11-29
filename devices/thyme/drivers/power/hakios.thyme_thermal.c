@@ -35,6 +35,7 @@
  * already reads the GPU's two): a status word per sensor at 0xa0 + 4 n, the last reading in its low 12
  * bits, signed, in tenths of a degree, bit 21 set when the reading is valid.
  */
+#include <arm/hakios_idle_trace.h>
 #include <kern/clock.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
@@ -196,6 +197,38 @@ write_text(int battery)
 	lck_mtx_unlock(&thermal_mtx);
 }
 
+static void
+trace_idle_counters(uint64_t governor_ms)
+{
+	static struct hakios_cpu_idle_counters before[8];
+	static bool valid_before[8];
+	int64_t wfi[8], irq[8], ipi[8], timer[8];
+
+	for (unsigned cpu = 0; cpu < sizeof(before) / sizeof(before[0]); cpu++) {
+		struct hakios_cpu_idle_counters now = { 0 };
+		bool valid = ml_hakios_idle_counters((int)cpu, &now);
+
+		wfi[cpu] = irq[cpu] = ipi[cpu] = timer[cpu] = -1;
+		if (valid && valid_before[cpu]) {
+			/* Unsigned subtraction keeps the one-interval delta across wrap. */
+			wfi[cpu] = now.wfi - before[cpu].wfi;
+			irq[cpu] = now.irq - before[cpu].irq;
+			ipi[cpu] = now.ipi - before[cpu].ipi;
+			timer[cpu] = now.timer - before[cpu].timer;
+		}
+		before[cpu] = now;
+		valid_before[cpu] = valid;
+	}
+	tell("poweridle: governor_ms=%llu wfi=%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld\n",
+	    governor_ms, wfi[0], wfi[1], wfi[2], wfi[3], wfi[4], wfi[5], wfi[6], wfi[7]);
+	tell("poweridle: governor_ms=%llu irq=%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld\n",
+	    governor_ms, irq[0], irq[1], irq[2], irq[3], irq[4], irq[5], irq[6], irq[7]);
+	tell("poweridle: governor_ms=%llu ipi=%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld\n",
+	    governor_ms, ipi[0], ipi[1], ipi[2], ipi[3], ipi[4], ipi[5], ipi[6], ipi[7]);
+	tell("poweridle: governor_ms=%llu timer=%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld\n",
+	    governor_ms, timer[0], timer[1], timer[2], timer[3], timer[4], timer[5], timer[6], timer[7]);
+}
+
 /* Debug sampling starts before userland and uses the existing governor tick. */
 static void
 trace_power(uint64_t ticks, int battery)
@@ -243,6 +276,7 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		flags = thermal_gov_step(&gov, readings, battery);
 		if (power_trace == 1 && ticks % (1000 / THERMAL_TICK_MS) == 0) {
 			trace_power(ticks, battery);
+			trace_idle_counters(ticks * THERMAL_TICK_MS);
 		}
 
 		if ((flags & THERMAL_CAPS_CHANGED) && thermal_caps_on) {
@@ -335,6 +369,9 @@ hakios_thermal_init(void)
 	tell("thermal: %d sensors; the prime core reads %s C; caps %s; stop at %u C; every %d ms\n", THERMAL_ZONES,
 	    tenths_text(readings[13], a, sizeof(a)), thermal_caps_on ? "on" : "off (thermal=2: watching only)",
 	    thermal_stop_celsius, THERMAL_TICK_MS);
+	if (power_trace == 1) {
+		ml_hakios_idle_trace_start();
+	}
 	if (kernel_thread_start(thermal_thread, NULL, &thread) != KERN_SUCCESS) {
 		tell("thermal: no thread: the cores are NOT watched\n");
 		return;

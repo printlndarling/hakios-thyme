@@ -2442,11 +2442,68 @@ index b9549da357b4..cca31ea32502 100644
  #define __USES_V_CRYPTO_INTRINSICS 1
  #else
  #define __USES_V_CRYPTO_INTRINSICS 0
+diff --git a/osfmk/arm/Makefile b/osfmk/arm/Makefile
+index 7900cccfb58b..5b3c7018df9e 100644
+--- a/osfmk/arm/Makefile
++++ b/osfmk/arm/Makefile
+@@ -57,6 +57,7 @@ INSTALL_KF_MD_LCL_LIST = \
+ EXPORT_MD_LIST = \
+ 		caches_internal.h \
+ 		dbgwrap.h \
++		hakios_idle_trace.h \
+ 		machine_cpu.h \
+ 		machine_kpc.h \
+ 		pmap_public.h \
 diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
-index 94e91306b143..0ec1323086b7 100644
+index 94e91306b143..aabe506b429b 100644
 --- a/osfmk/arm64/cpu.c
 +++ b/osfmk/arm64/cpu.c
-@@ -568,7 +568,12 @@ cpu_idle(void)
+@@ -43,6 +43,7 @@
+ #include <arm/caches_internal.h>
+ #include <arm/cpu_data_internal.h>
+ #include <arm/cpu_internal.h>
++#include <arm/hakios_idle_trace.h>
+ #include <arm/misc_protos.h>
+ #include <arm/machine_cpu.h>
+ #include <arm/rtclock.h>
+@@ -477,6 +478,36 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+ 	return ipending || (nirqc != irqc);
+ }
+ 
++/* Each CPU writes only its own cache line while this boot's trace is active. */
++static struct {
++	uint32_t wfi;
++} __attribute__((aligned(64))) hakios_idle_trace[MAX_CPUS];
++static bool hakios_idle_trace_enabled;
++
++void
++ml_hakios_idle_trace_start(void)
++{
++	os_atomic_store(&hakios_idle_trace_enabled, true, relaxed);
++}
++
++bool
++ml_hakios_idle_counters(int cpu, struct hakios_cpu_idle_counters *counters)
++{
++	if (cpu < 0 || cpu > ml_get_max_cpu_number() || cpu >= MAX_CPUS) {
++		return false;
++	}
++	cpu_data_t *cdp = cpu_datap(cpu);
++	if (cdp == NULL) {
++		return false;
++	}
++	counters->wfi = os_atomic_load(&hakios_idle_trace[cpu].wfi, relaxed);
++	/* The ARM64 external IRQ entry assembly only increments the low 32 bits. */
++	counters->irq = (uint32_t)os_atomic_load(&cdp->cpu_stat.irq_ex_cnt, relaxed);
++	counters->ipi = (uint32_t)os_atomic_load(&cdp->cpu_stat.ipi_cnt, relaxed);
++	counters->timer = (uint32_t)os_atomic_load(&cdp->cpu_stat.timer_cnt, relaxed);
++	return true;
++}
++
+ /*
+  *	Routine:	cpu_idle
+  *	Function:
+@@ -568,7 +599,12 @@ cpu_idle(void)
  #endif /* MONOTONIC */
  
  	if (wfi) {
@@ -2460,6 +2517,16 @@ index 94e91306b143..0ec1323086b7 100644
  		platform_cache_idle_enter();
  #endif
  
+@@ -584,6 +620,9 @@ cpu_idle(void)
+ 		// <rdar://problem/15827409> CPU1 Stuck in WFIWT Because of MMU Prefetch
+ 		typhoon_prepare_for_wfi();
+ #endif
++		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++			os_atomic_inc(&hakios_idle_trace[cpu_data_ptr->cpu_number].wfi, relaxed);
++		}
+ 		__builtin_arm_dsb(DSB_SY);
+ #if HAS_RETENTION_STATE
+ 		arm64_retention_wfi();
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 index e76e7e70ab9c..828a51171c7e 100644
 --- a/osfmk/arm64/machine_routines.c

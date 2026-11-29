@@ -1,5 +1,22 @@
 ## Chronological Verification Logs & Evidence
 
+## CPU idle entry and interrupt tracing on thyme (2026-11-29)
+
+- The instrumented WSL build `dce9fb8a9d31` used the pinned XNU base
+  and companion `f2573e9c268f`. The 80 s RAM Boot reused independent
+  CPUs, skipped SDX55 and Gadget initialization and kept the 60 °C
+  thermal guard. Stock Android Dozing started at 34.2 °C CPU/GPU
+  maximum and 30.5 °C battery.
+- All seven online CPUs reported 1000‰ busy and zero WFI entries at
+  nominal governor seconds 15 and 16. The last interval captured
+  20,147 interrupt entries, 14,752 IPI handler calls and 5,526 timer
+  handler calls across all online CPUs. The hottest reading and
+  guarded return were both 69.3 °C at `cpu-1-3`.
+- Android boot and the logdump checksum passed. The guard snapshot
+  `logs/soak.5yH35FX0/kernel-live.3.log` has SHA-256
+  `2990a91eb3ef638fe07c77be67baaa5e7bbb4966ebdd95628aa7b92895cd5dcf`.
+  The sample breakdown is in [power validation](power-validation.md).
+
 ## SDX55 startup isolation on thyme (2026-11-29)
 
 - A guarded RAM Boot reused kernel `af3f6eb997f4` and companion
