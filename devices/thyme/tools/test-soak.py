@@ -300,8 +300,18 @@ esac
                            SOAK_USB_GADGET="2", TEST_USB_GADGET="2")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_guard_exit_reported_without_power_trace(self):
+        thermal = "--- thermal: cpu-1-3 reads 57.6 C during sustained rise: back to the loader ---"
+        for guard in (GUARD, thermal):
+            with self.subTest(guard=guard):
+                (self.root / "logs/last.log").unlink(missing_ok=True)
+                result = self.soak(TEST_LOG=guard, SOAK_POWER_TRACE="0")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("power guard exit recorded", result.stderr)
+                self.assertNotIn("timed return verified", result.stdout)
+
     def test_early_or_unclean_exit(self):
-        for log in ("", GUARD, TIMER + "\npanic(cpu 7 caller 0x123): test"):
+        for log in ("", TIMER + "\npanic(cpu 7 caller 0x123): test"):
             with self.subTest(log=log):
                 (self.root / "logs/last.log").unlink(missing_ok=True)
                 result = self.soak(TEST_LOG=log)

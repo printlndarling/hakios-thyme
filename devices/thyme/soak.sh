@@ -216,16 +216,16 @@ if [ "${SOAK_POWER_TRACE:-0}" = 1 ]; then
 			sha256sum "$copy"
 		fi
 	done
-	for sample in "$evidence"/kernel-live*.log "$evidence/kernel.log"; do
-		if [ -s "$sample" ] &&
-		   grep -aEq -- '--- (battguard|thermal): [^[:cntrl:]]*back to the loader ---' "$sample"; then
-			echo "soak: power guard exit recorded in $sample" >&2
-			exit 1
-		fi
-	done
 fi
+for sample in "$evidence"/kernel-live*.log "$evidence/kernel.log"; do
+	if [ -s "$sample" ] &&
+	   grep -aEq -- '--- (battguard|thermal): [^[:cntrl:]]*back to the loader ---' "$sample"; then
+		echo "soak: power guard exit recorded in $sample" >&2
+		exit 1
+	fi
+done
 if ! grep -axq -- '--- loader_return_after expired ---' "$evidence/kernel.log" ||
-	grep -aEq 'panic\(cpu|Debugger message: panic|^--- (battguard|thermal): .*back to the loader ---' "$evidence/kernel.log"; then
+	grep -aEq 'panic\(cpu|Debugger message: panic' "$evidence/kernel.log"; then
 	echo "soak: the log does not show a clean timed return" >&2
 	exit 1
 fi
