@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Stock Android startup and locked standby references on thyme (2026-11-29)
+
+- Dozing remained active for six samples over 57.1 s. CPU/GPU
+  measured 29.6–31.9 °C, battery 29.0 °C, and aggregate CPU busy
+  2.3%. CPUIdle C0 and C1 counters were captured for all eight CPUs.
+- After a normal Android restart from cooled Dozing, 32 samples
+  covered kernel uptimes 14.12–111.16 s. The hottest CPU/GPU reading
+  peaked at 78.3 °C at 34.76 s and fell to 36.2 °C at 111.16 s.
+  Battery stayed at 28.7–29.5 °C. Aggregate CPU busy averaged
+  28.0% across the observed window. Android boot completed and
+  the logdump digest matched.
+- [Power validation](power-validation.md) records the three distinct
+  stock reference windows, their measurement limits and raw log hashes.
+
 ## Absolute chip temperature selection on thyme (2026-11-29)
 
 - The return guard and peak telemetry now read the largest valid

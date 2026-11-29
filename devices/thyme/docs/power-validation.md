@@ -132,6 +132,37 @@ Evidence is in
 `out/thyme-boot/android-home-reference.n8uB2Wg1/android-home-idle.log`,
 SHA-256 `88970d93bd38e58f685fc4b57d01e72b07f12944e89fb747dad539f4afc8bae0`.
 
+The stock locked reference on 2026-11-29 used the same USB-connected
+phone in Dozing. Six samples over 57.1 seconds gave CPU/GPU
+29.6–31.9 °C, battery 29.0 °C and 2.3% aggregate CPU busy.
+The kernel accounted for 427.2 core-seconds in C1 and 17.1 in C0
+across eight CPUs. Evidence is in
+`out/thyme-boot/android-cold-reference.N74J55dJ/android-locked-idle.log`,
+SHA-256 `16881febc46bbc1202f92c180257ec80147acf3c84a2b88ee3702e251bbe86d7`.
+
+The stock startup reference used a normal Android restart from cooled
+Dozing, at 31.9 °C maximum CPU/GPU and 28.7 °C battery before restart.
+The 32 ADB-visible samples span kernel uptimes 14.12–111.16 seconds.
+The first sample peaked at 72.4 °C across CPU/GPU. Framework boot
+completion was first observed at 27.94 seconds. A CPU sensor peaked
+at 78.3 °C at 34.76 seconds, and the hottest CPU/GPU reading fell to
+36.2 °C at 111.16 seconds. GPU sensors peaked at 54.4 °C. Battery
+temperature stayed at 28.7–29.5 °C. Aggregate CPU busy intervals
+ranged from 5.0% to 98.9%, with a weighted 28.0% across the capture.
+
+Evidence is in
+`out/thyme-boot/android-cold-reference.y2qWHx2c/android-boot.log`,
+SHA-256 `bbd7592975cbcac58eb4804c6c282fa70fd8226e32bfd12b034a2bf0b6edc111`.
+The pre- and post-restart logdump digests matched.
+
+ADB had no visibility before 14.12 seconds. The measured stock rise
+and recovery establish a transient startup reference. HakiOS guarded
+runs have ended before an equivalent settling window, and its shorter
+governor traces use a different clock origin. Keep the 60 °C
+development return while investigating the boot workload and
+collecting matched HakiOS windows. Input power and package-level
+deep sleep still require independent measurement.
+
 ## Guarded HakiOS tracing
 
 Enable a short, guarded RAM Boot using the checked companion and
