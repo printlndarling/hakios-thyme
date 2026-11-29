@@ -295,6 +295,46 @@ explicit panic path. The kernel build, thermal guard fixture and
 Starting measurements and checksums are in
 `out/thyme-boot/thermal-exit-ownership-run.JIYvFgbp/`.
 
+## EPSS requests during thermal shutdown
+
+The SM8250 runtime DVFS thread and thermal service share a mutex
+for each cap update, row decision and EPSS request write. A device
+barrier orders writes before the mutex is released. After the
+thermal service sets a domain to its lowest row, the DVFS thread
+can apply only a request within that cap.
+
+With `SOAK_POWER_TRACE=1`, the thermal exit samples include
+`epss_requested_rows` for the three EPSS domains. These values are
+reads of the hardware request registers, in domain order. A domain
+that did not initialize reports `-1`. Request readback verifies the
+values submitted to EPSS. Physical frequency and residency need
+their own measurement.
+
+Kernel `c8a3d59b3097` (Mach-O UUID
+`F81D82B4-8826-3AFC-B544-7F0625B5BEFF`) ran the 45-second
+development profile with WLAN enabled, Bluetooth and SLPI startup
+disabled, and ADSP startup delayed. Android Dozing started at
+32.3 °C CPU/GPU maximum and 29.0 °C battery. The DVFS log showed
+higher and lower requests for all three domains during normal startup.
+
+| Relative to sustained-rise trigger | Hottest TSENS | Battery | EPSS requested rows |
+|---|---:|---:|---|
+| 0 ms | 56.8 °C | 29.0 °C | `0,0,0` |
+| 1004 ms | 40.5 °C | 29.0 °C | `0,0,0` |
+
+The orderly return reached handoff 1.330 s after the trigger.
+Android boot completed, Dozing was restored, and the logdump
+partition digests matched. The run verified lowest-row request
+readback across two shutdown samples. Startup heating still
+triggered protection before desktop steady state.
+
+WSL2 linked the kernel with the project's expected kext symbol-set
+failures. The host thermal-rise assertions and 20 soak tests passed.
+Console `logs/soak.VB1TSNaf/kernel.log` has SHA-256
+`b4f474829fb44c771d17ad65ef3e50425e35d747fb641da36fd6d25bd8b3ba4e`.
+The Android samples and digest evidence are in
+`out/thyme-boot/epss-cap-lock-run.N3V2UpxH/`.
+
 ## WLAN wait during thermal shutdown
 
 In the timer-ownership run, the first WLAN mode-off warning

@@ -464,6 +464,11 @@ thermal_exit_sample(uint64_t since_ms, int peak, int battery)
 	    since_ms, gov.hottest_temp,
 	    gov.hottest >= 0 ? hakios_thermal_zones[gov.hottest].name : "-",
 	    peak, battery);
+	if (thermal_caps_on && power_trace == 1) {
+		tell("thermal-exit: since_ms=%llu epss_requested_rows=%d,%d,%d\n", since_ms,
+		    hakios_cpufreq_requested_row(0), hakios_cpufreq_requested_row(1),
+		    hakios_cpufreq_requested_row(2));
+	}
 }
 
 static void

@@ -1,5 +1,15 @@
 ## Chronological Verification Logs & Evidence
 
+## EPSS requests during thermal shutdown on thyme (2026-11-29)
+
+- Kernel `c8a3d59b3097` serialized runtime DVFS and thermal cap writes.
+  The sustained-rise guard triggered at 56.8 °C. All three EPSS
+  request registers read back as row zero at the trigger and
+  1004 ms later. The worker reached handoff after 1.330 s.
+- Android boot and the logdump digest comparison passed. Console
+  `logs/soak.VB1TSNaf/kernel.log`, SHA-256
+  `b4f474829fb44c771d17ad65ef3e50425e35d747fb641da36fd6d25bd8b3ba4e`.
+
 ## Same-kernel WLAN driver startup control on thyme (2026-11-29)
 
 - Kernel `6a1a7b7a9c5c` with `wifi=0` and `bt=0` skipped both

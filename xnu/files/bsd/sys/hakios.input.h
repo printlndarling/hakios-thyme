@@ -79,6 +79,7 @@ void hakios_cpufreq_init(void);        /* boot-arg cpufreq=1: the phone's proces
 int hakios_cpufreq_top(uint32_t domain);
 uint32_t hakios_cpufreq_khz(uint32_t domain, int row);
 void hakios_cpufreq_cap(uint32_t domain, int row);
+int hakios_cpufreq_requested_row(uint32_t domain); /* SM8250 EPSS request register, -1 if unavailable */
 void hakios_thermal_init(void);
 void hakios_brightness_init(void);
 void hakios_adreno_init(void);         /* boot-arg adreno=N: the first N steps of waking the phone's GPU */

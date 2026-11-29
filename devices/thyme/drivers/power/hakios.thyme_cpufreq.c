@@ -5,17 +5,18 @@
  * The boot loader leaves each group of cores at a modest frequency and expects the operating
  * system to ask for more. On this SoC that is one register write: the hardware ("EPSS") has
  * a table of frequencies per group and switches the clock source and the supply voltage by
- * itself when told which row is wanted. There is no reason for us ever to want less than the
- * top row, for every group that has a core of ours in it (one core, unless boot-arg cpus=N
- * says more).
+ * itself when told which row is wanted. Startup probes the available rows, and the runtime
+ * governor requests rows based on CPU load within the limit set by the thermal service.
  *
  * Register layout: Linux drivers/cpufreq/qcom-cpufreq-hw.c ("epss" variant).
  */
 #include <kern/clock.h>
+#include <kern/locks.h>
 #include <kern/thread.h>
 #include <os/atomic_private.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
+#include <machine/atomic.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <sys/hakios.input.h>
@@ -99,6 +100,10 @@ static uint32_t epss_khz[EPSS_DOMAINS][EPSS_TABLE_ROWS];
 static bool cpufreq_dvfs_active;
 static int cpu_dvfs_switches;
 
+/* The DVFS decision and its EPSS write share the thermal cap's lock. */
+static LCK_GRP_DECLARE(epss_group, "thyme-epss");
+static LCK_MTX_DECLARE(epss_lock, &epss_group);
+
 SYSCTL_INT(_kern_hakios, OID_AUTO, cpu_dvfs_switches,
     CTLFLAG_RD | CTLFLAG_ANYBODY, &cpu_dvfs_switches, 0,
     "Number of runtime SM8250 EPSS CPU DVFS transitions");
@@ -153,6 +158,15 @@ hakios_cpufreq_khz(uint32_t domain, int row)
 	return epss_khz[domain][row];
 }
 
+static void
+epss_set_row_locked(uint32_t domain, int row)
+{
+	epss_cur_row[domain] = row;
+	*(volatile uint32_t *)(epss_base[domain] + EPSS_PERF_STATE) = (uint32_t)row;
+	/* Order this device write before a different CPU can request a row. */
+	__builtin_arm_dsb(DSB_SY);
+}
+
 void
 hakios_cpufreq_cap(uint32_t domain, int row)
 {
@@ -165,11 +179,25 @@ hakios_cpufreq_cap(uint32_t domain, int row)
 	if (row > epss_top[domain]) {
 		row = epss_top[domain];
 	}
+	lck_mtx_lock(&epss_lock);
 	epss_thermal_cap[domain] = row;
 	if (!cpufreq_dvfs_active || epss_cur_row[domain] > row) {
-		epss_cur_row[domain] = row;
-		*(volatile uint32_t *)(epss_base[domain] + EPSS_PERF_STATE) = (uint32_t)row;
+		epss_set_row_locked(domain, row);
 	}
+	lck_mtx_unlock(&epss_lock);
+}
+
+int
+hakios_cpufreq_requested_row(uint32_t domain)
+{
+	if (domain >= EPSS_DOMAINS || epss_top[domain] < 0) {
+		return -1;
+	}
+
+	lck_mtx_lock(&epss_lock);
+	const int row = (int)*(volatile uint32_t *)(epss_base[domain] + EPSS_PERF_STATE);
+	lck_mtx_unlock(&epss_lock);
+	return row;
 }
 
 static int
@@ -184,32 +212,6 @@ cpufreq_idle_row(uint32_t domain, int cap)
 		}
 	}
 	return idle_row <= cap ? idle_row : cap;
-}
-
-static void
-cpufreq_set_row(uint32_t domain, int row)
-{
-	int cap = epss_thermal_cap[domain];
-
-	if (cap < 0) {
-		return;
-	}
-	if (row < 0) {
-		row = 0;
-	}
-	if (row > cap) {
-		row = cap;
-	}
-	if (row == epss_cur_row[domain]) {
-		return;
-	}
-	epss_cur_row[domain] = row;
-	*(volatile uint32_t *)(epss_base[domain] + EPSS_PERF_STATE) = (uint32_t)row;
-	cpu_dvfs_switches++;
-	if (cpu_dvfs_switches <= 12) {
-		tell("cpufreq: dvfs: group %u -> row %d (%u MHz)\n", domain, row,
-		    epss_khz[domain][row] / 1000);
-	}
 }
 
 static void
@@ -252,14 +254,15 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 		}
 
 		for (uint32_t d = 0; d < EPSS_DOMAINS; d++) {
-			int cap = epss_thermal_cap[d];
-			int idle_r, mid_r, target = epss_cur_row[d];
-
-			if (epss_top[d] < 0 || cap < 0) {
+			if (epss_top[d] < 0) {
 				continue;
 			}
-			idle_r = cpufreq_idle_row(d, cap);
-			mid_r = (idle_r + cap) / 2;
+
+			lck_mtx_lock(&epss_lock);
+			const int cap = epss_thermal_cap[d];
+			const int idle_r = cpufreq_idle_row(d, cap);
+			const int mid_r = (idle_r + cap) / 2;
+			int target = epss_cur_row[d];
 
 			if (max_busy[d] >= 65) {
 				quiet_ticks[d] = 0;
@@ -277,7 +280,16 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 			} else {
 				quiet_ticks[d] = 0;
 			}
-			cpufreq_set_row(d, target);
+			bool log_transition = false;
+			if (target != epss_cur_row[d]) {
+				epss_set_row_locked(d, target);
+				log_transition = ++cpu_dvfs_switches <= 12;
+			}
+			lck_mtx_unlock(&epss_lock);
+			if (log_transition) {
+				tell("cpufreq: dvfs: group %u -> row %d (%u MHz)\n", d, target,
+				    epss_khz[d][target] / 1000);
+			}
 		}
 	}
 }
