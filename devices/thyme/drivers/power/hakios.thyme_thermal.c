@@ -325,6 +325,43 @@ trace_sched_tasks(uint64_t governor_ms)
 	trace_sched_task_role(governor_ms, "candidate", now.candidate, before.candidate);
 }
 
+static void
+trace_sched_kernel_threads(uint64_t governor_ms)
+{
+	static uint32_t now[HAKIOS_SCHED_TID_LIMIT + 1], before[HAKIOS_SCHED_TID_LIMIT + 1];
+	uint32_t tracked = 0;
+
+	ml_hakios_sched_kernel_trace_totals(now);
+	for (unsigned int tid = 0; tid <= HAKIOS_SCHED_TID_LIMIT; tid++) {
+		uint32_t total = now[tid];
+		now[tid] -= before[tid];
+		before[tid] = total;
+		if (tid < HAKIOS_SCHED_TID_LIMIT) {
+			tracked += now[tid];
+		}
+	}
+	uint32_t overflow = now[HAKIOS_SCHED_TID_LIMIT];
+	if (governor_ms == 0 || (tracked == 0 && overflow == 0)) {
+		return;
+	}
+
+	tell("powerkthread: governor_ms=%llu tracked=%u overflow=%u\n", governor_ms, tracked, overflow);
+	for (unsigned int rank = 0; rank < 4; rank++) {
+		unsigned int best = 0;
+		for (unsigned int tid = 1; tid < HAKIOS_SCHED_TID_LIMIT; tid++) {
+			if (now[tid] > now[best]) {
+				best = tid;
+			}
+		}
+		if (now[best] == 0) {
+			break;
+		}
+		tell("powerkthread: governor_ms=%llu tid=%u preempt=%u entry_offset=%#x\n",
+		    governor_ms, best, now[best], ml_hakios_sched_kernel_entry_offset(best));
+		now[best] = 0;
+	}
+}
+
 /* Debug sampling starts before userland and uses the existing governor tick. */
 static void
 trace_power(uint64_t ticks, int battery)
@@ -453,6 +490,7 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			trace_ipi_sends(ticks * THERMAL_TICK_MS);
 			trace_sched_ipi(ticks * THERMAL_TICK_MS);
 			trace_sched_tasks(ticks * THERMAL_TICK_MS);
+			trace_sched_kernel_threads(ticks * THERMAL_TICK_MS);
 		}
 
 		if ((flags & THERMAL_CAPS_CHANGED) && thermal_caps_on) {

@@ -3452,10 +3452,18 @@ index 3657d83c5b6f..ded2ff427d68 100644
  		 * This is a secondary SMT processor.  If the primary is running
  		 * a realtime thread, only allow realtime threads on the secondary.
 diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
-index 8e29586..0cb6054 100644
+index 8e29586..33a59cf 100644
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
-@@ -248,6 +248,9 @@ rt_runq_is_low_latency(processor_set_t pset)
+@@ -102,6 +102,7 @@
+ #include <kern/sfi.h>
+ #include <kern/syscall_subr.h>
+ #include <kern/task.h>
++#include <mach/vm_param.h>
+ #include <kern/thread.h>
+ #include <kern/thread_group.h>
+ #include <kern/ledger.h>
+@@ -248,6 +249,9 @@ rt_runq_is_low_latency(processor_set_t pset)
  }
  
  TUNABLE(bool, cpulimit_affects_quantum, "cpulimit_affects_quantum", true);
@@ -3465,7 +3473,7 @@ index 8e29586..0cb6054 100644
  
  #define         DEFAULT_PREEMPTION_RATE         100             /* (1/s) */
  TUNABLE(int, default_preemption_rate, "preempt", DEFAULT_PREEMPTION_RATE);
-@@ -1516,7 +1519,7 @@ thread_stop(
+@@ -1516,7 +1520,7 @@ thread_stop(
  		if (oncpu) {
  			assert(thread->state & TH_RUN);
  			processor = thread->chosen_processor;
@@ -3474,7 +3482,7 @@ index 8e29586..0cb6054 100644
  		}
  
  		thread->wake_active = TRUE;
-@@ -1624,7 +1627,7 @@ thread_wait(
+@@ -1624,7 +1628,7 @@ thread_wait(
  		if (oncpu) {
  			assert(thread->state & TH_RUN);
  			processor = thread->chosen_processor;
@@ -3483,7 +3491,7 @@ index 8e29586..0cb6054 100644
  		}
  
  		thread->wake_active = TRUE;
-@@ -2042,6 +2045,7 @@ sched_vm_group_maintenance(void)
+@@ -2042,6 +2046,7 @@ sched_vm_group_maintenance(void)
  #endif
  
  int sched_allow_rt_smt = 1;
@@ -3491,7 +3499,7 @@ index 8e29586..0cb6054 100644
  int sched_avoid_cpu0 = SCHED_AVOID_CPU0;
  int sched_allow_rt_steal = 1;
  int sched_backup_cpu_timeout_count = 5; /* The maximum number of 10us delays to wait before using a backup cpu */
-@@ -2097,6 +2101,7 @@ void
+@@ -2097,6 +2102,7 @@ void
  sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  {
  	processor_t ast_processor = NULL;
@@ -3499,7 +3507,7 @@ index 8e29586..0cb6054 100644
  
  #if (DEVELOPMENT || DEBUG)
  	if (__improbable(sched_smt_balance == 0)) {
-@@ -2105,7 +2110,39 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
+@@ -2105,7 +2111,39 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  #endif
  
  	assert(cprocessor == current_processor());
@@ -3540,7 +3548,7 @@ index 8e29586..0cb6054 100644
  		goto smt_balance_exit;
  	}
  
-@@ -2120,7 +2157,6 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
+@@ -2120,7 +2158,6 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  
  	processor_t sprocessor;
  
@@ -3548,7 +3556,7 @@ index 8e29586..0cb6054 100644
  	uint64_t running_secondary_map = (cpset->cpu_state_map[PROCESSOR_RUNNING] &
  	    ~cpset->primary_map);
  	for (int cpuid = lsb_first(running_secondary_map); cpuid >= 0; cpuid = lsb_next(running_secondary_map, cpuid)) {
-@@ -2581,6 +2617,10 @@ restart:
+@@ -2581,6 +2618,10 @@ restart:
  		bool is_yielding         = (*reason & AST_YIELD) == AST_YIELD;
  
  		bool needs_smt_rebalance = !is_yielding && thread->sched_pri < BASEPRI_RTQUEUES && processor->processor_primary != processor;
@@ -3559,7 +3567,7 @@ index 8e29586..0cb6054 100644
  
  		bool affinity_mismatch   = thread->affinity_set != AFFINITY_SET_NULL && thread->affinity_set->aset_pset != pset;
  
-@@ -2705,7 +2745,7 @@ pick_new_rt_thread:
+@@ -2705,7 +2746,7 @@ pick_new_rt_thread:
  
  				clear_pending_AST_bits(pset, processor, 3);
  
@@ -3568,7 +3576,7 @@ index 8e29586..0cb6054 100644
  					processor_t sprocessor = processor->processor_secondary;
  					if ((sprocessor->state == PROCESSOR_RUNNING) || (sprocessor->state == PROCESSOR_DISPATCHING)) {
  						ipi_type = sched_ipi_action(sprocessor, NULL, SCHED_IPI_EVENT_SMT_REBAL);
-@@ -2774,7 +2814,8 @@ send_followup_ipi_before_idle:
+@@ -2774,7 +2815,8 @@ send_followup_ipi_before_idle:
  				goto restart;
  			}
  
@@ -3578,7 +3586,7 @@ index 8e29586..0cb6054 100644
  				/* secondary can only run realtime thread */
  				if (idle_reason == 0) {
  					idle_reason = 4;
-@@ -4740,6 +4781,87 @@ sched_ipi_deferred_policy(processor_set_t pset, processor_t dst,
+@@ -4740,6 +4782,121 @@ sched_ipi_deferred_policy(processor_set_t pset, processor_t dst,
  	return SCHED_IPI_NONE;
  }
  
@@ -3592,6 +3600,36 @@ index 8e29586..0cb6054 100644
 +
 +static struct hakios_sched_task_counters
 +    hakios_sched_task_trace[MAX_SCHED_CPUS] __attribute__((aligned(64)));
++static uint32_t hakios_sched_kernel_trace[MAX_SCHED_CPUS][HAKIOS_SCHED_TID_LIMIT + 1];
++static uint32_t hakios_sched_kernel_offsets[HAKIOS_SCHED_TID_LIMIT];
++
++void
++ml_hakios_sched_kernel_thread_entry(uint64_t tid, uintptr_t entry)
++{
++	/* Record only a link-time text offset, without the boot's actual addresses. */
++	vm_offset_t text_offset = (vm_offset_t)VM_KERNEL_STRIP_PTR(entry);
++	if (tid < HAKIOS_SCHED_TID_LIMIT && text_offset >= vm_kernel_stext && text_offset < vm_kernel_etext) {
++		os_atomic_store(&hakios_sched_kernel_offsets[tid], (uint32_t)(text_offset - vm_kernel_stext), relaxed);
++	}
++}
++
++uint32_t
++ml_hakios_sched_kernel_entry_offset(unsigned int tid)
++{
++	return tid < HAKIOS_SCHED_TID_LIMIT ? os_atomic_load(&hakios_sched_kernel_offsets[tid], relaxed) : 0;
++}
++
++void
++ml_hakios_sched_kernel_trace_totals(uint32_t counts[HAKIOS_SCHED_TID_LIMIT + 1])
++{
++	memset(counts, 0, sizeof(*counts) * (HAKIOS_SCHED_TID_LIMIT + 1));
++	unsigned int max_cpu = MIN(ml_get_max_cpu_number(), MAX_SCHED_CPUS - 1);
++	for (unsigned int cpu = 0; cpu <= max_cpu; cpu++) {
++		for (unsigned int tid = 0; tid <= HAKIOS_SCHED_TID_LIMIT; tid++) {
++			counts[tid] += os_atomic_load(&hakios_sched_kernel_trace[cpu][tid], relaxed);
++		}
++	}
++}
 +
 +static unsigned int
 +sched_trace_pid_bucket(int pid)
@@ -3613,6 +3651,10 @@ index 8e29586..0cb6054 100644
 +
 +		os_atomic_inc(&hakios_sched_task_trace[cpu].sender[sender], relaxed);
 +		os_atomic_inc(&hakios_sched_task_trace[cpu].candidate[candidate], relaxed);
++		if (candidate == 0) {
++			uint64_t tid = thread_tid(thread);
++			os_atomic_inc(&hakios_sched_kernel_trace[cpu][MIN(tid, HAKIOS_SCHED_TID_LIMIT)], relaxed);
++		}
 +		if (thread->sched_mode == TH_MODE_TIMESHARE && thread->sched_pri < BASEPRI_RTQUEUES &&
 +		    thread->sched_pri == dst->current_pri) {
 +			os_atomic_inc(&hakios_sched_ipi_trace[cpu].equal_timeshare, relaxed);
@@ -3666,7 +3708,7 @@ index 8e29586..0cb6054 100644
  sched_ipi_type_t
  sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
  {
-@@ -4765,14 +4887,21 @@ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
+@@ -4765,14 +4922,21 @@ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
  		bit_set(pset->pending_deferred_AST_cpu_mask, dst->cpu_id);
  		break;
  #endif /* CONFIG_SCHED_DEFERRED_AST */
@@ -3690,7 +3732,7 @@ index 8e29586..0cb6054 100644
  	return ipi_type;
  }
  
-@@ -4833,7 +4962,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
+@@ -4833,7 +4997,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
  		machine_signal_idle(dst);
  		break;
  	case SCHED_IPI_IMMEDIATE:
@@ -3699,7 +3741,7 @@ index 8e29586..0cb6054 100644
  		break;
  	case SCHED_IPI_DEFERRED:
  		machine_signal_idle_deferred(dst);
-@@ -4941,6 +5070,32 @@ processor_setrun(
+@@ -4941,6 +5105,32 @@ processor_setrun(
  		}
  	}
  
@@ -3732,7 +3774,7 @@ index 8e29586..0cb6054 100644
  	if (ipi_action != eDoNothing) {
  		if (processor == current_processor()) {
  			if (ipi_action == eExitIdle) {
-@@ -6034,7 +6189,7 @@ set_sched_pri(
+@@ -6034,7 +6224,7 @@ set_sched_pri(
  		    processor != PROCESSOR_NULL &&
  		    processor != current_processor() &&
  		    processor->active_thread == thread) {
@@ -3741,7 +3783,7 @@ index 8e29586..0cb6054 100644
  		}
  	}
  }
-@@ -6984,7 +7139,7 @@ thread_set_eager_preempt(thread_t thread)
+@@ -6984,7 +7174,7 @@ thread_set_eager_preempt(thread_t thread)
  		if (last_processor != PROCESSOR_NULL &&
  		    last_processor->state == PROCESSOR_RUNNING &&
  		    last_processor->active_thread == thread) {
@@ -3823,10 +3865,32 @@ index 461c0d9560d4..b2588b1656b1 100644
  
  			/* configure the limit values */
 diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
-index 384ef23fe0e1..d5ab6db0edbc 100644
+index 384ef23..8505cac 100644
 --- a/osfmk/kern/thread.c
 +++ b/osfmk/kern/thread.c
-@@ -3065,6 +3065,26 @@ thread_get_tag(thread_t th)
+@@ -112,6 +112,9 @@
+ #include <kern/syscall_subr.h>
+ #include <kern/task.h>
+ #include <kern/thread.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ #include <kern/thread_group.h>
+ #include <kern/coalition.h>
+ #include <kern/host.h>
+@@ -1467,6 +1470,11 @@ thread_create_internal(
+ 
+ 	/* Protected by the tasks_threads_lock */
+ 	new_thread->thread_id = ++thread_unique_id;
++#if defined(__arm64__)
++	if (parent_task == kernel_task && continuation != NULL) {
++		ml_hakios_sched_kernel_thread_entry(new_thread->thread_id, (uintptr_t)continuation);
++	}
++#endif
+ 
+ 	ctid_table_add(new_thread);
+ 
+@@ -3065,6 +3073,26 @@ thread_get_tag(thread_t th)
  	return thread_get_tag_internal(th);
  }
  

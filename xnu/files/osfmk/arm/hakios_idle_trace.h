@@ -51,6 +51,7 @@ struct hakios_sched_ipi_counters {
 };
 
 #define HAKIOS_SCHED_PID_LIMIT 256
+#define HAKIOS_SCHED_TID_LIMIT 1024
 
 /* The final bucket collects PIDs outside the early-boot range. */
 struct hakios_sched_task_counters {
@@ -59,6 +60,9 @@ struct hakios_sched_task_counters {
 };
 
 extern bool hakios_idle_trace_enabled;
+void ml_hakios_sched_kernel_thread_entry(uint64_t tid, uintptr_t entry);
+uint32_t ml_hakios_sched_kernel_entry_offset(unsigned int tid);
+void ml_hakios_sched_kernel_trace_totals(uint32_t counts[HAKIOS_SCHED_TID_LIMIT + 1]);
 void ml_hakios_sched_task_trace_totals(struct hakios_sched_task_counters *counts);
 void ml_hakios_sched_ipi_trace_totals(struct hakios_sched_ipi_counters *counts);
 void ml_hakios_idle_trace_start(void);

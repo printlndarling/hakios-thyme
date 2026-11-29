@@ -686,6 +686,49 @@ cases passed. Evidence is `logs/soak.aT2DqIPB/kernel.log`, SHA-256
 Starting measurements and checksums are in
 `out/thyme-boot/startup-ipi-process-run.GoVJUA0E/`.
 
+### Kernel thread candidates
+
+When `power_trace=1`, `powerkthread` splits the PID 0
+candidate count by XNU thread ID. It records the four most
+frequent IDs in each sampled interval and a separate overflow
+count for IDs 1024 and above. Each reported entry offset is
+relative to the link-time `__TEXT` segment. Resolve it against
+the symbols of the exact kernel used for the run. A zero offset
+means the entry was unavailable. The entry names the thread's
+initial routine. A worker may execute multiple callbacks, and a
+preemption count does not measure CPU time.
+
+Kernel `c7b370f654fe` used the original helper-enabled companion
+`9ee09e91bfd4` and the same 45-second protected scene. Android
+started at 33.1 °C CPU/GPU maximum and 30.5 °C battery. Kernel
+thread totals matched the separate PID 0 totals in both hot
+intervals, with no out-of-range IDs.
+
+| Nominal sample | Maximum TSENS | All immediate ordinary preemptions | PID 0 candidates | Most frequent kernel thread entries |
+|---|---:|---:|---:|---|
+| 12 s | 53.3 °C | 3,993 | 1,215 | ADSP startup 342, SLPI startup 139, Wi-Fi LinuxKPI workers 102 and 97 |
+| 15 s | 56.1 °C | 5,494 | 1,920 | XNU MPSC queue worker 501, Wi-Fi LinuxKPI workers 144 and 136, ADSP link worker 141 |
+
+The ADSP and SLPI startup workers together accounted for
+39.6% of PID 0 candidates in the first hot interval and 12.0%
+of all immediate ordinary preemptions in that interval. The
+second interval had a different distribution. The MPSC entry
+is shared by multiple queues, and the LinuxKPI entry is shared
+by multiple Wi-Fi workers. These counts narrow the next startup
+controls. CPU time and the thermal effect of those controls remain
+to be measured.
+
+The rise guard fired at 60.7 °C. The orderly worker called
+handoff after 29.149 s. Android boot completed and the logdump
+digest matched. The kernel build and 16 mocked soak cases passed.
+The kernel and DWARF matched UUID
+`7339984A-9EB7-3628-85FF-6EAB94DF1834` and the symbol
+resolution is in `out/thyme-boot/startup-kernel-worker.UVaBswPB/worker-symbols.txt`.
+Console `logs/soak.va9jUzH8/kernel.log`, SHA-256
+`88db931c9c641ecfd1d912913b2b38a9e8a4b1790f078359f613a66ab177cde6`.
+Starting measurements and checksums are in
+`out/thyme-boot/startup-kernel-worker-run.BBwvsWiK/`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second

@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Kernel thread attribution during guarded startup on thyme (2026-11-29)
+
+- Kernel `c7b370f654fe` resolved PID 0 candidates by thread
+  entry. At nominal second 12, the ADSP and SLPI startup workers
+  accounted for 481 of 1,215 kernel candidates. At second 15,
+  an XNU MPSC queue worker led with 501 of 1,920.
+- Sustained-rise protection fired at 60.7 °C. Android boot and
+  logdump digest comparison passed. Console
+  `logs/soak.va9jUzH8/kernel.log`, SHA-256
+  `88db931c9c641ecfd1d912913b2b38a9e8a4b1790f078359f613a66ab177cde6`.
+
 ## Log migration helper startup control on thyme (2026-11-29)
 
 - Reused kernel `4ac79d1a769e` and the 45-second guarded profile.
