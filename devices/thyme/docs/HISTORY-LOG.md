@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Same-kernel WLAN driver startup control on thyme (2026-11-29)
+
+- Kernel `6a1a7b7a9c5c` with `wifi=0` and `bt=0` skipped both
+  radio drivers. With WLAN enabled in the reference, launchd handoff
+  fell between nominal governor seconds 9 and 10. With WLAN disabled
+  it fell between seconds 0 and 1 and the early load burst moved with it.
+- The rise guard fired at 57.6 °C with both radio drivers disabled.
+  Android boot and the logdump digest comparison passed. Console
+  `logs/soak.P1lMbjQe/kernel.log`, SHA-256
+  `d8493a5e91812988bbb3073547c93ee72d841580b2797bca5c4a88cef1e12035`.
+
 ## Same-kernel Bluetooth driver startup control on thyme (2026-11-29)
 
 - Kernel `6a1a7b7a9c5c` with `bt=0` skipped the H4 transport

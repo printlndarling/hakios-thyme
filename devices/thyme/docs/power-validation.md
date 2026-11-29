@@ -989,6 +989,40 @@ Starting samples and interval comparison are in
 `out/thyme-boot/startup-radio-bt-off-run.WThX8XV1/`. The corresponding
 host option for radio isolation is `SOAK_RADIO_PROFILE=bluetooth-off`.
 
+### Same-kernel WLAN driver startup control
+
+The WLAN comparison reused kernel `6a1a7b7a9c5c`, loader, companion,
+and guard settings from the Bluetooth-off run. Both boots used
+`bt=0`, `slpi=0`, `adsp_start_delay=12`, and `turnstile_batch=1`.
+The new run used `SOAK_RADIO_PROFILE=wlan-off` to pass `wifi=0`.
+The control reached the WLAN station-ready marker. The new run
+recorded neither the WLAN startup request nor station readiness.
+Both runs kept the usual user-space service list, including `wifid`.
+
+| Measurement | WLAN active, Bluetooth disabled | WLAN and Bluetooth drivers disabled |
+|---|---:|---:|
+| Android before reboot, maximum CPU/GPU | 30.7 °C | 31.1 °C |
+| Android before reboot, battery | 27.7 °C | 28.0 °C |
+| First HakiOS governor sample, maximum TSENS | 35.0 °C | 35.0 °C |
+| Launchd handoff between nominal governor samples | 9–10 s | 0–1 s |
+| First window with thousands of immediate ordinary preemptions | 4,406 at 11 s | 3,667 at 2 s |
+| Mean busy time across seven CPUs in that window | 68.8% | 69.9% |
+| Sustained-rise guard trigger | 56.4 °C | 57.6 °C |
+| Battery reading at trigger | 28.0 °C | 28.0 °C |
+| Guard trigger to handoff | 1.356 s | 0.138 s |
+
+Skipping WLAN bring-up also skipped its startup wait. The earlier launchd
+handoff shifted the hot workload toward the beginning of the governor trace.
+Rapid heating before desktop steady state reproduced with both radio drivers
+inactive. The experiment leaves power draw by active radios and the normal
+desktop and standby behavior open.
+
+Android boot completed, Dozing was restored, and the logdump partition
+digests matched. Console `logs/soak.P1lMbjQe/kernel.log` has SHA-256
+`d8493a5e91812988bbb3073547c93ee72d841580b2797bca5c4a88cef1e12035`.
+Starting samples and interval comparison are in
+`out/thyme-boot/startup-radio-wlan-off-run.ECvYJ014/`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second
