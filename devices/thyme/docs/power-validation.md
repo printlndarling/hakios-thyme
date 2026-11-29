@@ -75,15 +75,67 @@ devices/thyme/tools/sample-android-power.sh 12 10 > android-idle.log
 ```
 
 
+To collect the stock kernel's CPU idle counters alongside the usual
+temperature record, use the read-only idle-state option.
+
+```sh
+devices/thyme/tools/sample-android-power.sh --idle-states 6 10 > android-idle-states.log
+```
+
+The tab-separated `cpuidle` rows give the CPU, state directory, state
+name, cumulative kernel-accounted time in microseconds, and entry
+count. `cpuidle_uptime_seconds` provides the interval denominator.
+Compare successive samples within one Android boot. A report of
+`cpuidle unavailable` indicates the state attributes could not be
+read. These counters describe the Linux CPUIdle driver's accounting.
+Proving package-level power collapse takes hardware residency or
+independent current evidence.
+[Linux CPUIdle documentation](https://docs.kernel.org/admin-guide/pm/cpuidle.html).
+
+
+## Separate Android phase references
+
+Treat startup, screen-on desktop idle, and locked standby as
+independent comparisons. For startup, record the pre-boot
+temperature, the first visible kernel uptime, framework boot
+completion, the temperature peak and the CPU-busy interval
+trace. `sample-android-power.sh --boot` reads uptime, completion,
+`/proc/stat` and sensor attributes without waiting for framework
+services. Software restart from a cooled Android state supplies an
+ADB-visible boot reference. Measuring before ADB needs a separate
+capture path.
+
+For desktop idle, wait until the launcher is foreground and input
+has been quiet for at least one minute. Record brightness and the
+refresh rate, where available, alongside the thermal and CPU
+readings. For lock standby, record the wakefulness and display
+state and collect a separate interval. CPU busy percentages use
+changes in aggregate `/proc/stat` counters, treating idle and I/O
+wait as idle. Align each HakiOS phase with its Android counterpart.
+
+The stock desktop reference on 2026-11-29 used USB power and
+confirmed the stock launcher before and after six samples over
+59.3 seconds. CPU/GPU sensors reported 31.1–33.8 °C and the battery
+30.2–30.5 °C. Aggregate CPU busy intervals were 3.6–5.3%, with a
+weighted 4.1% across the window. The automatic-brightness setting
+reported value 45 before and after. The panel refresh rate was
+unavailable. The kernel accounted for 422.7 core-seconds in C1
+and 32.3 in C0 across eight CPUs. This is a stock desktop
+temperature and workload reference.
+
+Evidence is in
+`out/thyme-boot/android-home-reference.n8uB2Wg1/android-home-idle.log`,
+SHA-256 `88970d93bd38e58f685fc4b57d01e72b07f12944e89fb747dad539f4afc8bae0`.
+
 ## Guarded HakiOS tracing
 
 Enable a short, guarded RAM Boot using the checked companion and
 kernel. Use the standard boot transport when capturing early
-governor data. An example of a conservative diagnostic cutoff is 65 °C
+governor data. The development cutoff is 60 °C
 on the hottest observed sensor.
 
 ```sh
-SOAK_POWER_TRACE=1 SOAK_THERMAL_STOP_C=65 SOAK_USB_GADGET=0 \
+SOAK_POWER_TRACE=1 SOAK_THERMAL_STOP_C=60 SOAK_USB_GADGET=0 \
   SOAK_UIM_READONLY=1 SOAK_SECS=120 devices/thyme/soak.sh
 ```
 
@@ -533,3 +585,17 @@ still present. Cold application setup and related system jobs are
 candidates for separate isolation. Android boot and the logdump
 checksum passed. The [verification history](HISTORY-LOG.md) indexes
 the guard snapshot.
+
+
+## Optional cold application setup isolation
+
+With the 60 °C guard, kernel `7abc843cda83` and the same delayed
+network sequence, companion `9ee09e91bfd4` omitted only the
+`com.hakios.pkgsetup` launch job. The first boot began at 32.3 °C
+CPU/GPU maximum and 29.7 °C Android battery and returned at
+63.1 °C. A cooler replay began at 31.5 °C and 28.7 °C and
+returned at 61.5 °C. Both guards fired around nominal second 17.
+The cold setup job is unnecessary for the early burst to occur.
+Both runs ended before the second burst window, so the effect on
+that later phase remains unmeasured. See the
+[verification history](HISTORY-LOG.md) for both traces.

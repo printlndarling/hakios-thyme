@@ -1,5 +1,27 @@
 ## Chronological Verification Logs & Evidence
 
+## Desktop temperature and CPU idle reference on stock thyme (2026-11-29)
+
+- The foreground launcher was quiet for at least a minute before
+  sampling. Six measurements spanning 59.3 s gave CPU/GPU
+  31.1–33.8 °C, battery 30.2–30.5 °C, and 4.1% aggregate CPU
+  busy across sample intervals. Android CPUIdle recorded C0
+  and C1 counters for all eight CPUs.
+- See [power validation](power-validation.md) for sample details,
+  display conditions and the raw log hash.
+
+## Optional cold application setup isolation on thyme (2026-11-29)
+
+- Reused guarded kernel `7abc843cda83` and the delayed-network
+  companion with the optional `com.hakios.pkgsetup` job removed.
+  Both trials returned around nominal second 17 before the late
+  comparison window, at 63.1 °C and 61.5 °C respectively.
+- Both Android reboots and logdump checksum comparisons passed.
+  First guard trace `logs/soak.YFL2VVoQ/kernel-live.3.log`,
+  SHA-256 `04155bd749ffcfeb6baf32ee898520f8e54843a64b25f3e85b5400898ba1f524`.
+  Cooler replay `logs/soak.zPzGqgw6/kernel-live.3.log`,
+  SHA-256 `9c5eae83328648190492e28e06524f2c3a0164e2ee390909be1deb11aaf6ebe1`.
+
 ## Conservative development temperature guards on thyme (2026-11-29)
 
 - The development RAM profile now requests a 60 °C chip guard and
