@@ -14,7 +14,7 @@
  *   - heat from the GPU, the DSPs, the memory or the modem area slows every group, it is one package;
  *   - a hot battery (from bsd/dev/hakios.battery.c) holds the cores at half speed from 50 C, at the
  *     lowest from 58 C;
- *   - past thermal_stop (95 C for the phone) for two seconds, the run ends in order: state is saved,
+ *   - past thermal_stop for two seconds, the run ends in order: state is saved,
  *     the GPU, Wi-Fi and audio DSP are stopped and control returns to the loader; past 115 C, or when
  *     that hand-back cannot run, the panic path remains the last line of defence;
  *   - if the sensors stop answering for five seconds the cores are held at half speed: a sensor that
@@ -304,6 +304,12 @@ trace_power(uint64_t ticks, int battery)
 	    ticks * THERMAL_TICK_MS, gov.hottest_temp,
 	    gov.hottest >= 0 ? hakios_thermal_zones[gov.hottest].name : "-", battery,
 	    busy[0], busy[1], busy[2], busy[3], busy[4], busy[5], busy[6], busy[7]);
+
+	uint32_t poll;
+	int temperature;
+	const char *source = hakios_battery_temperature_observation(&poll, &temperature);
+	tell("powerbattery: governor_ms=%llu source=%s poll=%u provider_C=%d\n",
+	    ticks * THERMAL_TICK_MS, source, poll, temperature);
 }
 
 static void

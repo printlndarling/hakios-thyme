@@ -1,5 +1,21 @@
 ## Chronological Verification Logs & Evidence
 
+## Loader battery temperature observations on thyme (2026-11-29)
+
+- Loader `28591ef0777a` and kernel `1fa27834329b` distinguish
+  updated and unwritten EFI temperature outputs. Host checks
+  cover a failed or unwritten output retaining the previous
+  value.
+- Three observed UEFI polls wrote 30 °C beginning from a
+  29.2 °C Android battery reading. The earlier 25 °C reading
+  did not recur. The 40 °C physical battery trip and temperature
+  provenance within the firmware remain unverified.
+- Sustained-rise exit fired at 59.2 °C. Android boot and logdump
+  digest comparison passed. Continued userland activity after
+  the return decision leaves shutdown temperature and latency
+  open. Console `logs/soak.2aoZ76eb/kernel.log`, SHA-256
+  `c6da3be5ca93d44e6f5eae40689ebedb68994c19ee5cfdb5b00ed82e4a82d027`.
+
 ## Sustained-rise guard on thyme (2026-11-29)
 
 - Kernel `a4e36fa8539f` enabled 60 °C absolute, 40 °C battery,

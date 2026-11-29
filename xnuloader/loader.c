@@ -962,6 +962,9 @@ struct kernel_live {
 #define LOADER_BATTERY_VOLTAGE_VALID    (1u << 3)
 #define LOADER_BATTERY_CHARGING         (1u << 4)
 #define LOADER_BATTERY_SOC_ESTIMATED    (1u << 5)
+#define LOADER_BATTERY_TEMP_TRACKED     (1u << 6)
+#define LOADER_BATTERY_TEMP_UPDATED     (1u << 7)
+#define LOADER_BATTERY_TEMP_UNKNOWN     (-273)
 
 struct loader_battery {
 	uint64_t magic;
@@ -1000,7 +1003,7 @@ static struct loader_battery charger_shared __attribute__((aligned(0x2000))) = {
 	.soc_percent = -1,
 	.voltage_mv = -1,
 	.current_ma = 0,
-	.temperature_c = -273,
+	.temperature_c = LOADER_BATTERY_TEMP_UNKNOWN,
 	.charger_action = 0xffffffffu,
 };
 static efi_charger_ex *CHARGER_EX;
@@ -1141,7 +1144,7 @@ static void
 charger_poll(void)
 {
 	struct qcom_battery_status status;
-	uint32_t action = 0xffffffffu, flags = 0, voltage = 0;
+	uint32_t action = 0xffffffffu, flags = LOADER_BATTERY_TEMP_TRACKED, voltage = 0;
 	uint8_t present = 0, plugged = 0;
 	efi_status s;
 	int have_soc = 0, have_voltage = 0;
@@ -1150,6 +1153,9 @@ charger_poll(void)
 		return;
 	}
 	memset(&status, 0, sizeof(status));
+	/* A successful query can leave an output word alone. Retain the last
+	 * temperature for the guards, and mark it updated only if written. */
+	status.battery_temperature_c = LOADER_BATTERY_TEMP_UNKNOWN;
 
 	charger_shared.sequence++;
 	__asm__ volatile ("dmb ish" ::: "memory");
@@ -1194,7 +1200,10 @@ charger_poll(void)
 				}
 			}
 			charger_shared.current_ma = status.charge_current_ma;
-			charger_shared.temperature_c = status.battery_temperature_c;
+			if (status.battery_temperature_c != LOADER_BATTERY_TEMP_UNKNOWN) {
+				charger_shared.temperature_c = status.battery_temperature_c;
+				flags |= LOADER_BATTERY_TEMP_UPDATED;
+			}
 		}
 	}
 	if (!have_soc && have_voltage) {

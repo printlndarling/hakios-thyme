@@ -197,6 +197,57 @@ The earliest retained guard snapshot is
 Starting conditions and the matching partition digest are in
 `out/thyme-boot/thermal-safety-run.Qsxq4r6P/`.
 
+A thermal return marker records the decision to leave XNU. The
+final console still contains `cputop` samples through sampler
+second 32 and a WLAN shutdown request that timed out. The thermal
+thread was waiting in the ordered shutdown path and had stopped
+producing the governor trace. These two clocks use different origins.
+The temperature at the return decision does not bound the peak
+during cleanup. Verify the decision-to-handoff interval and continue
+temperature sampling through the slow shutdown stages.
+
+## Loader battery temperature telemetry
+
+With `power_trace=1`, `powerbattery` reports the provider, the
+loader's poll counter and the temperature published by the provider.
+Compare it with `powertrace battery_deci_C`, which is the kernel
+value used by the governor and guards. The kernel cache and
+loader query run independently at roughly five-second intervals.
+
+A loader with temperature tracking reports `uefi-updated` when the
+latest successful charger query wrote the temperature field.
+`uefi-no-update` means the provider retained its previously published
+value and the poll counter identifies the attempt. A reading the
+firmware rewrites on subsequent polls can still come from a firmware
+cache or fallback. The console reports an old loader as
+`uefi-untracked`, an unavailable cache as `unavailable`, and the
+separate ADSP path as `dsp`. The latter has no UEFI poll sequence.
+The loader keeps the most recent value on a failed or unwritten
+query. A value of -273 °C is the unavailable-temperature sentinel.
+
+A 45-second guarded RAM Boot compiled with loader `28591ef0777a`
+and kernel `1fa27834329b` started from Android Dozing at 32.3 °C
+CPU/GPU maximum and 29.2 °C battery. The loader's first three
+observed poll numbers each published 30 °C, and the kernel
+cached 30 °C from its first valid sample. The prior 29-to-25 °C
+change did not recur. These status flags confirm that the firmware
+interface wrote its output, while actual battery sensor freshness
+and the earlier discrepant reading remain open.
+
+The rapid-rise guard fired again at 59.2 °C on `cpu-1-3`, after
+nominal governor second 13. The console again retained `cputop`
+activity through sampler second 32 during orderly shutdown.
+Android boot completed and the logdump digest matched.
+
+The XNU and UEFI builds, the guard fixture and 16 mocked soak cases
+passed. Five host cases with simulated EFI responses exercised
+missing, successful and failed temperature outputs and verified
+that a failed response preserves the last temperature.
+The hardware trace is `logs/soak.2aoZ76eb/kernel.log`, SHA-256
+`c6da3be5ca93d44e6f5eae40689ebedb68994c19ee5cfdb5b00ed82e4a82d027`.
+Starting measurements and digests are in
+`out/thyme-boot/battery-observation-run.2E8gxEvf/`.
+
 ## Guarded HakiOS tracing
 
 Enable a short, guarded RAM Boot using the checked companion and

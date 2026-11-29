@@ -27,6 +27,8 @@ extern void HakiosBatteryReport(const void *state, unsigned size);     /* driver
 #define LOADER_BATTERY_VOLTAGE_VALID    (1u << 3)
 #define LOADER_BATTERY_CHARGING         (1u << 4)
 #define LOADER_BATTERY_SOC_ESTIMATED    (1u << 5)
+#define LOADER_BATTERY_TEMP_TRACKED     (1u << 6)
+#define LOADER_BATTERY_TEMP_UPDATED     (1u << 7)
 #define LOADER_PAGE_SIZE                0x4000UL
 
 struct loader_battery {
@@ -97,6 +99,33 @@ battery_snapshot(struct loader_battery *out)
 		if (before == after && !(after & 1)) return true;
 	}
 	return false;
+}
+
+/* Report what the provider published on its latest attempt. An increment
+ * in the UEFI poll counter with an updated temperature does not establish
+ * that the charger firmware acquired a new physical measurement. */
+const char *
+hakios_battery_temperature_observation(uint32_t *poll, int *temperature)
+{
+	struct loader_battery sample;
+
+	*poll = 0;
+	*temperature = -273;
+	if (battery_source_dsp) {
+		*temperature = battery_temperature_c;
+		return "dsp";
+	}
+	if (shared_battery == NULL || !battery_snapshot(&sample) ||
+	    sample.magic != LOADER_BATTERY_MAGIC || sample.version != LOADER_BATTERY_VERSION ||
+	    sample.size < sizeof(sample)) {
+		return "unavailable";
+	}
+	*poll = sample.polls;
+	*temperature = sample.temperature_c;
+	if (!(sample.flags & LOADER_BATTERY_TEMP_TRACKED)) {
+		return "uefi-untracked";
+	}
+	return (sample.flags & LOADER_BATTERY_TEMP_UPDATED) ? "uefi-updated" : "uefi-no-update";
 }
 
 static void
