@@ -78,6 +78,37 @@ conclusion and re-evaluate the hypothesis. Prefer measurable CPU
 time, residency or electrical power over scheduler event counts
 when selecting follow-up changes.
 
+### First staged-scene run
+
+Kernel `43f73c473889` booted companion `0c89d833d374`
+with the daily hardware profile, read-only SIM configuration,
+automatic unlock suppressed and high-frequency scheduler tracing
+off. Android started in Dozing at 29.2 °C CPU/GPU maximum and
+26.2 °C battery. The 150-second RAM Boot timer and the 60 °C
+chip, 40 °C battery, rate, charge and watchdog protections were
+active.
+
+The first WLAN association completed in 2.0 s before the native
+launchd handoff. Launchd spawned SpringBoard. The sustained-rise
+guard triggered at 57.6 °C, and configd was first logged as
+spawned during the shutdown sequence. An HDB listener, an
+authenticated snapshot, and a usable desktop were unobserved.
+This establishes the WLAN association and startup ordering
+milestones. The next change needs to address HDB's dependency
+on network configuration or reduce the concurrent desktop
+startup work. A longer pre-handoff sleep alone leaves the DHCP
+dependency in place.
+
+At the 1004 ms shutdown sample, the hottest sensor read 40.1 °C.
+That reading was taken during protected shutdown. Handoff occurred
+after 28.000 s, including the wait in ADSP cleanup. Android
+boot completed and the logdump digests matched. Console
+`logs/soak.jDu5EO99/kernel.log` has SHA-256
+`677a2a070e1ea24d82ffe74611e6bc5d14d7746dfe2e277dcf9e46c4ae9a76d6`.
+Starting readings and host evidence are under
+`out/thyme-boot/staged-power-run.i2sz74sU/`.
+This was one stage-readiness attempt.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

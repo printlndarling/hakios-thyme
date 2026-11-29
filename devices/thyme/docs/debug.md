@@ -40,6 +40,28 @@ its host pin, use the same absolute directory with `hdb.py --state`
 and the build's `HDB_STATE`. The RAM Boot timeout and shutdown guards
 remain in force during SSH sessions.
 
+## Staged power scene
+
+Use the same local HDB state as the pinned host. Build with
+`SCENE=power` to start WLAN association and the HDB waiter
+before the native launchd handoff. A five-second window lets
+the WLAN association start. Configd provides DHCP after the
+handoff. OpenSSH waits for a private phone address on the
+configured peer's subnet. The optional app
+initialization script stays in the RAM companion for a separate
+test. Keep the image private because it embeds HDB credentials
+and the local WLAN profile.
+
+```sh
+HDB_STATE=PATH_TO_LOCAL_HDB_STATE SCENE=power devices/thyme/build-root.sh
+SOAK_UIM_READONLY=1 SOAK_DISABLE_AUTO_UNLOCK=1 SOAK_POWER_TRACE=0 SOAK_SECS=150 \
+  SCENE=out/thyme-boot/root-power.apfs devices/thyme/soak.sh
+```
+
+A listener message records process startup. Use a pinned HDB
+command to verify authentication and record a snapshot. Record
+desktop readiness separately before starting an idle interval.
+
 ## On-demand power snapshot
 
 Build the development companion with the current `cputop` from

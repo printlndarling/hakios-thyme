@@ -30,6 +30,8 @@
 #                                   where nothing else can touch the screen yet).
 #                                   rc.jobs.ssh enables key-only LAN debugging for the peer from
 #                                   tools/hdb.py prepare. HDB_STATE can override ../ssh/hdb.
+#                                   rc.jobs.power is a RAM-only scene that starts WLAN association
+#                                   and the HDB waiter before the desktop handoff.
 #                                   A job list cannot assume a shell. Darwin 16.5's own root has none at all
 #                                   -- /bin is df and ps, and nothing else -- so a line beginning /bin/sh
 #                                   fails with "No such file or directory" and status 127 on a flash-root
@@ -226,11 +228,21 @@ else
 	done
 fi
 
+power_scene=
+if [ "${RC_JOBS##*/}" = rc.jobs.power ]; then
+	if [ -n "$FLASHBOOT" ]; then
+		echo "build.sh: rc.jobs.power requires a RAM-root build" >&2
+		exit 1
+	fi
+	power_scene=1
+	RC=rc.launchd-power
+fi
+
 hdb_state=
-if [ "${RC_JOBS##*/}" = rc.jobs.ssh ]; then
+if [ "${RC_JOBS##*/}" = rc.jobs.ssh ] || [ -n "$power_scene" ]; then
 	hdb_state=${HDB_STATE:-../ssh/hdb}
 	if [ -n "$SHARE" ] || [ -n "$PREBUILT" ]; then
-		echo "build.sh: rc.jobs.ssh requires a local compile with SHARE unset" >&2
+		echo "build.sh: the HDB scene requires a local compile with SHARE unset" >&2
 		exit 1
 	fi
 	for f in peer authorized_keys host_key; do
@@ -729,7 +741,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	cp com.hakios.demo.plist com.hakios.wifi.plist com.hakios.wifi-keepalive.plist root/LaunchDaemons/
 	[ -f root/bin/volte_rtp ] && cp com.hakios.volte-rtp.plist root/LaunchDaemons/
 	[ -f root/bin/umi_gnssd ] && cp com.hakios.gnss.plist root/LaunchDaemons/
-	[ -f root/bin/hk-pkgsetup.sh ] && cp com.hakios.pkgsetup.plist root/LaunchDaemons/
+	if [ -z "$power_scene" ] && [ -f root/bin/hk-pkgsetup.sh ]; then
+		cp com.hakios.pkgsetup.plist root/LaunchDaemons/
+	fi
 	if [ -f root/bin/scname ]; then cp com.hakios.scname.plist root/LaunchDaemons/; fi
 	if [ -n "${FAIRPLAYSTUB:-}" ] && [ -f obj/fairplaystub ]; then
 		cp obj/fairplaystub root/bin/

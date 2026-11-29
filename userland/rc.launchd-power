@@ -1,0 +1,8 @@
+# The RAM data volume and rootless prefix are ready before init executes this list.
+/redwood/bin/persona_test alloc
+/redwood/bin/net_test joinfile /redwood/fw/network &
+/redwood/bin/hdb_ssh &
+
+# Allow WLAN association to advance before desktop work. Configd supplies DHCP after handoff.
+sleep 5
+exec /sbin/launchd.darwin

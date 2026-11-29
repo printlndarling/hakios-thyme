@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## First staged power scene on thyme (2026-11-30)
+
+- Companion `0c89d833d374` associated WLAN in 2.0 s before
+  launchd handoff using the full hardware profile and with rich
+  scheduler tracing off. SpringBoard spawned. The rise guard
+  triggered at 57.6 °C before the first configd spawn marker.
+  A usable desktop and HDB listener were unobserved.
+- Shutdown reached handoff after 28.000 s. Android boot and the
+  logdump digest comparison passed. Console
+  `logs/soak.jDu5EO99/kernel.log`, SHA-256
+  `677a2a070e1ea24d82ffe74611e6bc5d14d7746dfe2e277dcf9e46c4ae9a76d6`.
+  The host soak now classifies power-guard exits with tracing off.
+
 ## Steady-state power investigation reset on thyme (2026-11-30)
 
 - A scheduled-execution scene substituted an ad-hoc waiting helper

@@ -1,0 +1,2 @@
+# The initial Wi-Fi and HDB jobs run before launchd. Keep this list quiet during sampling.
+# The existing /redwood/bin/hk-pkgsetup.sh is available for separate RAM-only tests.

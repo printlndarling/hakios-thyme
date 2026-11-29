@@ -84,8 +84,26 @@ if os.path.isfile(ldid):
             missing.append("share/tsldid/ldid (not a 64-bit Mach-O)")
 
 # The scenario file must be the one that was asked for.
-if rc_jobs == "rc.jobs.nfcpoll":
+scenario = os.path.basename(rc_jobs)
+if scenario == "rc.jobs.nfcpoll":
     need("bin/nfc_poll")
+if scenario == "rc.jobs.power":
+    for rel in ("bin/cputop", "bin/hdb_ssh", "bin/net_test", "fw/network",
+                "etc/hdb/peer", "etc/hdb/host_key", "etc/hdb/authorized_keys",
+                "etc/hdb/sshd_config", "LaunchDaemons/com.hakios.wifi.plist",
+                "LaunchDaemons/com.hakios.wifi-keepalive.plist"):
+        need(rel)
+    phase = os.path.join(root, "etc/rc")
+    expected_phase = os.path.join(os.path.dirname(__file__), "../../userland/rc.launchd-power")
+    if not os.path.isfile(phase):
+        missing.append("etc/rc")
+    else:
+        with open(phase, "rb") as actual, open(expected_phase, "rb") as expected:
+            if actual.read() != expected.read():
+                missing.append("etc/rc (expected rc.launchd-power)")
+    rel = "LaunchDaemons/com.hakios.pkgsetup.plist"
+    if os.path.lexists(os.path.join(root, rel)):
+        missing.append(f"{rel} (would overlap the staged startup)")
 jobs = os.path.join(root, "etc/rc.jobs")
 source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "userland", rc_jobs)
 if not os.path.isfile(jobs):
