@@ -1063,6 +1063,41 @@ digests matched. Console `logs/soak.P1lMbjQe/kernel.log` has SHA-256
 Starting samples and interval comparison are in
 `out/thyme-boot/startup-radio-wlan-off-run.ECvYJ014/`.
 
+### Same-kernel Adreno startup control
+
+Kernel `c8a3d59b3097` ran with the same companion, loader
+and guarded profile as the EPSS request check. WLAN was active,
+Bluetooth and SLPI startup were disabled, and ADSP initialization
+was delayed. The trial replaced `gpu=1` with `gpu=0` in the
+boot command line. The reference started the Adreno 650 driver
+and recorded GPU DVFS. The trial had no Adreno startup marker.
+Both retained the standard loader framebuffer path.
+
+| Measurement | Adreno startup enabled | Adreno startup disabled |
+|---|---:|---:|
+| Android before reboot, maximum CPU/GPU | 32.3 °C | 32.3 °C |
+| Android before reboot, battery | 29.0 °C | 29.2 °C |
+| First HakiOS governor sample, maximum TSENS | 36.2 °C | 36.2 °C |
+| Launchd handoff between nominal governor samples | 9–10 s | 9–10 s |
+| Nominal governor second 10, maximum TSENS | 48.7 °C | 46.7 °C |
+| Sustained-rise guard trigger | 56.8 °C | 56.1 °C |
+| Battery reading at trigger | 29.0 °C | 30.0 °C |
+| Guard trigger to handoff | 1.330 s | 1.191 s |
+
+The rapid temperature rise reproduced following launchd
+handoff with the Adreno driver out of early startup. Both
+boots stopped before desktop steady state. Application rendering,
+GPU residency and the power impact of the normal graphics stack
+need separate measurements.
+
+The lowest EPSS request row read back for all three domains
+at the trigger and 1004 ms later. Android boot completed,
+Dozing was restored, and the logdump digests matched.
+Console `logs/soak.nbjscclG/kernel.log` has SHA-256
+`fbbc122cca2ad8741d18225692b1892b2bd73f7c3d492b01ebe2a6747a760d9b`.
+Start samples and comparisons are under
+`out/thyme-boot/startup-gpu-off-run.kjiNORf0/`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second

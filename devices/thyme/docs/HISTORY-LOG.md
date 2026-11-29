@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Same-kernel Adreno startup control on thyme (2026-11-29)
+
+- Kernel `c8a3d59b3097` with `gpu=0` skipped Adreno driver
+  startup. The CPU temperature still rose rapidly after launchd
+  handoff and the guard fired at 56.1 °C.
+- All three EPSS requests read back at the lowest row at the
+  trip and 1004 ms later. Android boot and the logdump digest
+  comparison passed. Console `logs/soak.nbjscclG/kernel.log`,
+  SHA-256
+  `fbbc122cca2ad8741d18225692b1892b2bd73f7c3d492b01ebe2a6747a760d9b`.
+
 ## EPSS requests during thermal shutdown on thyme (2026-11-29)
 
 - Kernel `c8a3d59b3097` serialized runtime DVFS and thermal cap writes.
