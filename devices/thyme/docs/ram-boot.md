@@ -81,6 +81,11 @@ watchdog arguments from [ram.args](../ram.args). Optional interval
 screenshots are requested while the kernel is running, with a one-minute
 margin before the requested end.
 
+For power diagnosis, `SOAK_POWER_TRACE=1` enables early temperature and
+per-core busy-counter logs. `SOAK_THERMAL_STOP_C` can lower the existing
+thermal guard for that run. Use short guarded intervals and see the
+[matched-condition power procedure](power-validation.md).
+
 Each run saves its upload and run transcripts, the final kernel log and any
 screenshots under a unique `logs/soak.*` directory. A successful run requires
 a normal loader result, the kernel timer-expiry marker, and Android boot

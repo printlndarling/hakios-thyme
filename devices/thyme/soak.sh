@@ -16,6 +16,22 @@ SOAK_SECS=${SOAK_SECS:-1800}
 SOAK_STEP=${SOAK_STEP:-300}
 ARGS=$(tr -d '\n' < devices/thyme/ram.args)
 
+# Thermal diagnostics can set a lower cutoff while keeping the existing guard.
+if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
+	default_stop=$(sed -n 's/.*\bthermal_stop=\([0-9]*\).*/\1/p' devices/thyme/ram.args)
+	if ! [[ $SOAK_THERMAL_STOP_C =~ ^[1-9][0-9]{0,2}$ && $default_stop =~ ^[1-9][0-9]*$ ]] ||
+	   (( SOAK_THERMAL_STOP_C > default_stop )); then
+		echo "soak: SOAK_THERMAL_STOP_C must be at or below the daily thermal cutoff" >&2
+		exit 1
+	fi
+	ARGS=$(sed -E "s/\bthermal_stop=[0-9]+\b/thermal_stop=$SOAK_THERMAL_STOP_C/" <<<"$ARGS")
+fi
+case "${SOAK_POWER_TRACE:-0}" in
+0) ;;
+1) ARGS="$ARGS power_trace=1" ;;
+*) echo "soak: SOAK_POWER_TRACE must be 0 or 1" >&2; exit 1 ;;
+esac
+
 if ! [[ $SOAK_SECS =~ ^[1-9][0-9]{0,5}$ && $SOAK_STEP =~ ^[1-9][0-9]{0,5}$ ]]; then
 	echo "soak: SOAK_SECS and SOAK_STEP must be positive integers below 1000000" >&2
 	exit 1

@@ -143,6 +143,17 @@ remains open until that test passes.
 | USB keyboard and mouse | ❌ Hardware | Check USB HID enumeration and input in OTG mode. |
 | USB-C audio | ❌ Hardware | Test analog routing and digital USB audio separately. Check playback, microphone and unplug recovery. |
 
+### P0 Heat and power
+
+| Feature | Status | Acceptance on thyme |
+|---|---|---|
+| Abnormal temperature rise | 🚧 Hardware | The native USB audit requested an early reboot after the first HDB reading reported a 73.6 °C hottest on-chip sensor. The early trace reached 70.9 °C at the cpu-1-3 sensor with the Gadget disabled, and the 65 °C guard returned safely to Android. Attribute the startup load and then verify matched screen-on and locked conditions. |
+| Screen-on idle power | ❌ Hardware | Compare stable device input power and temperature slope against stock Android at matched brightness, refresh rate, radio and charging state. |
+| Locked standby | 🚧 Hardware | Stock Android USB-connected Dozing reference collected. Compare with a matched HakiOS locked run and record display blanking, wake sources and idle residency. |
+| Deep sleep and wake | ❌ Hardware | Measure application-processor low-power residency and current with USB and active debug channels disconnected. Verify wake, networking and charging afterward. |
+
+[Power validation and evidence](docs/power-validation.md)
+
 ### Camera, Photos, and Display
 
 | Feature | Status | Acceptance on thyme |

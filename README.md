@@ -92,6 +92,7 @@ Add `--check` to validate the loader and payload size before connecting the phon
 ## Current Priorities
 
 - **Outdoor GNSS & Cellular Polish**: Verify open-sky 3D satellite fixes via `umi_gnssd` and SMS when needed.
+- **Abnormal heat and power management (P0)**. Measure idle, locked standby and deep sleep against matched Android conditions. [Power validation](devices/thyme/docs/power-validation.md).
 - **Real-device debugging (P0)**. Establish key-only LAN debugging, then bring up the SM8250 DWC3 gadget, usbmux, lockdown and standard iOS services. [Debug roadmap](devices/thyme/docs/debug.md)
 - **VPU Decode**. Complete `pil-venus` HFI hardware video decode.
 - **Graphics & Persistence**: System `MTLDevice` support for third-party apps; safe, opt-in persistent storage.

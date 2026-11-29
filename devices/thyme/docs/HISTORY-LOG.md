@@ -1,5 +1,27 @@
 ## Chronological Verification Logs & Evidence
 
+## Early heat and CPU activity on thyme (2026-11-29)
+
+- Stock Android with USB power, 99% battery and Dozing gave 12 samples.
+  CPU/GPU TSENS readings ranged from 27.8 to 32.7 °C and battery
+  readings from 27.2 to 27.5 °C. This is a reference for the recorded
+  state. No whole-device input-power measurement was available.
+- The HakiOS trace used kernel `af3f6eb997f4`, companion
+  `a6196ca0e465`, the standard loader transport and the XNU USB Gadget
+  disabled. The first hottest reading was 37.7 °C. At nominal governor
+  second 16, the hottest sensor was `cpu-1-3` at 69.7 °C and all
+  seven online CPU busy counters were 1000‰. Battery reported 27 °C.
+- The 65 °C guard returned at 70.9 °C after its two-second
+  confirmation period. The test was a thermal exit. Android booted and
+  the protected logdump partition SHA-256 matched.
+- The filtered trace is in
+  `out/thyme-boot/thermal-xnu.6hGGGTkR/powertrace-only.log`,
+  SHA-256 `b6aaf11a9abbcb17e1de7ea5868e0857d4bab29c8c0c819545ec93e7f697f354`.
+  The kernel log is `logs/soak.1reHRuJu/kernel.log`, SHA-256
+  `3ca78897ad264ea39c362ed8bef20c7ba5e9ceeee17bea2b672e9b47f79838be`.
+  See [power validation](power-validation.md) for the Android log and
+  outstanding matched-state checks.
+
 ## Windows-native device discovery on thyme (2026-11-29)
 
 - The guarded USB audit used kernel `930a4633c199` and companion

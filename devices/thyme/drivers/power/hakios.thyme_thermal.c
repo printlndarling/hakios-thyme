@@ -74,6 +74,7 @@ static int thermal_pressure, thermal_hottest = THERMAL_INVALID, thermal_throttle
 static uint32_t thermal_stop_celsius = 105;
 static unsigned thermal_stop_strikes;
 static bool thermal_stopping;
+static uint32_t power_trace;
 
 #define THERMAL_STOP_TICKS 8               /* two seconds at or above thermal_stop */
 
@@ -195,6 +196,35 @@ write_text(int battery)
 	lck_mtx_unlock(&thermal_mtx);
 }
 
+/* Debug sampling starts before userland and uses the existing governor tick. */
+static void
+trace_power(uint64_t ticks, int battery)
+{
+	extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
+	static uint64_t previous, idle_before[8];
+	static bool valid_before[8];
+	uint64_t now = mach_absolute_time();
+	uint64_t elapsed = now - previous;
+	int busy[8];
+	for (unsigned cpu = 0; cpu < sizeof(busy) / sizeof(busy[0]); cpu++) {
+		uint64_t idle = 0;
+		bool valid = ml_cpu_idle_time((int)cpu, &idle);
+		busy[cpu] = -1;
+		if (previous && elapsed && valid && valid_before[cpu] && idle >= idle_before[cpu]) {
+			uint64_t slept = MIN(elapsed, idle - idle_before[cpu]);
+			busy[cpu] = (int)((elapsed - slept) * 1000 / elapsed);
+		}
+		idle_before[cpu] = idle;
+		valid_before[cpu] = valid;
+	}
+	previous = now;
+	tell("powertrace: governor_ms=%llu hottest_deci_C=%d zone=%s battery_deci_C=%d "
+	    "cpu_busy_permille=%d,%d,%d,%d,%d,%d,%d,%d\n",
+	    ticks * THERMAL_TICK_MS, gov.hottest_temp,
+	    gov.hottest >= 0 ? hakios_thermal_zones[gov.hottest].name : "-", battery,
+	    busy[0], busy[1], busy[2], busy[3], busy[4], busy[5], busy[6], busy[7]);
+}
+
 static void
 thermal_thread(__unused void *arg, __unused wait_result_t wr)
 {
@@ -211,6 +241,9 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			readings[z] = read_sensor(hakios_thermal_zones[z].block, hakios_thermal_zones[z].sensor);
 		}
 		flags = thermal_gov_step(&gov, readings, battery);
+		if (power_trace == 1 && ticks % (1000 / THERMAL_TICK_MS) == 0) {
+			trace_power(ticks, battery);
+		}
 
 		if ((flags & THERMAL_CAPS_CHANGED) && thermal_caps_on) {
 			for (int d = 0; d < THERMAL_DOMAINS; d++) {
@@ -278,6 +311,7 @@ hakios_thermal_init(void)
 		}
 	}
 	PE_parse_boot_argn("thermal", &mode, sizeof(mode));
+	PE_parse_boot_argn("power_trace", &power_trace, sizeof(power_trace));
 	uint32_t stop = thermal_stop_celsius;
 	if (PE_parse_boot_argn("thermal_stop", &stop, sizeof(stop)) && stop <= 160) {
 		thermal_stop_celsius = stop;
