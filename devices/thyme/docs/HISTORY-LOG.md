@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Audio DSP startup offset on thyme (2026-11-29)
+
+- Kernel `67625a2c7e8b` held audio DSP startup for 12 s while
+  the system started. Thermal shutdown cancelled the worker
+  before firmware bring-up. At nominal second 12, immediate
+  preemptions were 2,239 and PID 0 candidates 603, compared
+  with 3,993 and 1,215 in the preceding immediate-start build.
+- Startup still triggered the sustained-rise guard at 56.4 °C.
+  Android boot and logdump digest comparison passed. Console
+  `logs/soak.RwesCBvN/kernel.log`, SHA-256
+  `bdb474bf5e11d7ff6856a47fa02c5937eae702603d7d4278a56cc19e993ec861`.
+
 ## Kernel thread attribution during guarded startup on thyme (2026-11-29)
 
 - Kernel `c7b370f654fe` resolved PID 0 candidates by thread

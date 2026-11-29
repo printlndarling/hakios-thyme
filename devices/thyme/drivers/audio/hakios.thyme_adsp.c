@@ -1406,6 +1406,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 }
 
 static void link_stop(void);
+static bool start_cancelled;            /* protected by dsp_lock */
 
 /* Asked to stop, then shut down by TrustZone, then the always-on processor told that the image is gone. */
 static bool
@@ -1842,7 +1843,7 @@ step_start(void)
 	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_LPASS << 16 | IPCC_GLINK);
 	bzero(&doorbell, sizeof(doorbell));
 	lck_mtx_lock(&dsp_lock);
-	if (!rails(384)) {
+	if (start_cancelled || !rails(384)) {
 		lck_mtx_unlock(&dsp_lock);
 		return false;
 	}
@@ -3322,6 +3323,7 @@ static bool (*const steps[STEPS])(void) = {
 };
 
 static bool keep;                       /* the DSP and the link stay up while the system runs (adsp_keep, adsp=1) */
+static uint32_t start_delay_seconds;
 
 static void
 steps_over(uint32_t done)
@@ -3339,6 +3341,10 @@ steps_over(uint32_t done)
 void
 hakios_adsp_stop(void)
 {
+	lck_mtx_lock(&dsp_lock);
+	start_cancelled = true;
+	wakeup(&start_cancelled);
+	lck_mtx_unlock(&dsp_lock);
 	battmgr_stop();
 	hakios_sound_dsp_down();               /* the amplifiers, the stream and the port first, while the DSP still listens */
 	hakios_mic_dsp_down();                 /* and what the microphones' path has asked for */
@@ -3398,6 +3404,23 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	uint64_t began = now_us();
 	unsigned services = 0;
 
+	if (start_delay_seconds != 0) {
+		struct timespec pause = { .tv_sec = start_delay_seconds };
+
+		lck_mtx_lock(&dsp_lock);
+		if (!start_cancelled) {
+			msleep(&start_cancelled, &dsp_lock, PZERO, "adsp-start-delay", &pause);
+		}
+		bool cancelled = start_cancelled;
+		lck_mtx_unlock(&dsp_lock);
+		if (cancelled) {
+			tell("adsp: delayed startup cancelled by shutdown\n");
+			thread_terminate(current_thread());
+			return;
+		}
+		tell("adsp: startup delay elapsed; beginning bring-up\n");
+	}
+
 	/* (the firmware may be on the root file system, which is not mounted yet when this begins: a minute at most) */
 	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
 		sleep_ms(200);
@@ -3451,6 +3474,13 @@ hakios_adsp_init(void)
 		pause_ms = 0;
 		listen_seconds = 1;
 		new_from = STEPS + 1;
+		uint32_t delay = 0;
+		if (PE_parse_boot_argn("adsp_start_delay", &delay, sizeof(delay)) && delay <= 30) {
+			start_delay_seconds = delay;
+			if (delay != 0) {
+				tell("adsp: holding startup for %u s\n", delay);
+			}
+		}
 		if (kernel_thread_start(whole_thread, NULL, &thread) != KERN_SUCCESS) {
 			printf("adsp: no thread: the audio DSP is not brought up\n");
 			return;

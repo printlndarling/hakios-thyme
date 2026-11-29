@@ -50,6 +50,7 @@ class SoakTest(unittest.TestCase):
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_TEMP="310", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
+            SOAK_ADSP_DELAY_S="0", TEST_ADSP_DELAY_S="0",
             SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
         )
         self.env.pop("XL_FOLLOW", None)
@@ -84,6 +85,12 @@ case "$1" in
         for arg in thermal=1 thermal_stop=60 thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
+        case " $XL_CMDLINE :$TEST_ADSP_DELAY_S" in
+            *" adsp_start_delay=$TEST_ADSP_DELAY_S "*:*) [ "$TEST_ADSP_DELAY_S" != 0 ] || exit 27 ;;
+            *" adsp_start_delay="*) exit 27 ;;
+            *:0) ;;
+            *) exit 28 ;;
+        esac
         case "$XL_CMDLINE:$TEST_METAL" in
             *" metal=1 metal_apps=2:1") ;;
             *" metal_apps=2:"*) exit 1 ;;
@@ -196,6 +203,17 @@ esac
                 result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
                                    SOAK_THERMAL_STOP_C="60", SOAK_POWER_TRACE="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_adsp_delay_is_opt_in_and_bounded(self):
+        valid = self.soak(SOAK_ADSP_DELAY_S="12", TEST_ADSP_DELAY_S="12")
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        (self.root / "uploaded").unlink()
+        for delay in ("31", "-1", "01", "yes"):
+            with self.subTest(delay=delay):
+                invalid = self.soak(SOAK_ADSP_DELAY_S=delay)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn("SOAK_ADSP_DELAY_S", invalid.stderr)
+                self.assertFalse((self.root / "uploaded").exists())
 
     def test_disable_springboard_auto_unlock(self):
         result = self.soak(SOAK_DISABLE_AUTO_UNLOCK="1", TEST_DISABLE_AUTO_UNLOCK="1")

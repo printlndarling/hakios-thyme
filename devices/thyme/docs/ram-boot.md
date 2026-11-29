@@ -98,6 +98,13 @@ SOAK_POWER_PROFILE=isolated SOAK_POWER_TRACE=1 SOAK_THERMAL_STOP_C=60 \
   SOAK_UIM_READONLY=1 SOAK_SECS=80 devices/thyme/soak.sh
 ```
 
+For a startup timing comparison on thyme, `SOAK_ADSP_DELAY_S`
+accepts 0–30 seconds. The default 0 starts the audio DSP normally.
+A nonzero value delays normal `adsp=1` bring-up in its worker
+while the rest of the system starts. A shutdown wakes and cancels
+a delayed worker. Use the original scene with and without the
+delay on a guarded run, and examine the DSP startup markers.
+
 For a lock-screen comparison, `SOAK_DISABLE_AUTO_UNLOCK=1` sends
 `autounlock=0` to suppress SpringBoard's development fallback.
 Pair it with a companion that schedules no unlock gesture during the

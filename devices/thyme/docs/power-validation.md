@@ -729,6 +729,39 @@ Console `logs/soak.va9jUzH8/kernel.log`, SHA-256
 Starting measurements and checksums are in
 `out/thyme-boot/startup-kernel-worker-run.BBwvsWiK/`.
 
+### Audio DSP startup offset
+
+The trial added `SOAK_ADSP_DELAY_S=12` to the same 45-second
+isolated, locked-startup scene. It used the same companion
+`9ee09e91bfd4` and loader `28591ef0777a` as the thread-attribution
+reference. The kernel `67625a2c7e8b` added the cancellable delay.
+The reference kernel `c7b370f654fe` used immediate ADSP startup.
+The Android start was 33.5 °C maximum CPU/GPU and 30.2 °C
+battery, compared with 33.1 °C and 30.5 °C in the reference.
+
+| Nominal governor second 12 | Immediate ADSP | ADSP held |
+|---|---:|---:|
+| Maximum TSENS | 53.3 °C | 49.0 °C |
+| Immediate ordinary preemptions | 3,993 | 2,239 |
+| PID 0 candidates | 1,215 | 603 |
+
+The kernel logged the hold and cancelled the audio DSP worker
+before firmware bring-up. The same sample had about 44% fewer
+preemptions. Rapid heating persisted and the guard fired at
+56.4 °C between nominal seconds 13 and 14. The reference
+fired at 60.7 °C after nominal second 15. This pair samples
+different points in a transient startup workload. Repeat using
+the same kernel with and without the option before quantifying
+a sustained thermal benefit.
+
+The worker entered handoff 1.419 s after the trigger. Android
+boot and logdump digest comparison passed. The kernel build and
+17 mocked soak cases passed. The console is
+`logs/soak.RwesCBvN/kernel.log`, SHA-256
+`bdb474bf5e11d7ff6856a47fa02c5937eae702603d7d4278a56cc19e993ec861`.
+Starting measurements and checksums are in
+`out/thyme-boot/thermal-adsp-delay-run.Bx10Hmp3/`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second
