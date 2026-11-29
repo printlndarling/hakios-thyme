@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Guarded early boot with both DSPs inactive on thyme (2026-11-29)
+
+- Kernel `67625a2c7e8b` used the ADSP hold together with
+  `slpi=0`. Android started at 28.8 °C maximum CPU/GPU and
+  25.7 °C battery. The rise guard fired at 56.1 °C before
+  either DSP started.
+- At nominal second 14 there were 8,690 immediate ordinary
+  preemptions. The XNU MPSC worker accounted for 1,225 of the
+  3,226 PID 0 candidates.
+- Android boot completed. A separate post-return checksum
+  matched the pre-boot logdump digest. Console
+  `logs/soak.aFEJaPPS/kernel.log`, SHA-256
+  `899726d50f5a05915d0e22163d724788ec19805cf3606e2571d77631a7771530`.
+
 ## Same-kernel audio DSP startup control on thyme (2026-11-29)
 
 - Kernel `67625a2c7e8b` ran with the same companion and guards

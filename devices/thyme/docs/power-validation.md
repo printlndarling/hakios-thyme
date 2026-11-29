@@ -788,6 +788,37 @@ Console `logs/soak.phuPh4As/kernel.log`, SHA-256
 Starting conditions and checksums are in
 `out/thyme-boot/thermal-adsp-immediate-run.XGuQG0jQ/`.
 
+### Early boot with both DSPs held out
+
+A separate cooler-start run used the same kernel `67625a2c7e8b`,
+companion and 45-second profile. A temporary diagnostic wrapper
+replaced `slpi=1` with `slpi=0` and kept the existing 12-second
+ADSP hold. The kernel console confirmed both arguments and
+recorded no audio or sensor DSP startup before the thermal
+trigger. Its stock Android start was 28.8 °C CPU/GPU maximum
+and 25.7 °C battery. This is an isolation run with a cooler
+start than the pair above.
+
+Hottest TSENS reached 53.7 °C at nominal second 11. At second
+14 it reached 56.1 °C and triggered the rise guard. That window
+recorded 8,690 immediate ordinary preemptions. `launchd`
+accounted for 1,683 sender events, `backboardd` for 764 and
+`cfprefsd` for 482. In the candidate role, PID 0 accounted
+for 3,226 events. The XNU MPSC worker (TID 105) accounted for
+1,225 of those. Its queue and callback are open. This confirms
+the early heat burst also occurs with both DSPs inactive.
+
+The worker called final handoff 1.364 s after the trigger.
+Android boot completed and the logdump digest matched. The host
+wrapper did not finish its checksum step, so the post-return
+digest was collected separately from the booted Android before
+any further boot test. Console `logs/soak.aFEJaPPS/kernel.log`,
+SHA-256 `899726d50f5a05915d0e22163d724788ec19805cf3606e2571d77631a7771530`.
+Starting conditions and checksums are in
+`out/thyme-boot/thermal-sensor-dsp-control-run.cyQzrsm8/`.
+The one-argument wrapper is in
+`out/thyme-boot/thermal-sensor-dsp-control.4vljHUuM/`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second
