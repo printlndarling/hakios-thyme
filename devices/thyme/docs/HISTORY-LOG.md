@@ -1,5 +1,22 @@
 ## Chronological Verification Logs & Evidence
 
+## SDX55 startup isolation on thyme (2026-11-29)
+
+- A guarded RAM Boot reused kernel `af3f6eb997f4` and companion
+  `f2573e9c268f`. It kept `small_cores=0`, no XNU USB Gadget, the
+  80 s timer and 60 °C cutoff, and set `pcie2_test=0 pcie2_bhi=0
+  pcie2_mhi=0`. Stock Android Dozing started at a 33.5 °C CPU/GPU
+  maximum and a 30.5 °C battery reading.
+- The trace had no SDX55 startup messages or `CommCenter` CPU samples.
+  `lsd` and `containermanagerd` remained active. The hottest CPU
+  sensor reached 68.5 °C and the guard returned at 67.0 °C after
+  two seconds above its cutoff. Startup overheating was reproduced.
+- Android boot completed and the logdump partition SHA-256 matched.
+  Retained guard snapshot `logs/soak.1J8PVwwz/kernel-live.3.log`,
+  SHA-256 `e3b770f94d1bfc3e3cfb67b73e612c66c0668b97a6375dfc40a61ff03b23b7be`.
+  See [power validation](power-validation.md) for the matched-kernel
+  comparison.
+
 ## Startup process samples and CPU pairing on thyme (2026-11-29)
 
 - Two guarded runs shared kernel `af3f6eb997f4`, companion

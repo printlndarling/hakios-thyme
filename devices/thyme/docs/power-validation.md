@@ -113,3 +113,33 @@ early power-guard exit as a failed timed soak. Both runs returned to
 Android, and the complete logdump partition hash matched in each run.
 
 See [verification history](HISTORY-LOG.md) for the two trace hashes.
+
+## SDX55 startup isolation
+
+The follow-up boot kept kernel `af3f6eb997f4` and companion
+`f2573e9c268f` with independent CPUs (`small_cores=0`), the 80 s RAM
+timer, the standard loader transport and the 60 °C thermal guard. The
+only boot argument changes were `pcie2_test=0 pcie2_bhi=0 pcie2_mhi=0`.
+This skips the PCIe2 initialization probe and omits the loader's
+baseband device-tree node. The captured boot arguments confirm the
+profile. The retained trace has no SDX55 initialization messages or
+`CommCenter` CPU samples.
+
+| Observation | SDX55 startup enabled | SDX55 startup skipped |
+|---|---|---|
+| Android starting CPU/GPU maximum and battery | 33.1 °C and 29.5 °C | 33.5 °C and 30.5 °C, Dozing |
+| HakiOS first hottest reading | 40.5 °C | 40.9 °C |
+| First retained sample above the 60 °C cutoff | 66.2 °C at nominal second 16 | 63.9 °C at nominal second 14 |
+| Highest retained sample and guard return | 68.1 °C and 68.1 °C | 68.5 °C and 67.0 °C |
+| Sustained startup workload | `lsd` and `containermanagerd` | `lsd` and `containermanagerd` |
+
+The rapid temperature rise reproduced with the SDX55 startup path
+skipped. Both runs hit the cutoff before the UI or steady-state idle.
+The run-to-run variation includes a different starting battery
+temperature. No power reduction is claimed from this comparison.
+
+The no-modem run returned to Android with a matching logdump
+partition checksum. It retained the Android starting sample in
+`out/thyme-boot/thermal-no-modem.M7WBiIkn/android-before.log`, SHA-256
+`8cb9cdae0e739ddce8851e2a83b06bde283621f7ea6e0484fda93c8f1b7f48e2`. The corresponding guard marker and trace are indexed
+in the [verification history](HISTORY-LOG.md).

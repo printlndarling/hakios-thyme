@@ -147,7 +147,7 @@ remains open until that test passes.
 
 | Feature | Status | Acceptance on thyme |
 |---|---|---|
-| Abnormal temperature rise | 🚧 Hardware | The native USB audit requested an early reboot after the first HDB reading reported a 73.6 °C hottest on-chip sensor. The early trace reached 70.9 °C at the cpu-1-3 sensor with the Gadget disabled, and the 65 °C guard returned safely to Android. The pairing probe removed the early 1000‰ readings on three slower CPU indices. Both configurations still triggered the 60 °C guard. Startup attribution, matched screen-on and locked tests remain open. |
+| Abnormal temperature rise | 🚧 Hardware | The native USB audit requested an early reboot after the first HDB reading reported a 73.6 °C hottest on-chip sensor. The early trace reached 70.9 °C at the cpu-1-3 sensor with the Gadget disabled, and the 65 °C guard returned safely to Android. The pairing probe removed the early 1000‰ readings on three slower CPU indices. Both configurations still triggered the 60 °C guard. Skipping SDX55 startup also triggered the guard, with a 68.5 °C peak sample. Startup attribution, matched screen-on and locked tests remain open. |
 | Screen-on idle power | ❌ Hardware | Compare stable device input power and temperature slope against stock Android at matched brightness, refresh rate, radio and charging state. |
 | Locked standby | 🚧 Hardware | Stock Android USB-connected Dozing reference collected. Compare with a matched HakiOS locked run and record display blanking, wake sources and idle residency. |
 | Deep sleep and wake | ❌ Hardware | Measure application-processor low-power residency and current with USB and active debug channels disconnected. Verify wake, networking and charging afterward. |
