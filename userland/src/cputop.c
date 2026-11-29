@@ -13,6 +13,7 @@
  */
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/processor_info.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -117,14 +118,17 @@ power_snapshot(void)
 	}
 
 	mach_port_t host = mach_host_self();
-	processor_info_array_t info = NULL;
-	mach_msg_type_number_t count = 0;
-	natural_t cpus = 0;
+	processor_info_array_t info = NULL, basic = NULL;
+	mach_msg_type_number_t count = 0, basic_count = 0;
+	natural_t cpus = 0, basic_cpus = 0;
 	const unsigned long long started_ns = monotonic_ns(timebase);
 	const kern_return_t result = host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &cpus, &info, &count);
+	const kern_return_t basic_result = host_processor_info(host, PROCESSOR_BASIC_INFO, &basic_cpus, &basic, &basic_count);
 	(void)mach_port_deallocate(mach_task_self(), host);
 	const int cpu_available = result == KERN_SUCCESS && cpus > 0 && info &&
 	    count / CPU_STATE_MAX == cpus && count % CPU_STATE_MAX == 0;
+	const int basic_available = cpu_available && basic_result == KERN_SUCCESS && basic && basic_cpus == cpus &&
+	    basic_count / PROCESSOR_BASIC_INFO_COUNT == cpus && basic_count % PROCESSOR_BASIC_INFO_COUNT == 0;
 
 	for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); i++) {
 		size_t size = sizeof(readings[i].value);
@@ -144,8 +148,21 @@ power_snapshot(void)
 	} else {
 		printf("cpu_ticks unavailable\n");
 	}
+	if (basic_available) {
+		/* Both Mach flavors walk the same processor array in slot order. */
+		for (natural_t i = 0; i < cpus; i++) {
+			const processor_basic_info_data_t *cpu =
+			    (const processor_basic_info_data_t *)(basic + i * PROCESSOR_BASIC_INFO_COUNT);
+			printf("cpu_running %u %d %d\n", i, cpu->slot_num, cpu->running != 0);
+		}
+	} else {
+		printf("cpu_running unavailable\n");
+	}
 	if (result == KERN_SUCCESS && info && count > 0) {
 		(void)vm_deallocate(mach_task_self(), (vm_address_t)info, (vm_size_t)count * sizeof(*info));
+	}
+	if (basic_result == KERN_SUCCESS && basic && basic_count > 0) {
+		(void)vm_deallocate(mach_task_self(), (vm_address_t)basic, (vm_size_t)basic_count * sizeof(*basic));
 	}
 	for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); i++) {
 		if (readings[i].available) {

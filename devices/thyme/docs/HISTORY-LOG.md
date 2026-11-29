@@ -1,5 +1,15 @@
 ## Chronological Verification Logs & Evidence
 
+## CPU coverage in HDB power snapshots (2026-11-30)
+
+- In `logs/soak.RxOylHEp/kernel.log` the pre-handoff acquisition
+  ended at 142.484 s. Its slots 4–6 reported zero tick totals.
+  The kernel logged those cores online at 153.243–153.248 s.
+- `cputop --snapshot` now records Mach's logical slot and running
+  flag. Host fixtures verified offline status, mismatched array
+  counts and failed queries. The arm64 build passed. Live HDB
+  and useful desktop power intervals remain pending.
+
 ## Protected audio shutdown on thyme (2026-11-30)
 
 - In the corrected staging companion, a guarded RAM test of kernel

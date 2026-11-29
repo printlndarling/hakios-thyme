@@ -82,11 +82,15 @@ of the local measurement in Mach absolute nanoseconds. Compare
 delays and deltas within the same boot. Each `cpu_ticks` row
 contains the processor index in Mach's list followed by cumulative
 32-bit user, system, idle, and nice ticks. Compute per-state
-unsigned deltas between snapshots with the same CPU list. The idle
-fraction is idle ticks divided by the sum of the state deltas.
-Treat a processor with zero total delta as unmeasured for the
-interval. These are scheduler-accounted CPU states. Deep-idle residency and
-metered input power have separate evidence.
+unsigned deltas between snapshots with the same CPU list. Each
+`cpu_running` row gives the same Mach list index, the logical slot,
+and Mach's running flag. CPUs that join during the interval and
+rows with zero total tick delta require a new measurement window.
+Use `cpu_running unavailable` or a missing row as unknown CPU
+coverage. The two Mach queries are sequential within the bracket.
+Calculate the idle fraction as idle ticks divided by the sum of
+state deltas. These states describe scheduler accounting. Deep-idle
+residency and metered input power have separate evidence.
 
 The `sysctl` rows preserve raw read-only values and report
 unavailable metrics explicitly. The hottest chip reading is in
