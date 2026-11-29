@@ -250,3 +250,37 @@ call sites and measuring their CPU time remains open.
 
 The guard returned at 61.9 °C. Android boot and the logdump checksum
 passed. See the [verification history](HISTORY-LOG.md) for the trace.
+
+## Launchd handoff timing control
+
+The paired run kept the same `d2b311a42d5d` kernel and guarded
+`ddr=0` profile. The companion changed from `f2573e9c268f` to
+`4b0e4b5feddd`. Its file tree differed only by `sleep 18` inserted
+between the start of `cputop` and `exec /sbin/launchd.darwin` in
+`redwood/etc/rc`. The console recorded both commands. The delayed
+run started from Android Dozing at a 33.5 °C CPU/GPU maximum and
+30.5 °C battery temperature.
+
+| Observation | Immediate handoff | Handoff with 18 s delay |
+|---|---|---|
+| Handoff seen between nominal governor samples | 10 s and 11 s | 28 s and 29 s |
+| Highest HakiOS reading before handoff | 41.3 °C | 45.5 °C |
+| First large remote AST burst | 5,404 attempts at 11 s | 4,845 attempts at 30 s |
+| First sample above the 60 °C cutoff | 69.3 °C at 16 s | 66.6 °C at 35 s |
+| Guard return | 61.9 °C after the 17 s sample | 63.5 °C at 36 s |
+
+The beginning of the large AST burst and the first sample above
+60 °C each moved 19 nominal governor seconds. Both runs still
+recorded zero WFI entries on all seven online CPUs during their two
+last sampling intervals. The result localizes the steep temperature
+rise to the workload following the handoff. Individual launch jobs,
+scheduler events, and the contribution of each driver still need
+attribution. Both runs had `ddr=0` and exceeded 65 °C, so the prior
+64.2 °C return reading is a single-run observation.
+
+The delayed run completed the Android reboot and matched its logdump
+checksum. Its starting sample is in
+`out/thyme-boot/thermal-ipi-delay.9h8j9WKe/android-before.log`,
+SHA-256
+`3c309dfc2cd7a380acb032696056b9b70ca720fb215787eb146cc1397f3258c9`.
+See [verification history](HISTORY-LOG.md) for the guard snapshot.

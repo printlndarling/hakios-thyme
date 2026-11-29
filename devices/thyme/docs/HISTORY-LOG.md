@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Launchd handoff timing control on thyme (2026-11-29)
+
+- Reused kernel `d2b311a42d5d` and the 60 °C guarded, firmware-only
+  DDR profile. Companion `4b0e4b5feddd` added an 18 s sleep before
+  the launchd handoff. The logs record both commands. Starting
+  Android CPU/GPU maximum was 33.5 °C and battery was 30.5 °C.
+- The delayed run reached 45.5 °C before the handoff. The large
+  remote AST burst moved from nominal governor second 11 to 30,
+  and the first sample above 60 °C moved from second 16 to 35.
+  The delayed run reached 66.6 °C and the guard returned at 63.5 °C.
+- Android reboot and logdump SHA-256 matched. Guard snapshot
+  `logs/soak.Ic1y0sUQ/kernel-live.5.log`, SHA-256
+  `503937b3aa71f2d925e82968d93ea5fe487585d21b73db75029467e9dce84393`.
+  See [power validation](power-validation.md) for the paired trace.
+
 ## Cross-core signal tracing on thyme (2026-11-29)
 
 - Kernel `d2b311a42d5d` with companion `f2573e9c268f` retained the
