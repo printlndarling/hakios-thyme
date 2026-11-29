@@ -230,6 +230,54 @@ Console `logs/soak.vF4Cb9fC/kernel.log`, SHA-256
 Host evidence and Android readings are under
 `out/thyme-boot/sound-stop-run.ONHPDOSv/`.
 
+### Deferred CPU accounting and EPSS requests
+
+The XNU topology registers logical CPU slots before the cores
+are online. Earlier snapshots showed zero cumulative ticks in
+slots 4–6, and a trace at nominal governor second 1 showed those
+slots as 100% busy. The trace is in
+`logs/soak.1reHRuJu/kernel.log`, SHA-256
+`3ca78897ad264ea39c362ed8bef20c7ba5e9ceeee17bea2b672e9b47f79838be`.
+In the corrected staging comparison the same slots came online
+about 10.76 s after the snapshot. All three belong to the small CPU
+frequency domain. The shared idle helper used to report any
+registered CPU as valid, including a deferred core whose idle
+counter stayed at zero. For that core the governor calculated
+all elapsed time as busy.
+
+The helper now accepts schedulable processors. The EPSS governor
+and the optional per-CPU logging use the first valid read as a
+baseline and discard unavailable or backward deltas. Online
+cores still use the same utilization thresholds and thermal caps.
+A host fixture covered pre-registration, deferred startup,
+the first valid interval, pending offline, restart, and counter
+reset. Arm64 linked with the known kext symbol-set failures and
+all 21 soak host tests passed.
+
+Kernel `bf560edf3fe2` ran the same `37ff878d159c` companion,
+loader and full hardware profile. Android Dozing started at
+30.3 °C maximum CPU/GPU and 27.5 °C battery. The early live
+log shows group 0 requested 1804 MHz during setup, then 1171
+and 614 MHz as the governor ran before those CPUs came online.
+These are EPSS requests. Actual clock residency and whole-device
+power were unmeasured. WLAN joined and launchd logged platform
+service startup. Android rebooted normally and the `logdump`
+digest matched its pre-test value.
+
+The host did not recover the final kernel log. The loader
+announced 524767 bytes of kernel output, but the final upload
+contained only its own log. A live snapshot coincided with
+return. In the loader, `oem log` issued after return composes
+a loader-only log over the staged final result. The exit
+classification, temperature at exit and a settled desktop are
+unverified for this run. The HDB observer captured no listener.
+
+Live snapshot `logs/032913-run.log.live.3`, SHA-256
+`d9cd161d26ac1004d36bcd2ee1e251626ce939767e1adf2c31a3d3e82453a1c5`.
+Final loader-only output `logs/soak.hcyR2Xnt/kernel.log`, SHA-256
+`d51a29c47e5bdac6108974c984c43dd7575375710448df5df61766a573b4d34f`.
+Host evidence is under `out/thyme-boot/offline-dvfs-run.Rby6zf0m/`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

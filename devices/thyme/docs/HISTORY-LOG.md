@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Deferred CPU accounting in the EPSS governor (2026-11-30)
+
+- Fixed the idle-time provider reporting a zero idle counter for an
+  offline core as an available sample. The governor now measures
+  across two valid reads and preserves its existing thresholds.
+- Arm64 built and the host offline/start/reset fixture and 21 soak
+  tests passed. In RAM Boot, the small-core EPSS request moved from
+  1804 MHz to 1171 MHz and then to 614 MHz before the cores came
+  online. The full hardware configuration and thermal protections
+  were enabled. Android rebooted and the `logdump` digest matched.
+- `logs/032913-run.log.live.3`, SHA-256
+  `d9cd161d26ac1004d36bcd2ee1e251626ce939767e1adf2c31a3d3e82453a1c5`.
+  The final kernel output was lost when live log collection coincided
+  with return. Exit temperature, input power and desktop idle remain open.
+
 ## CPU coverage in HDB power snapshots (2026-11-30)
 
 - In `logs/soak.RxOylHEp/kernel.log` the pre-handoff acquisition

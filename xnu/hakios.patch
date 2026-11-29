@@ -2687,7 +2687,7 @@ index e76e7e70ab9c..de13fbcb6c43 100644
  	while (1) {
  		;
  	}
-@@ -932,6 +938,99 @@ ml_read_chip_revision(unsigned int *rev __unused)
+@@ -932,6 +938,101 @@ ml_read_chip_revision(unsigned int *rev __unused)
  #endif
  }
  
@@ -2776,18 +2776,20 @@ index e76e7e70ab9c..de13fbcb6c43 100644
 +ml_cpu_idle_time(int cpu_id, uint64_t *idle)
 +{
 +	struct recount_usage usage = { 0 };
++	processor_t processor = cpu_id < 0 || cpu_id >= MAX_SCHED_CPUS ? PROCESSOR_NULL : processor_array[cpu_id];
 +
-+	if (cpu_id < 0 || cpu_id >= MAX_SCHED_CPUS || processor_array[cpu_id] == PROCESSOR_NULL) {
++	/* Registration precedes the first idle/run accounting on deferred CPUs. */
++	if (processor == PROCESSOR_NULL || os_atomic_load(&processor->state, relaxed) < PROCESSOR_IDLE) {
 +		return false;
 +	}
-+	recount_processor_usage(&processor_array[cpu_id]->pr_recount, &usage, idle);
++	recount_processor_usage(&processor->pr_recount, &usage, idle);
 +	return true;
 +}
 +
  void
  ml_parse_cpu_topology(void)
  {
-@@ -945,6 +1044,7 @@ ml_parse_cpu_topology(void)
+@@ -945,6 +1046,7 @@ ml_parse_cpu_topology(void)
  	int64_t cluster_max_cpu_phys_id[MAX_CPU_CLUSTER_PHY_ID + 1];
  	const boolean_t cpus_boot_arg_present = PE_parse_boot_argn("cpus", &cpu_boot_arg, sizeof(cpu_boot_arg));
  	const boolean_t cpumask_boot_arg_present = PE_parse_boot_argn("cpumask", &cpumask_boot_arg, sizeof(cpumask_boot_arg));
@@ -2795,7 +2797,7 @@ index e76e7e70ab9c..de13fbcb6c43 100644
  
  	// The cpus=N and cpumask=N boot args cannot be used simultaneously. Flag this
  	// so that we trigger a panic later in the boot process, once serial is enabled.
-@@ -1005,6 +1105,20 @@ ml_parse_cpu_topology(void)
+@@ -1005,6 +1107,20 @@ ml_parse_cpu_topology(void)
  		cpu->phys_id = (uint32_t)ml_readprop(child, "reg", ML_READPROP_MANDATORY);
  
  		cpu->l2_access_penalty = (uint32_t)ml_readprop(child, "l2-access-penalty", 0);
@@ -2816,7 +2818,7 @@ index e76e7e70ab9c..de13fbcb6c43 100644
  		cpu->l2_cache_size = (uint32_t)ml_readprop(child, "l2-cache-size", 0);
  		cpu->l2_cache_id = (uint32_t)ml_readprop(child, "l2-cache-id", 0);
  		cpu->l3_cache_size = (uint32_t)ml_readprop(child, "l3-cache-size", 0);
-@@ -1107,6 +1221,7 @@ ml_parse_cpu_topology(void)
+@@ -1107,6 +1223,7 @@ ml_parse_cpu_topology(void)
  	cluster_offsets[0] = 0;
  #endif
  	assert(topology_info.boot_cpu != NULL);
@@ -2824,7 +2826,7 @@ index e76e7e70ab9c..de13fbcb6c43 100644
  	ml_read_chip_revision(&topology_info.chip_revision);
  
  	/*
-@@ -1427,17 +1542,15 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
+@@ -1427,17 +1544,15 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
  	processor_t processor = PERCPU_GET_RELATIVE(processor, cpu_data, this_cpu_datap);
  	if (!is_boot_cpu) {
  		processor_init(processor, this_cpu_datap->cpu_number, pset);
@@ -2850,7 +2852,7 @@ index e76e7e70ab9c..de13fbcb6c43 100644
  
  	*processor_out = processor;
  	*ipi_handler_out = cpu_signal_handler;
-@@ -1499,11 +1612,16 @@ init_ast_check(
+@@ -1499,11 +1614,16 @@ init_ast_check(
   *	Function:
   */
  void
@@ -2870,7 +2872,7 @@ index e76e7e70ab9c..de13fbcb6c43 100644
  		KERNEL_DEBUG_CONSTANT_IST(KDEBUG_TRACE, MACHDBG_CODE(DBG_MACH_SCHED, MACH_REMOTE_AST), processor->cpu_id, 1 /* ast */, 0, 0, 0);
  	}
  }
-@@ -2237,8 +2355,16 @@ _enable_virtual_timer(void)
+@@ -2237,8 +2357,16 @@ _enable_virtual_timer(void)
  	uint64_t cntvctl = CNTV_CTL_EL0_ENABLE; /* One wants to use 32 bits, but "mrs" prefers it this way */
  
  	__builtin_arm_wsr64("CNTV_CTL_EL0", cntvctl);

@@ -214,15 +214,38 @@ cpufreq_idle_row(uint32_t domain, int cap)
 	return idle_row <= cap ? idle_row : cap;
 }
 
+struct cpu_idle_sample {
+	uint64_t idle;
+	bool valid;
+};
+
+static bool
+sample_cpu_busy(unsigned cpu, struct cpu_idle_sample *previous, uint64_t elapsed, uint32_t *busy_pct)
+{
+	uint64_t idle = 0;
+	bool valid = ml_cpu_idle_time((int)cpu, &idle);
+	bool have_delta = valid && previous->valid && idle >= previous->idle && elapsed > 0;
+	uint64_t last_idle = previous->idle;
+
+	previous->idle = idle;
+	previous->valid = valid;
+	if (!have_delta) {
+		return false;
+	}
+	*busy_pct = (uint32_t)(100 * (elapsed - MIN(elapsed, idle - last_idle)) / elapsed);
+	return true;
+}
+
 static void
 cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
-	uint64_t idle_before[MAX_CPUS] = { 0 }, then = mach_absolute_time();
+	struct cpu_idle_sample idle_before[MAX_CPUS] = { 0 };
+	uint64_t then = mach_absolute_time();
 	uint32_t quiet_ticks[EPSS_DOMAINS] = { 0 };
 
 	for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
-		(void)ml_cpu_idle_time((int)i, &idle_before[i]);
+		idle_before[i].valid = ml_cpu_idle_time((int)i, &idle_before[i].idle);
 	}
 
 	for (;;) {
@@ -235,18 +258,10 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 		then = now;
 
 		for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
-			uint64_t idle = 0, didle, busy;
 			uint32_t pct, domain = domain_of(topology->cpus[i].phys_id);
 
-			if (!ml_cpu_idle_time((int)i, &idle)) {
+			if (!sample_cpu_busy(i, &idle_before[i], dt, &pct)) {
 				continue;
-			}
-			didle = idle > idle_before[i] ? idle - idle_before[i] : 0;
-			idle_before[i] = idle;
-			busy = dt > didle ? dt - didle : 0;
-			pct = (uint32_t)(100 * busy / dt);
-			if (pct > 100) {
-				pct = 100;
 			}
 			if (domain < EPSS_DOMAINS && pct > max_busy[domain]) {
 				max_busy[domain] = pct;
@@ -443,7 +458,8 @@ static void
 load_thread(void *arg __unused, wait_result_t wr __unused)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
-	uint64_t idle_before[MAX_CPUS] = { 0 }, then = mach_absolute_time();
+	struct cpu_idle_sample idle_before[MAX_CPUS] = { 0 };
+	uint64_t then = mach_absolute_time();
 
 	for (;;) {
 		char line[192];
@@ -455,16 +471,13 @@ load_thread(void *arg __unused, wait_result_t wr __unused)
 		absolutetime_to_nanoseconds(now, &us);
 		at = snprintf(line, sizeof(line), "tl: u at %llu", us / 1000);
 		for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
-			uint64_t idle = 0, busy;
+			uint32_t pct;
 
-			if (!ml_cpu_idle_time((int)i, &idle)) {
+			if (!sample_cpu_busy(i, &idle_before[i], now - then, &pct)) {
 				continue;
 			}
-			busy = (now - then) > (idle - idle_before[i]) ? (now - then) - (idle - idle_before[i]) : 0;
-			idle_before[i] = idle;
 			if (at < (int)sizeof(line) - 12) {
-				at += snprintf(line + at, sizeof(line) - at, " %u:%llu", (topology->cpus[i].phys_id >> 8) & 0xff,
-				    100 * busy / (now - then));
+				at += snprintf(line + at, sizeof(line) - at, " %u:%u", (topology->cpus[i].phys_id >> 8) & 0xff, pct);
 			}
 		}
 		then = now;
