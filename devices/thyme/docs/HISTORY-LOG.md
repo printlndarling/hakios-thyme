@@ -1,5 +1,27 @@
 ## Chronological Verification Logs & Evidence
 
+## Windows-native device discovery on thyme (2026-11-29)
+
+- The guarded USB audit used kernel `930a4633c199` and companion
+  `a6196ca0e465`. Windows observed the bootloader interface leave and
+  `HakiOS thyme USB test` arrive as `1209:0001`. PnP reported revision
+  0103, `ff:fe:02`, compatible ID `USB\MS_COMP_WINUSB` and
+  `winusb.inf` with the WINUSB service.
+- Apple Mobile Device Service was running on loopback port 27015.
+  i4Tools 9.23.010.0 had an established connection to that service.
+  A native ListDevices query returned zero devices on the HakiOS
+  connection. The i4Tools device page remained on connection help.
+  Installed Apple INF matches included `VID_05AC`. Native
+  Lockdown and information retrieval were never reached.
+- The first HDB temperature sample reported a hottest TSENS reading of
+  73.6 °C. The operator-side safety monitor requested an early reboot.
+  Android boot completed and the logdump SHA-256 matched.
+- Evidence is in `out/thyme-boot/windows-native.cd3q1bxE/`.
+  `native-windows.jsonl` SHA-256
+  `520692b497e5580a35932af9b1cddaad32385ddec533194deba171e5b899017c`.
+  `thermal-audit.log` SHA-256
+  `534b9bfd52ee671b1437ef9330a3c97032934e5d1d675046886abc79f2ea043b`.
+
 ## Authenticated full-resolution USB screenshots on thyme (2026-11-29)
 
 - The 405 s guarded run used kernel `930a4633c199`, companion

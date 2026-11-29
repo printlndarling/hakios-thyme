@@ -539,6 +539,39 @@ The transfer uses the existing authenticated SSH connection.
 Physical thyme captures showed two different SpringBoard pages at
 1080×2340 with EFI USB already handed off.
 
+#### Diagnose native Windows device discovery
+
+Run the read-only native probe from Windows PowerShell while the
+development device is connected. It queries PnP, checks who owns the
+existing Apple loopback socket, and sends a standard ListDevices
+request to that service. It reports counts without device serials.
+
+```powershell
+.\devices\thyme\tools\test-windows-native-discovery.ps1
+```
+
+The physical development boot enumerated as `1209:0001`, revision
+`0103`, with vendor interface `ff:fe:02` and two bulk endpoints.
+Windows reported `USB\MS_COMP_WINUSB` and bound the inbox
+`winusb.inf` driver. Apple Mobile Device Service owned
+`127.0.0.1:27015` and i4Tools 9.23 had an established connection to it,
+but that service returned an empty device list. i4Tools stayed on its
+connection help page. The installed Apple INF entries matched
+`VID_05AC`. This failure is at native service discovery, before a
+native Lockdown connection or hardware-value request. The WinUSB
+carrier has its own authenticated Lockdown test path.
+[Microsoft WinUSB enumeration](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/automatic-installation-of-winusb)
+
+Use an assigned HakiOS product identity and the HakiOS WinUSB interface
+for a distributable client. The existing test PID is private-use only.
+Open-source libusbmuxd clients on Windows can select a separate loopback
+provider with the documented `USBMUXD_SOCKET_ADDRESS` setting. This is a
+candidate for a native open-source client. i4Tools currently connects to
+Apple's provider. A supported third-party discovery provider or client
+integration needs vendor support and its own acceptance test.
+[pid.codes test PID](https://pid.codes/1209/0001/)
+[libusbmuxd socket selection](https://github.com/libimobiledevice/libusbmuxd/blob/master/src/libusbmuxd.c#L165-L225)
+
 #### Capture a live screenshot over USB
 
 Use profile 2 with `SOAK_HDB_SCREEN=1` in the timed development scene.
