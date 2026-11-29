@@ -278,6 +278,36 @@ Final loader-only output `logs/soak.hcyR2Xnt/kernel.log`, SHA-256
 `d51a29c47e5bdac6108974c984c43dd7575375710448df5df61766a573b4d34f`.
 Host evidence is under `out/thyme-boot/offline-dvfs-run.Rby6zf0m/`.
 
+### Final log preserved at protected return
+
+A loader change keeps an already staged final log when a live log
+request reaches the loader just after return. Fixture checks covered
+boot, live, completed and explicitly replaced staging.
+The thyme and redwood EFI builds passed, and the thyme RAM image
+passed its loader preflight.
+
+A guarded RAM retest kept kernel `bf560edf3fe2` and companion
+`37ff878d159c` and loaded EFI image `4e08e6434faf`.
+Android Dozing started at 31.1 °C maximum CPU/GPU and 28.5 °C
+battery. The host intercepted the terminal `getvar result` and
+issued `oem log` before fetching the staged output. The full
+529523-byte kernel payload was present. The old loader, in
+the preceding run, transferred only its own log when a live
+request landed at the same boundary.
+
+The governor again requested 1171 MHz and then 614 MHz for group
+0 during startup. SpringBoard spawned and the sustained-rise guard
+triggered at 57.6 °C before a usable desktop or HDB listener. The
+thermal worker reached handoff after 3.158 s. Android booted and
+the `logdump` digest matched. This establishes repeatable EPSS
+requests and a protected return with complete evidence. Desktop
+temperature, idle residency and input power remain pending.
+
+Console `logs/soak.ieCv5XQe/kernel.log`, SHA-256
+`b84ffc64c6da9f51b0251ef8e531bfe1f3646ae942b6f07e9fde9ad794409ff7`.
+The host transcript with the injected terminal log request and the
+Android readings are under `out/thyme-boot/live-log-return-run.b5mgnxdJ/`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

@@ -350,6 +350,7 @@ static uint8_t log_verify[sizeof(out_buf) + 8192] __attribute__((aligned(0x2000)
 #endif
 static const char *staged_data = out_buf;   /* what "upload" sends: normally the log in out_buf */
 static uint64_t staged_len;
+static uint64_t staged_final_log_prefix;   /* loader log length included in a completed kernel upload */
 
 static void
 compose_logs(const char *klog, uint64_t klog_len)
@@ -357,6 +358,7 @@ compose_logs(const char *klog, uint64_t klog_len)
 	static const char sep[] = "\n== KERNEL LOG ==\n", end[] = "\n== END OF LOG ==\n";
 	uint64_t n = log_len;
 
+	staged_final_log_prefix = klog == NULL ? 0 : log_len;
 	staged_data = out_buf;
 	memset(out_buf, 0, sizeof(out_buf));
 	memcpy(out_buf, log_buf, log_len);
@@ -4268,11 +4270,13 @@ fb_command(char *cmd)
 			memcpy(out_buf, marker, marker_len);
 			staged_data = out_buf;
 			staged_len += marker_len;
+			staged_final_log_prefix = 0;
 			fb_reply("OKAY", "");
 		} else if (starts_with(cmd, "oem log")) {
 			if (busy && running_live != NULL) {
 				compose_live_log(running_live, running_slide);
-			} else {
+			} else if (!staged_final_log_prefix || staged_data != out_buf || staged_final_log_prefix != log_len) {
+				/* A snapshot requested just as the kernel returns keeps the completed upload. */
 				compose_logs(NULL, 0);
 			}
 			fb_reply("OKAY", "");

@@ -84,6 +84,11 @@ watchdog arguments from [ram.args](../ram.args). Optional interval
 screenshots are requested while the kernel is running, with a one-minute
 margin before the requested end.
 
+With a current loader, a live log request arriving just after kernel
+return keeps the completed kernel log staged for USB upload. This
+preserves the exit evidence when `XL_FOLLOW` overlaps thermal or timed
+return. Rebuild the loader image before using the fix.
+
 For power diagnosis, `SOAK_POWER_TRACE=1` enables early temperature and
 per-core busy-counter logs. `SOAK_THERMAL_STOP_C` can lower the existing
 thermal guard for that run. Use short guarded intervals and see the

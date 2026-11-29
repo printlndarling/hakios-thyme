@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## Final kernel log retained during live polling (2026-11-30)
+
+- Both EFI loaders built and the thyme RAM image passed preflight.
+  On thyme the host requested `oem log` after a terminal
+  `getvar result`, then verified the entire 529523-byte kernel
+  log in the USB upload.
+- The full log confirmed a 57.6 °C sustained-rise trip and handoff
+  in 3.158 s with the corrected EPSS governor. Android booted
+  and `logdump` digests matched. No desktop idle interval or
+  HDB listener was captured.
+- `logs/soak.ieCv5XQe/kernel.log`, SHA-256
+  `b84ffc64c6da9f51b0251ef8e531bfe1f3646ae942b6f07e9fde9ad794409ff7`.
+
 ## Deferred CPU accounting in the EPSS governor (2026-11-30)
 
 - Fixed the idle-time provider reporting a zero idle counter for an
