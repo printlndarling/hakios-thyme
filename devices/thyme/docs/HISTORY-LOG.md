@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## First-quantum same-kernel control on thyme (2026-11-29)
+
+- Used the same kernel and companion with `sched_equal_quantum=0`.
+  Stock Android Dozing started at 30.0 °C CPU/GPU maximum and
+  27.2 °C battery. The enabled run started 1.6 °C and 1.7 °C cooler.
+- The nominal 11–17 s samples recorded 32,739 ordinary preemptions
+  in the control and 30,421 with the trial enabled. Both boots
+  reached the thermal guard during the late burst. The control's
+  highest retained sample was 64.6 °C and it returned at 61.9 °C.
+- Android reboot and the logdump hash matched. Early snapshot
+  `logs/soak.XPfLg2YF/kernel-live.3.log` SHA-256
+  `c83b8d2e8ef49fb3bf6b0b26ca57089c3b524a1eaf22975caaedfbb82fa9f4e8`.
+  Guard snapshot `kernel-live.5.log` in that directory has SHA-256
+  `4cff5b1596974d2fc62ed4e8538ba3e09f50da5795ba7198bd0237b1848b18ca`.
+
 ## Equal-priority first-quantum trial on thyme (2026-11-29)
 
 - Kernel `7abc843cda83` with the usual immediate-handoff companion

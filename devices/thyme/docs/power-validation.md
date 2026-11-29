@@ -415,3 +415,31 @@ burst. Its HDB listener reported startup shortly after the
 effect remain open. The prior morning control started at a
 5 °C higher Android battery temperature. See the
 [verification history](HISTORY-LOG.md) for the retained trace.
+
+### Same-kernel control
+
+A second RAM Boot kept kernel `7abc843cda83`, companion
+`f2573e9c268f`, the 80 s timer and the 60 °C guard, using
+`sched_equal_quantum=0`. Both Android starts were in Dozing.
+The first cooldown check with a 1.2 °C battery-temperature
+tolerance expired without RAM Boot. The control used a 1.8 °C
+tolerance, and began at 30.0 °C CPU/GPU maximum and 27.2 °C battery.
+Those readings were 1.6 °C and 1.7 °C above the enabled run.
+
+| Observation | Control | First-quantum trial |
+|---|---:|---:|
+| Ordinary preemption decisions, nominal seconds 11–17 | 32,739 | 30,421 |
+| Eligible requests skipped in those intervals | 0 | 4,672 |
+| Ordinary preemption decisions at second 17 | 12,854 | 11,018 |
+| Ordinary preemption decisions at second 43 | 11,396 | 11,368 |
+| Highest retained temperature sample | 64.6 °C | 62.3 °C |
+| Temperature at thermal return | 61.9 °C | 62.3 °C |
+
+The enabled run sent 7.1% fewer ordinary preemptions in the sampled
+early window. Both boots measured a second burst and ended at the
+guard. The different starting temperatures and single pair leave
+the thermal effect unresolved. Whole-device input power and UI
+responsiveness are unverified. Both logs showed the SSH listener
+starting near the guard exit. Authenticated telemetry was outside
+this pair. Both boots returned to Android and the logdump checksum
+matched. The mode remains an opt-in test for further validation.
