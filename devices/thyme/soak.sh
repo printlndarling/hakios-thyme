@@ -48,7 +48,24 @@ case "$XL_USB_HANDOFF" in
 *) echo "soak: SOAK_USB_HANDOFF must be 0 or 1" >&2; exit 1 ;;
 esac
 export XL_MAX_PAYLOAD=66060288 XL_SECS=$SOAK_SECS XL_REBOOT_AFTER=1 XL_DETACH=0 XL_HOME=android XL_RAMDISK="$SCENE"
-export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=1 pcie2_bhi=2 ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=0"
+pcie2_test=1
+pcie2_bhi=2
+pcie2_mhi=2
+case "${SOAK_POWER_PROFILE:-daily}" in
+daily) ;;
+isolated|equal-quantum)
+	pcie2_test=0
+	pcie2_bhi=0
+	pcie2_mhi=0
+	equal_quantum=0
+	if [ "$SOAK_POWER_PROFILE" = equal-quantum ]; then
+		equal_quantum=1
+	fi
+	ARGS="$ARGS small_cores=0 ddr=0 sched_equal_quantum=$equal_quantum"
+	;;
+*) echo "soak: SOAK_POWER_PROFILE must be daily, isolated, or equal-quantum" >&2; exit 1 ;;
+esac
+export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=$pcie2_test pcie2_bhi=$pcie2_bhi ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=$pcie2_mhi pcie2_nr=0"
 case "${SOAK_USB_GADGET:-0}" in
 0) ;;
 1|2) if [ "$XL_USB_HANDOFF" != 1 ]; then

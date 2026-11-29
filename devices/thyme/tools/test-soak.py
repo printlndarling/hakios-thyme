@@ -49,6 +49,7 @@ class SoakTest(unittest.TestCase):
             SOAK_SECS="5", SOAK_STEP="1", SOAK_METAL_APPS="0", SOAK_UIM_READONLY="0", TEST_UIM_READONLY="0", TEST_METAL="0",
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
+            SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
         )
         self.env.pop("XL_FOLLOW", None)
         self.env.pop("XL_FOLLOW_KEEP", None)
@@ -113,6 +114,26 @@ case "$1" in
             *:0) ;;
             *) exit 1 ;;
         esac
+        case "$TEST_POWER_PROFILE" in
+            daily)
+                profile_args="pcie2_test=1 pcie2_bhi=2 pcie2_mhi=2"
+                case " $XL_CMDLINE " in
+                    *" ddr=0 "*|*" small_cores=0 "*|*" sched_equal_quantum="*) exit 1 ;;
+                esac
+                ;;
+            isolated|equal-quantum)
+                equal_quantum=0
+                [ "$TEST_POWER_PROFILE" != equal-quantum ] || equal_quantum=1
+                [ "$XL_FOLLOW_KEEP" = 1 ] || exit 1
+                profile_args="small_cores=0 ddr=0 sched_equal_quantum=$equal_quantum power_trace=1 thermal_stop=60 pcie2_test=0 pcie2_bhi=0 pcie2_mhi=0"
+                case " $XL_CMDLINE " in
+                    *" pcie2_test=1 "*|*" pcie2_bhi=2 "*|*" pcie2_mhi=2 "*) exit 1 ;;
+                esac
+                ;;
+        esac
+        for arg in $profile_args; do
+            case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
+        done
         [ "$XL_USB_HANDOFF" = "$TEST_USB_HANDOFF" ] || exit 1
         if [ "$XL_USB_HANDOFF" = 1 ]; then
             exit "$TEST_RUN_EXIT"
@@ -158,6 +179,20 @@ esac
         result = self.soak(SOAK_DSDS_PROBE="1", TEST_DSDS_PROBE="1",
                            SOAK_UIM_READONLY="1", TEST_UIM_READONLY="1")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_isolated_power_profiles_keep_guards(self):
+        for profile in ("isolated", "equal-quantum"):
+            with self.subTest(profile=profile):
+                (self.root / "logs/last.log").unlink(missing_ok=True)
+                result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
+                                   SOAK_THERMAL_STOP_C="60", SOAK_POWER_TRACE="1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_power_profile_refused_before_uploading(self):
+        result = self.soak(SOAK_POWER_PROFILE="unknown")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SOAK_POWER_PROFILE", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
 
     def test_live_screenshot_requires_explicit_option(self):
         enabled = self.soak(SOAK_HDB_SCREEN="1", TEST_HDB_SCREEN="1")

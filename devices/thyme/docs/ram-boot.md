@@ -85,6 +85,15 @@ For power diagnosis, `SOAK_POWER_TRACE=1` enables early temperature and
 per-core busy-counter logs. `SOAK_THERMAL_STOP_C` can lower the existing
 thermal guard for that run. Use short guarded intervals and see the
 [matched-condition power procedure](power-validation.md).
+`SOAK_POWER_PROFILE=isolated` selects independent CPUs, firmware
+DDR requests, and a skipped SDX55 startup. `equal-quantum` enables
+the first-quantum trial on the same profile. Use the standard
+loader transport for comparable early traces.
+
+```sh
+SOAK_POWER_PROFILE=isolated SOAK_POWER_TRACE=1 SOAK_THERMAL_STOP_C=60 \
+  SOAK_UIM_READONLY=1 SOAK_SECS=80 devices/thyme/soak.sh
+```
 
 Each run saves its upload and run transcripts, the final kernel log and any
 screenshots under a unique `logs/soak.*` directory. A successful run requires
