@@ -10,9 +10,14 @@ consumed by the device.
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return
-threshold. The driver allowed a nominal two-second confirmation and
-used the thermal governor's hottest valid TSENS reading. Early tests
-reached 60 °C long before steady state. The current development RAM
+threshold. The driver allowed a nominal two-second confirmation
+and reported the TSENS zone with the least margin to its own
+passive trip. That choice could miss a hotter zone with a higher
+trip. Tables using the older kernel retain the reported zone and
+measured value. The current absolute guard and peak telemetry use
+the highest valid raw TSENS reading. Regional DVFS decisions still
+use each sensor's own limits. Early tests reached 60 °C long before
+steady state. The current development RAM
 profile therefore requests 60 °C, with the existing nominal two-second
 confirmation. The regular launch preflight now requires Android's
 battery reading below 40 °C and at least 40% charge.

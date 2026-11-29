@@ -69,11 +69,30 @@ test_sensor_and_time_gaps(void)
     assert(thermal_rise_step(&guard, temperatures, 3500) == 1);
 }
 
+static void
+test_absolute_temperature_uses_raw_maximum(void)
+{
+    const int top[THERMAL_DOMAINS] = { 1, 1, 1 };
+    struct thermal_gov governor;
+    int16_t temperatures[THERMAL_ZONES];
+    init_temperatures(temperatures);
+    thermal_gov_init(&governor, top);
+
+    assert(thermal_gov_step(&governor, temperatures, 300) == 0);
+    assert(governor.hottest == -1 && governor.hottest_temp == THERMAL_INVALID);
+    /* AOSS has a higher passive trip. CPU0 is relatively closer to its trip. */
+    temperatures[0] = 610;
+    temperatures[1] = 580;
+    (void)thermal_gov_step(&governor, temperatures, 300);
+    assert(governor.hottest == 0 && governor.hottest_temp == 610);
+}
+
 int
 main(void)
 {
     test_sustained_rise();
     test_short_peak_and_cool_trend();
     test_sensor_and_time_gaps();
+    test_absolute_temperature_uses_raw_maximum();
     return 0;
 }

@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Absolute chip temperature selection on thyme (2026-11-29)
+
+- The return guard and peak telemetry now read the largest valid
+  TSENS measurement. Historical traces used the smallest margin
+  to a sensor's passive limit. The per-zone DVFS decision keeps
+  that relative margin.
+- A host regression covers a 61 °C AOSS reading alongside a
+  58 °C CPU reading with a lower passive trip. The build
+  `a4e36fa8539f` includes this change and the supplemental guards.
+  Device verification is pending.
+
 ## Desktop temperature and CPU idle reference on stock thyme (2026-11-29)
 
 - The foreground launcher was quiet for at least a minute before

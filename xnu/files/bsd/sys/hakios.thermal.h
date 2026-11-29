@@ -137,6 +137,7 @@ static inline unsigned
 thermal_gov_step(struct thermal_gov *g, const int16_t *tenths, int battery)
 {
 	int excess[THERMAL_DOMAINS], package = -10000, worst = -10000, worst_zone = -1, any_cpu = 0, critical = 0;
+	int hottest_zone = -1;
 	int old_cap[THERMAL_DOMAINS], old_level = g->level, level;
 	unsigned flags = 0;
 
@@ -168,9 +169,12 @@ thermal_gov_step(struct thermal_gov *g, const int16_t *tenths, int battery)
 			worst = over;
 			worst_zone = z;
 		}
+		if (hottest_zone < 0 || t > tenths[hottest_zone]) {
+			hottest_zone = z;
+		}
 	}
-	g->hottest = worst_zone;
-	g->hottest_temp = worst_zone >= 0 ? tenths[worst_zone] : THERMAL_INVALID;
+	g->hottest = hottest_zone;
+	g->hottest_temp = hottest_zone >= 0 ? tenths[hottest_zone] : THERMAL_INVALID;
 
 	/* no reading of any CPU zone for a while: a sensor block that has stopped is no reason to run hot */
 	g->blind_ticks = any_cpu ? 0 : g->blind_ticks + 1;
@@ -218,7 +222,7 @@ thermal_gov_step(struct thermal_gov *g, const int16_t *tenths, int battery)
 	/* the level iOS is told */
 	if (critical) {
 		level = THERMAL_SLEEPING;
-	} else if (worst_zone >= 0 && g->hottest_temp >= hakios_thermal_zones[worst_zone].critical - 50) {
+	} else if (worst_zone >= 0 && tenths[worst_zone] >= hakios_thermal_zones[worst_zone].critical - 50) {
 		level = THERMAL_TRAPPING;
 	} else {
 		int slowed = 0;
