@@ -28,7 +28,8 @@ if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
 fi
 case "${SOAK_POWER_TRACE:-0}" in
 0) ;;
-1) ARGS="$ARGS power_trace=1" ;;
+1) ARGS="$ARGS power_trace=1"
+   export XL_FOLLOW_KEEP="${XL_FOLLOW_KEEP-1}" ;;
 *) echo "soak: SOAK_POWER_TRACE must be 0 or 1" >&2; exit 1 ;;
 esac
 
@@ -162,6 +163,22 @@ if [ "$run_status" != 0 ] || [ ! -s "$log" ]; then
 fi
 cp -- "$log" "$evidence/kernel.log"
 sha256sum "$evidence/kernel.log"
+if [ "${SOAK_POWER_TRACE:-0}" = 1 ]; then
+	for live in "$log".live "$log".live.*; do
+		if [ -s "$live" ]; then
+			copy="$evidence/kernel-${live##*.log.}.log"
+			cp -- "$live" "$copy"
+			sha256sum "$copy"
+		fi
+	done
+	for sample in "$evidence"/kernel-live*.log "$evidence/kernel.log"; do
+		if [ -s "$sample" ] &&
+		   grep -aEq -- '--- (battguard|thermal): [^[:cntrl:]]*back to the loader ---' "$sample"; then
+			echo "soak: power guard exit recorded in $sample" >&2
+			exit 1
+		fi
+	done
+fi
 if ! grep -axq -- '--- loader_return_after expired ---' "$evidence/kernel.log" ||
 	grep -aEq 'panic\(cpu|Debugger message: panic|^--- (battguard|thermal): .*back to the loader ---' "$evidence/kernel.log"; then
 	echo "soak: the log does not show a clean timed return" >&2

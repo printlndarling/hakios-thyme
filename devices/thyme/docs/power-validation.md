@@ -55,7 +55,7 @@ governor data. An example of a conservative diagnostic cutoff is 65 °C
 on the hottest observed sensor.
 
 ```sh
-SOAK_POWER_TRACE=1 SOAK_THERMAL_STOP_C=65 SOAK_USB_GADGET=0 \\
+SOAK_POWER_TRACE=1 SOAK_THERMAL_STOP_C=65 SOAK_USB_GADGET=0 \
   SOAK_UIM_READONLY=1 SOAK_SECS=120 devices/thyme/soak.sh
 ```
 
@@ -79,3 +79,37 @@ initial GPU setup messages. This timing is a lead for attribution.
 Three secondary CPU indices reported 1000‰ from the first available
 delta, including the cooler part of the run. Confirm their scheduler
 and hardware idle accounting before attributing individual workloads.
+
+
+## Startup process and CPU pairing comparison
+
+The two follow-up runs used kernel `af3f6eb997f4`, companion
+`f2573e9c268f`, the standard loader transport, an 80 s timer and a
+60 °C cutoff. The companion ran `cputop 1 75` before handing PID 1
+to launchd. An `etc/quiet` marker was present in both runs. Thousands
+of launchd entries still appeared, so this did not isolate log output.
+
+| Observation | Default pairing | Independent CPUs with `small_cores=0` |
+|---|---|---|
+| Android starting CPU/GPU maximum and battery | 31.9 °C and 28.7 °C | 33.1 °C and 29.5 °C |
+| HakiOS first hottest reading | 39.7 °C | 40.5 °C |
+| CPU indices 4–6, reported busy time at nominal seconds 1–9 | 1000‰ each | 0‰ each |
+| Hottest sensor at thermal return | `cpu-1-3`, 67.0 °C | `cpu-1-3`, 68.1 °C |
+
+Suppressing the pairing removed the early full-utilization readings
+for the slower CPU indices, and both configurations still overheated
+during startup. The busy counters are scheduler estimates. Compare
+them with hardware idle entry and wake counters before drawing
+conclusions about actual residency. A sustained workload remained
+visible in `lsd` and `containermanagerd`. In the independent case
+`CommCenter` briefly used 140% of one CPU. These observations identify
+workloads for further isolation. Neither run reached steady-state
+idle or completed a full UI session.
+
+Boot-time snapshots preserved the thermal return marker when the end
+of the kernel log omitted it. With `SOAK_POWER_TRACE=1`, the script
+copies those snapshots into the soak evidence directory and reports an
+early power-guard exit as a failed timed soak. Both runs returned to
+Android, and the complete logdump partition hash matched in each run.
+
+See [verification history](HISTORY-LOG.md) for the two trace hashes.

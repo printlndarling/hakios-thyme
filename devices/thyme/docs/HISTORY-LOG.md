@@ -1,5 +1,32 @@
 ## Chronological Verification Logs & Evidence
 
+## Startup process samples and CPU pairing on thyme (2026-11-29)
+
+- Two guarded runs shared kernel `af3f6eb997f4`, companion
+  `f2573e9c268f`, a 60 °C guard and an 80 s timer. Both used the
+  standard loader transport. The independent run added
+  `small_cores=0`. The starting Android CPU/GPU maxima differed by
+  1.2 °C, so the comparison concerns startup accounting and the
+  recurrence of overheating.
+- In the first nine nominal governor seconds, CPU indices 4–6 showed
+  1000‰ busy under the default pairing and 0‰ with independent cores.
+  The latter then showed activity on those cores. Both boots
+  reached the same `cpu-1-3` thermal exit at 67.0 and 68.1 °C.
+- Early `cputop` captured sustained `lsd` and `containermanagerd`
+  work plus a one-window `CommCenter` peak at 140% in the
+  independent run. The companion's quiet marker did not eliminate the
+  launchd entries in either log. These runs did not reach
+  steady-state idle.
+- Retained loader snapshots identified the thermal exit. Both boots
+  returned to Android and each run's logdump hash matched.
+- Default pairing snapshot `logs/100547-run.log.live`, SHA-256
+  `2964667fc824d0c576a2bdd8a2305b9699edfa177ff829926142afda795a2b6c`.
+  Independent snapshot `logs/soak.a4xOs3u6/kernel-live.3.log`, SHA-256
+  `2d2e4d998b6312f72a1b6c99b1c81dcdbe585e07214abf73dd0892ac6880ea6e`.
+  The full paired and independent experiment data are in the
+  `thermal-quiet` and `thermal-independent` folders in
+  `out/thyme-boot/`.
+
 ## Early heat and CPU activity on thyme (2026-11-29)
 
 - Stock Android with USB power, 99% battery and Dozing gave 12 samples.
