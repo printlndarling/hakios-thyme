@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Startup job trigger control on thyme (2026-11-29)
+
+- Reused guarded kernel `389a84769615` with a companion that removed
+  automatic launch triggers from `locationd`, `routined` and
+  `analyticsd`. The launchd log shows all three starting via
+  Mach IPC. At governor second 16, the test recorded 12,279 ordinary
+  preemption decisions and a 65.8 °C sample. The guard returned
+  at 65.0 °C in each profile.
+- Android reboot and logdump integrity passed. Thermal snapshot
+  `logs/soak.V4DzwES0/kernel-live.2.log`, SHA-256
+  `2ad7e1eaf5c6647749488b76e3fdf1129221eecabf1b19ce79781f0d96f6a41a`.
+  Snapshot `kernel-live.3.log` from the same directory retained
+  the spawn reasons, SHA-256
+  `1d2bf99dac2db77ecd4b1d63833d78f6375de18dd81a71e1f088f2929845d6c4`.
+
 ## Scheduler IPI decisions on thyme (2026-11-29)
 
 - Guarded kernel `389a84769615` with companion `f2573e9c268f`

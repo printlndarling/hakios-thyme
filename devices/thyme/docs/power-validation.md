@@ -357,3 +357,29 @@ way to compare the CPU work and thermal response.
 The guard returned at 65.0 °C. Android rebooted and the logdump
 checksum matched. See [verification history](HISTORY-LOG.md) for
 the retained snapshot.
+
+## Startup job trigger control
+
+The same `389a84769615` kernel and guarded `ddr=0` profile ran
+with test companion `c9c158c1f26a`. It differed from the control
+only in three launch job files. The test removed `RunAtLoad`,
+`KeepAlive`, `StartInterval`, and `LaunchEvents` from `locationd`,
+`RunAtLoad` and `LaunchEvents` from `routined`, and `LaunchEvents`
+from `analyticsd`. All 21 listed Mach service registrations were
+retained. Both runs started from Android Dozing at 33.5 °C
+CPU/GPU maximum and 30.5 °C battery temperature.
+
+| Observation | Control | Mach demand triggers retained |
+|---|---|---|
+| Spawn reason for `locationd` and `routined` | Speculative | Mach IPC |
+| Spawn reason for `analyticsd` | Mach IPC | Mach IPC |
+| First sample above 60 °C | 62.3 °C at second 16 | 60.7 °C at second 15 |
+| Ordinary preemption decisions at second 16 | 11,358 | 12,279 |
+| Thermal guard return | 65.0 °C | 65.0 °C |
+
+All three jobs still started during the boot through their registered
+services. The first hot sample arrived earlier in this trial and
+the guard returned at the same temperature. This profile did not
+improve startup heating. The test kept the stock job files in the
+normal companion recipe. Android rebooted and the logdump checksum
+matched. See [verification history](HISTORY-LOG.md) for the logs.
