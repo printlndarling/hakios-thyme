@@ -1,5 +1,21 @@
 ## Chronological Verification Logs & Evidence
 
+## DDR bandwidth request isolation on thyme (2026-11-29)
+
+- Added `ddr=0` to the existing `dce9fb8a9d31` / `f2573e9c268f`
+  control profile. The boot log confirmed the flag and continued CPU
+  DVFS. Stock Android Dozing started at 33.5 °C CPU/GPU maximum and
+  30.5 °C battery.
+- The guard returned at 64.2 °C, compared with 69.3 °C when the
+  kernel requested maximum DDR bandwidth. At nominal second 16 all
+  seven online CPUs still reported 1000‰ busy and zero WFI entries.
+  IPI handler calls totaled 12,346 during that sampling interval.
+  Both runs ended before steady-state measurements.
+- Android boot completed and the logdump SHA-256 matched. Guard
+  snapshot `logs/soak.6yRZJ6Rm/kernel-live.3.log`, SHA-256
+  `50d2f7f9726e500bda5bca5ae5340f4de1f949cf21463b8a6fce0cdece3839e6`.
+  See [power validation](power-validation.md) for both profiles.
+
 ## CPU idle entry and interrupt tracing on thyme (2026-11-29)
 
 - The instrumented WSL build `dce9fb8a9d31` used the pinned XNU base

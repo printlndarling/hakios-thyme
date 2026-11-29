@@ -179,3 +179,40 @@ the CPU frequency policy active.
 The guard returned at 69.3 °C. Android boot and the logdump checksum
 passed. See the [verification history](HISTORY-LOG.md) for the trace
 hash.
+
+## DDR bandwidth request isolation
+
+The next boot added only `ddr=0` to the instrumented profile above.
+That argument skips the kernel's MC0/SH0 bandwidth vote and retains
+the firmware's requests. The trace confirmed the argument and
+continued EPSS DVFS transitions with `cpufreq=1`. The kernel, companion,
+standard loader transport, `small_cores=0`, disabled SDX55 startup,
+80 s timer, 60 °C thermal cutoff and 25% battery guard were shared.
+
+| Observation | Kernel request of 16,383 | Firmware request only |
+|---|---|---|
+| Starting Android CPU/GPU maximum | 34.2 °C | 33.5 °C |
+| Starting Android battery | 30.5 °C | 30.5 °C |
+| First hottest HakiOS reading | 41.3 °C | 40.5 °C |
+| Hottest reading at nominal seconds 15 and 16 | 65.8 °C and 69.3 °C | 63.1 °C and 62.7 °C |
+| Interrupt entries at nominal second 16 | 20,147 | 17,717 |
+| IPI handler calls at nominal second 16 | 14,752 | 12,346 |
+| WFI entries at nominal second 16 | 0 | 0 |
+| Guard return | 69.3 °C, `cpu-1-3` | 64.2 °C, `cpu-1-1` |
+
+The guard returned at a 5.1 °C lower reading with the firmware requests,
+starting from a 0.7 °C lower Android CPU/GPU maximum. Both boots
+still reached full measured CPU busy time with zero WFI entries
+and ended at the thermal guard during startup. The results are a
+single paired run. Repeating the comparison and measuring device input
+power are required for a quantified power effect. The shipping DDR
+policy is unchanged pending those checks. Android boot and the
+logdump checksum passed. Early return limited these runs to loader
+and kernel evidence. A simultaneous HDB, SSH or USB user-space trace
+remains open.
+
+The firmware-only run's Android sample is in
+`out/thyme-boot/thermal-ddr-firmware.gm1xMZRq/android-before.log`,
+SHA-256
+`fa39439e2dd9ff0dd67c72b3955fc5bdb558cf72f6ac6cdb73a7b7c5db887db0`.
+The guard snapshot is indexed in the [verification history](HISTORY-LOG.md).
