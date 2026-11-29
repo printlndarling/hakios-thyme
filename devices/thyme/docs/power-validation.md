@@ -478,3 +478,30 @@ until the late comparison window had elapsed and skipped the
 request when the guard returned. Locked steady-state,
 authenticated HDB thermal sampling and input power remain open.
 Android returned with the logdump checksum intact.
+
+## Delayed development network stage
+
+A second locked boot reused kernel `7abc843cda83`, the isolated
+profile and `autounlock=0`. Companion `eeb203bf112c` changed the
+wait before the development scene's Wi-Fi join, DHCP and HDB
+launch from 27.2 s to 47.2 s. This was the only file-tree change
+from `010cdd0ec073`. Android Dozing started at 31.9 °C CPU/GPU
+maximum and 28.7 °C battery, respectively 1.2 °C and 1.0 °C
+above the earlier locked boot.
+
+| Nominal reading | Original locked scene | 20 s network-stage delay |
+|---|---:|---:|
+| Ordinary preemptions at 43 s | 11,906 | 11,061 |
+| Ordinary preemptions at 44 s | 10,164 | 13,166 |
+| Hottest sample at 44 s | 62.7 °C | 64.2 °C |
+| Thermal guard return | 66.6 °C | 64.2 °C |
+
+The delayed scene reached the late burst and thermal return before
+executing the explicit join or launching HDB. Its timed trace still
+showed the application-registration and SpringBoard workloads near
+the burst. This isolates the heat from the scene's explicit network
+step. Normal system Wi-Fi and the rest of the system startup were
+still present. Cold application setup and related system jobs are
+candidates for separate isolation. Android boot and the logdump
+checksum passed. The [verification history](HISTORY-LOG.md) indexes
+the guard snapshot.

@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Delayed Wi-Fi and HDB startup stage on thyme (2026-11-29)
+
+- Reused guarded kernel `7abc843cda83` and `autounlock=0`.
+  Companion `eeb203bf112c` extended the wait before the demo's
+  explicit Wi-Fi join, DHCP and HDB launch by 20 s. The phone
+  started from Android Dozing at 31.9 °C CPU/GPU maximum and
+  28.7 °C battery.
+- The burst still occurred at nominal seconds 43–44, before the
+  explicit network stage. The last sample counted 13,166 ordinary
+  preemptions and read 64.2 °C. The guard returned at 64.2 °C.
+- Android boot and the logdump checksum matched. Guard snapshot
+  `logs/soak.wQdG5Ili/kernel-live.5.log`, SHA-256
+  `534ef133082c7ed24ee539a64f97a3b663946f5d5af93e8e573bedcb8c73482b`.
+
 ## Lock-screen startup control on thyme (2026-11-29)
 
 - Used guarded kernel `7abc843cda83` and companion `010cdd0ec073`.
