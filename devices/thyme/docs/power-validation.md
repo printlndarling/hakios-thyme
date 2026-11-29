@@ -149,8 +149,28 @@ shared directories and both service executables checked, mode 0700
 for the HDB credential directory, and mode 0600 for the host key
 and WLAN configuration. The host APFS and its published copy both
 had mode 0600. The checker rejected an inaccessible service directory
-and an exposed fixture key. Device verification of the rebuilt image
-is pending.
+and an exposed fixture key.
+
+The staged variant `37ff878d159c` reused the same kernel, original
+job plists and 4/2/2-second bootstrap sequence with the corrected
+permissions. Android Dozing started at 31.5 °C CPU/GPU maximum
+and 28.2 °C battery. The pre-handoff snapshot measured 39.7 °C
+and took 0.646 ms of counter acquisition. It again reported seven
+processor rows with three all-zero totals. BlueTool launched from
+the service domain and replied successfully to its initialization
+request. Bluetoothd and locationd spawned after the guard, and
+the logd_helper bootstrap command was observed during shutdown.
+The rise guard triggered at 58.8 °C before the first configd spawn
+marker. A usable desktop and HDB listener were unobserved.
+
+The thermal worker reached handoff after 28.038 s. Android boot
+and the logdump digest comparison passed. Console
+`logs/soak.RxOylHEp/kernel.log` has SHA-256
+`9620c78a2edca2de0d74e71b018a563392cfbdcad152eb10de1233ab571ea75c`.
+The evidence directory is
+`out/thyme-boot/staged-launchctl-fixed-run.cdnbqdHz/`.
+The three-job sequence is a closed startup experiment. The
+permission fix remains part of the canonical HDB builder.
 
 ## Development thermal protection
 

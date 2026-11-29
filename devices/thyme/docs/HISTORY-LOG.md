@@ -12,8 +12,14 @@
   `fd53928f15e1ea4a0a07d54365b9c1a11c5d7b9cfabcd9f1da29294fc08bc50b`.
 - Canonical rebuilt image `2d61413af9eb` passed internal permission
   checks under the same host umask, with owner-only permissions on
-  the packaged file. Android HDB and steady-state measurements
-  remain open for this scene.
+  the packaged file.
+- Corrected staged companion `37ff878d159c` started BlueTool
+  and returned a successful initialization response. The same
+  three-job sequence hit the rise guard at 58.8 °C, before an
+  HDB listener or usable desktop was observed. Android boot and
+  the logdump digests passed. Console `logs/soak.RxOylHEp/kernel.log`,
+  SHA-256
+  `9620c78a2edca2de0d74e71b018a563392cfbdcad152eb10de1233ab571ea75c`.
 
 ## First staged power scene on thyme (2026-11-30)
 
