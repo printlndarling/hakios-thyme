@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Equal-priority first-quantum trial on thyme (2026-11-29)
+
+- Kernel `7abc843cda83` with the usual immediate-handoff companion
+  ran `sched_equal_quantum=1` in the guarded `ddr=0` profile.
+  Starting Android Dozing temperatures were 28.4 °C CPU/GPU
+  maximum and 25.5 °C battery.
+- At nominal second 17 the trace recorded 2,489 skipped immediate
+  requests and 11,018 ordinary preemption decisions sent. The
+  second burst led to a 62.3 °C guard return. Android reboot and
+  logdump integrity passed.
+- Guard snapshot `logs/soak.p5Kqj3Fy/kernel-live.5.log`, SHA-256
+  `3690e58d08a8c0078f9cb51ecd73ea1f7906e56969e0cf699e4fa1203ed07772`.
+  See [power validation](power-validation.md) for the test scope.
+
 ## Startup job trigger control on thyme (2026-11-29)
 
 - Reused guarded kernel `389a84769615` with a companion that removed

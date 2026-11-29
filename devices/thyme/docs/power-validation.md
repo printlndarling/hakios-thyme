@@ -383,3 +383,35 @@ the guard returned at the same temperature. This profile did not
 improve startup heating. The test kept the stock job files in the
 normal companion recipe. Android rebooted and the logdump checksum
 matched. See [verification history](HISTORY-LOG.md) for the logs.
+
+## Equal-priority first-quantum trial
+
+`sched_equal_quantum=1` enables a boot-only scheduler trial.
+At a normal remote timeshare enqueue, an equal-priority candidate
+can wait for the target's existing first quantum when the target
+is a running recommended primary CPU and its queues have no
+higher-priority, real-time, or pending urgent work. This reuses
+the first-quantum priority rule in the scheduler's context-switch
+check. `powersched equal_quantum_skips` records decisions suppressed
+by the trial. The test keeps the existing CPU frequency controls
+and thermal and battery guards.
+
+The guarded run used kernel `7abc843cda83` and companion
+`f2573e9c268f`, with `ddr=0`, independent CPUs and Gadget and SDX55
+startup disabled. The trial started from stock Android Dozing at
+28.4 °C CPU/GPU maximum and 25.5 °C battery.
+
+| Nominal sample | Hottest TSENS | Ordinary preemption decisions sent | Equal-priority quantum skips |
+|---|---|---:|---:|
+| 16 s | 57.2 °C | 9,124 | 1,458 |
+| 17 s | 60.0 °C | 11,018 | 2,489 |
+| 43 s | 60.7 °C | 11,368 | 1,272 |
+| 44 s | 62.3 °C | 7,876 | 2,955 |
+
+The trial removed immediate requests within its eligibility rule
+and the device still reached the thermal guard during the second
+burst. Its HDB listener reported startup shortly after the
+43 s sample. Authenticated telemetry and the whole-device power
+effect remain open. The prior morning control started at a
+5 °C higher Android battery temperature. See the
+[verification history](HISTORY-LOG.md) for the retained trace.

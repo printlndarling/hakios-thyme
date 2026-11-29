@@ -264,11 +264,12 @@ trace_sched_ipi(uint64_t governor_ms)
 
 	ml_hakios_sched_ipi_trace_totals(&now);
 	if (governor_ms != 0) {
-		tell("powersched: governor_ms=%llu bound=%u preempt=%u smt=%u spill=%u rebalance=%u rt=%u equal_timeshare=%u already_urgent=%u\n",
+		tell("powersched: governor_ms=%llu bound=%u preempt=%u smt=%u spill=%u rebalance=%u rt=%u equal_timeshare=%u already_urgent=%u equal_quantum_skips=%u\n",
 		    governor_ms, now.bound - before.bound, now.preempt - before.preempt,
 		    now.smt_rebalance - before.smt_rebalance, now.spill - before.spill,
 		    now.rebalance - before.rebalance, now.realtime - before.realtime,
-		    now.equal_timeshare - before.equal_timeshare, now.already_urgent - before.already_urgent);
+		    now.equal_timeshare - before.equal_timeshare, now.already_urgent - before.already_urgent,
+		    now.equal_quantum_skips - before.equal_quantum_skips);
 	}
 	before = now;
 }

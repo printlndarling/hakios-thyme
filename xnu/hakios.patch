@@ -3452,10 +3452,20 @@ index 3657d83c5b6f..ded2ff427d68 100644
  		 * This is a secondary SMT processor.  If the primary is running
  		 * a realtime thread, only allow realtime threads on the secondary.
 diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
-index 8e29586464de..b8037861707b 100644
+index 8e29586464de..666f7e1b099a 100644
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
-@@ -1516,7 +1516,7 @@ thread_stop(
+@@ -248,6 +248,9 @@ rt_runq_is_low_latency(processor_set_t pset)
+ }
+ 
+ TUNABLE(bool, cpulimit_affects_quantum, "cpulimit_affects_quantum", true);
++#if defined(__arm64__)
++TUNABLE(bool, sched_equal_quantum, "sched_equal_quantum", false);
++#endif
+ 
+ #define         DEFAULT_PREEMPTION_RATE         100             /* (1/s) */
+ TUNABLE(int, default_preemption_rate, "preempt", DEFAULT_PREEMPTION_RATE);
+@@ -1516,7 +1519,7 @@ thread_stop(
  		if (oncpu) {
  			assert(thread->state & TH_RUN);
  			processor = thread->chosen_processor;
@@ -3464,7 +3474,7 @@ index 8e29586464de..b8037861707b 100644
  		}
  
  		thread->wake_active = TRUE;
-@@ -1624,7 +1624,7 @@ thread_wait(
+@@ -1624,7 +1627,7 @@ thread_wait(
  		if (oncpu) {
  			assert(thread->state & TH_RUN);
  			processor = thread->chosen_processor;
@@ -3473,7 +3483,7 @@ index 8e29586464de..b8037861707b 100644
  		}
  
  		thread->wake_active = TRUE;
-@@ -2042,6 +2042,7 @@ sched_vm_group_maintenance(void)
+@@ -2042,6 +2045,7 @@ sched_vm_group_maintenance(void)
  #endif
  
  int sched_allow_rt_smt = 1;
@@ -3481,7 +3491,7 @@ index 8e29586464de..b8037861707b 100644
  int sched_avoid_cpu0 = SCHED_AVOID_CPU0;
  int sched_allow_rt_steal = 1;
  int sched_backup_cpu_timeout_count = 5; /* The maximum number of 10us delays to wait before using a backup cpu */
-@@ -2097,6 +2098,7 @@ void
+@@ -2097,6 +2101,7 @@ void
  sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  {
  	processor_t ast_processor = NULL;
@@ -3489,7 +3499,7 @@ index 8e29586464de..b8037861707b 100644
  
  #if (DEVELOPMENT || DEBUG)
  	if (__improbable(sched_smt_balance == 0)) {
-@@ -2105,7 +2107,39 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
+@@ -2105,7 +2110,39 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  #endif
  
  	assert(cprocessor == current_processor());
@@ -3530,7 +3540,7 @@ index 8e29586464de..b8037861707b 100644
  		goto smt_balance_exit;
  	}
  
-@@ -2120,7 +2154,6 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
+@@ -2120,7 +2157,6 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  
  	processor_t sprocessor;
  
@@ -3538,7 +3548,7 @@ index 8e29586464de..b8037861707b 100644
  	uint64_t running_secondary_map = (cpset->cpu_state_map[PROCESSOR_RUNNING] &
  	    ~cpset->primary_map);
  	for (int cpuid = lsb_first(running_secondary_map); cpuid >= 0; cpuid = lsb_next(running_secondary_map, cpuid)) {
-@@ -2581,6 +2614,10 @@ restart:
+@@ -2581,6 +2617,10 @@ restart:
  		bool is_yielding         = (*reason & AST_YIELD) == AST_YIELD;
  
  		bool needs_smt_rebalance = !is_yielding && thread->sched_pri < BASEPRI_RTQUEUES && processor->processor_primary != processor;
@@ -3549,7 +3559,7 @@ index 8e29586464de..b8037861707b 100644
  
  		bool affinity_mismatch   = thread->affinity_set != AFFINITY_SET_NULL && thread->affinity_set->aset_pset != pset;
  
-@@ -2705,7 +2742,7 @@ pick_new_rt_thread:
+@@ -2705,7 +2745,7 @@ pick_new_rt_thread:
  
  				clear_pending_AST_bits(pset, processor, 3);
  
@@ -3558,7 +3568,7 @@ index 8e29586464de..b8037861707b 100644
  					processor_t sprocessor = processor->processor_secondary;
  					if ((sprocessor->state == PROCESSOR_RUNNING) || (sprocessor->state == PROCESSOR_DISPATCHING)) {
  						ipi_type = sched_ipi_action(sprocessor, NULL, SCHED_IPI_EVENT_SMT_REBAL);
-@@ -2774,7 +2811,8 @@ send_followup_ipi_before_idle:
+@@ -2774,7 +2814,8 @@ send_followup_ipi_before_idle:
  				goto restart;
  			}
  
@@ -3568,7 +3578,7 @@ index 8e29586464de..b8037861707b 100644
  				/* secondary can only run realtime thread */
  				if (idle_reason == 0) {
  					idle_reason = 4;
-@@ -4740,6 +4778,55 @@ sched_ipi_deferred_policy(processor_set_t pset, processor_t dst,
+@@ -4740,6 +4781,59 @@ sched_ipi_deferred_policy(processor_set_t pset, processor_t dst,
  	return SCHED_IPI_NONE;
  }
  
@@ -3577,6 +3587,7 @@ index 8e29586464de..b8037861707b 100644
 +	uint32_t events[SCHED_IPI_EVENT_RT_PREEMPT + 1];
 +	uint32_t equal_timeshare;
 +	uint32_t already_urgent;
++	uint32_t equal_quantum_skips;
 +} __attribute__((aligned(64))) hakios_sched_ipi_trace[MAX_SCHED_CPUS];
 +
 +static void
@@ -3600,6 +3611,7 @@ index 8e29586464de..b8037861707b 100644
 +	uint32_t events[SCHED_IPI_EVENT_RT_PREEMPT + 1] = { 0 };
 +	uint32_t equal_timeshare = 0;
 +	uint32_t already_urgent = 0;
++	uint32_t equal_quantum_skips = 0;
 +
 +	for (unsigned int cpu = 0; cpu < MAX_SCHED_CPUS; cpu++) {
 +		for (unsigned int event = SCHED_IPI_EVENT_BOUND_THR; event <= SCHED_IPI_EVENT_RT_PREEMPT; event++) {
@@ -3607,6 +3619,7 @@ index 8e29586464de..b8037861707b 100644
 +		}
 +		equal_timeshare += os_atomic_load(&hakios_sched_ipi_trace[cpu].equal_timeshare, relaxed);
 +		already_urgent += os_atomic_load(&hakios_sched_ipi_trace[cpu].already_urgent, relaxed);
++		equal_quantum_skips += os_atomic_load(&hakios_sched_ipi_trace[cpu].equal_quantum_skips, relaxed);
 +	}
 +	*counts = (struct hakios_sched_ipi_counters){
 +		.bound = events[SCHED_IPI_EVENT_BOUND_THR],
@@ -3617,6 +3630,7 @@ index 8e29586464de..b8037861707b 100644
 +		.realtime = events[SCHED_IPI_EVENT_RT_PREEMPT],
 +		.equal_timeshare = equal_timeshare,
 +		.already_urgent = already_urgent,
++		.equal_quantum_skips = equal_quantum_skips,
 +	};
 +}
 +#endif
@@ -3624,7 +3638,7 @@ index 8e29586464de..b8037861707b 100644
  sched_ipi_type_t
  sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
  {
-@@ -4765,14 +4852,21 @@ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
+@@ -4765,14 +4859,21 @@ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
  		bit_set(pset->pending_deferred_AST_cpu_mask, dst->cpu_id);
  		break;
  #endif /* CONFIG_SCHED_DEFERRED_AST */
@@ -3648,7 +3662,7 @@ index 8e29586464de..b8037861707b 100644
  	return ipi_type;
  }
  
-@@ -4833,7 +4927,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
+@@ -4833,7 +4934,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
  		machine_signal_idle(dst);
  		break;
  	case SCHED_IPI_IMMEDIATE:
@@ -3657,7 +3671,40 @@ index 8e29586464de..b8037861707b 100644
  		break;
  	case SCHED_IPI_DEFERRED:
  		machine_signal_idle_deferred(dst);
-@@ -6034,7 +6128,7 @@ set_sched_pri(
+@@ -4941,6 +5042,32 @@ processor_setrun(
+ 		}
+ 	}
+ 
++#if defined(__arm64__)
++	/*
++	 * On its first timeslice the target does not yield to equal-priority
++	 * timeshare work. Let its quantum timer handle that queue when there
++	 * is no higher-priority work or outstanding urgent AST to service.
++	 * This boot-only trial covers ordinary remote enqueue preemption.
++	 */
++	if (sched_equal_quantum && ipi_action == eInterruptRunning &&
++	    preempt == AST_PREEMPT && !(options & SCHED_REBALANCE) &&
++	    processor != current_processor() && processor->state == PROCESSOR_RUNNING &&
++	    processor->is_recommended && processor->processor_primary == processor &&
++	    processor->first_timeslice && !processor->current_is_eagerpreempt &&
++	    thread->sched_mode == TH_MODE_TIMESHARE && thread->sched_pri < BASEPRI_RTQUEUES &&
++	    thread->sched_pri == processor->current_pri &&
++	    !bit_test(pset->pending_AST_URGENT_cpu_mask, processor->cpu_id) &&
++	    !bit_test(pset->rt_pending_spill_cpu_mask, processor->cpu_id) &&
++	    rt_runq_count(pset) == 0 &&
++	    !SCHED(processor_queue_has_priority)(processor, processor->current_pri, FALSE)) {
++		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++			int cpu = current_processor()->cpu_id;
++			os_atomic_inc(&hakios_sched_ipi_trace[cpu].equal_quantum_skips, relaxed);
++		}
++		ipi_action = eDoNothing;
++	}
++#endif
++
+ 	if (ipi_action != eDoNothing) {
+ 		if (processor == current_processor()) {
+ 			if (ipi_action == eExitIdle) {
+@@ -6034,7 +6161,7 @@ set_sched_pri(
  		    processor != PROCESSOR_NULL &&
  		    processor != current_processor() &&
  		    processor->active_thread == thread) {
@@ -3666,7 +3713,7 @@ index 8e29586464de..b8037861707b 100644
  		}
  	}
  }
-@@ -6984,7 +7078,7 @@ thread_set_eager_preempt(thread_t thread)
+@@ -6984,7 +7111,7 @@ thread_set_eager_preempt(thread_t thread)
  		if (last_processor != PROCESSOR_NULL &&
  		    last_processor->state == PROCESSOR_RUNNING &&
  		    last_processor->active_thread == thread) {

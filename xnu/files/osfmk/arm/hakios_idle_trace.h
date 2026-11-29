@@ -47,6 +47,7 @@ struct hakios_sched_ipi_counters {
 	uint32_t realtime;
 	uint32_t equal_timeshare;
 	uint32_t already_urgent;
+	uint32_t equal_quantum_skips;
 };
 
 extern bool hakios_idle_trace_enabled;
