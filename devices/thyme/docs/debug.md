@@ -50,7 +50,10 @@ handoff. OpenSSH waits for a private phone address on the
 configured peer's subnet. The optional app
 initialization script stays in the RAM companion for a separate
 test. Keep the image private because it embeds HDB credentials
-and the local WLAN profile.
+and the local WLAN profile. The builder packages the HDB image
+and its APFS spool in a private directory, and publishes the image
+with mode 0600. Runtime binaries retain execute access for service
+accounts, and credentials inside the APFS have private modes.
 
 ```sh
 HDB_STATE=PATH_TO_LOCAL_HDB_STATE SCENE=power devices/thyme/build-root.sh
@@ -81,7 +84,8 @@ contains the processor index in Mach's list followed by cumulative
 32-bit user, system, idle, and nice ticks. Compute per-state
 unsigned deltas between snapshots with the same CPU list. The idle
 fraction is idle ticks divided by the sum of the state deltas.
-These are scheduler-accounted CPU states. Deep-idle residency and
+Treat a processor with zero total delta as unmeasured for the
+interval. These are scheduler-accounted CPU states. Deep-idle residency and
 metered input power have separate evidence.
 
 The `sysctl` rows preserve raw read-only values and report

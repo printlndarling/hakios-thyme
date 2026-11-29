@@ -94,6 +94,34 @@ set -e
 linkcopy() { if [ "$(uname)" = Darwin ]; then cp -cRp "$1" "$2"; else cp -al "$1" "$2"; fi; }
 cd "$(dirname "$(readlink -f "$0")")"
 source ../xnu-env.sh
+if [ -z "$PREBUILT" ] && ! command -v ld64 >/dev/null; then PREBUILT=1; fi
+power_scene=
+if [ "${RC_JOBS##*/}" = rc.jobs.power ]; then
+	if [ -n "$FLASHBOOT" ]; then
+		echo "build.sh: rc.jobs.power requires a RAM-root build" >&2
+		exit 1
+	fi
+	power_scene=1
+	RC=rc.launchd-power
+fi
+
+hdb_state=
+if [ "${RC_JOBS##*/}" = rc.jobs.ssh ] || [ -n "$power_scene" ]; then
+	hdb_state=${HDB_STATE:-../ssh/hdb}
+	if [ -n "$SHARE" ] || [ -n "$PREBUILT" ]; then
+		echo "build.sh: the HDB scene requires a local compile with SHARE unset" >&2
+		exit 1
+	fi
+	for f in peer authorized_keys host_key; do
+		if [ ! -s "$hdb_state/$f" ]; then
+			echo "build.sh: missing $hdb_state/$f (run tools/hdb.py prepare)" >&2
+			exit 1
+		fi
+	done
+	# Preserve on-device access for system jobs running as mobile or service accounts.
+	umask 022
+fi
+
 if [ -z "${LDID:-}" ] && [ -x "$THEOS/toolchain/linux/iphone/bin/ldid" ]; then
 	LDID=$THEOS/toolchain/linux/iphone/bin/ldid
 fi
@@ -209,7 +237,6 @@ if [ -n "${WEATHERJWT:-}" ]; then
 fi
 mkdir -p obj
 
-if [ -z "$PREBUILT" ] && ! command -v ld64 >/dev/null; then PREBUILT=1; fi
 if [ -n "$PREBUILT" ]; then
 	echo "build.sh: not compiling, using the programs in prebuilt/userland"
 	for f in ../prebuilt/userland/*; do
@@ -228,29 +255,7 @@ else
 	done
 fi
 
-power_scene=
-if [ "${RC_JOBS##*/}" = rc.jobs.power ]; then
-	if [ -n "$FLASHBOOT" ]; then
-		echo "build.sh: rc.jobs.power requires a RAM-root build" >&2
-		exit 1
-	fi
-	power_scene=1
-	RC=rc.launchd-power
-fi
-
-hdb_state=
-if [ "${RC_JOBS##*/}" = rc.jobs.ssh ] || [ -n "$power_scene" ]; then
-	hdb_state=${HDB_STATE:-../ssh/hdb}
-	if [ -n "$SHARE" ] || [ -n "$PREBUILT" ]; then
-		echo "build.sh: the HDB scene requires a local compile with SHARE unset" >&2
-		exit 1
-	fi
-	for f in peer authorized_keys host_key; do
-		if [ ! -s "$hdb_state/$f" ]; then
-			echo "build.sh: missing $hdb_state/$f (run tools/hdb.py prepare)" >&2
-			exit 1
-		fi
-	done
+if [ -n "$hdb_state" ]; then
 	$DYN -o obj/hdb_ssh src/hdb_ssh.c
 fi
 
@@ -944,7 +949,19 @@ if [ -n "${TURNIP:-}${M2V:-}" ]; then
 fi
 # the image: zlib where it saves room (a small file whole in its attribute, as Apple keeps them); fw/
 # as it is, which the kernel's drivers use where it lies in memory (drivers/storage/hakios.image.c)
-python3 ../tools/apfs/mkapfs.py -z --plain fw --slack "${RAM_ROOT_SLACK:-256}" -o root.apfs redwood=root
+(
+	output=root.apfs
+	if [ -n "$hdb_state" ]; then
+		umask 077
+		private_pack=$(mktemp -d .root-pack.XXXXXXXX)
+		output="$private_pack/root.apfs"
+		trap 'rm -f -- "$output" "$output.spool"; rmdir -- "$private_pack"' EXIT
+	fi
+	python3 ../tools/apfs/mkapfs.py -z --plain fw --slack "${RAM_ROOT_SLACK:-256}" -o "$output" redwood=root
+	if [ -n "$hdb_state" ]; then
+		mv -f -- "$output" root.apfs
+	fi
+)
 [ -z "$CHECK" ] || ../tools/apfs/check-image.sh root.apfs redwood=root
 
 # --- the RAM part of a boot off the flash: FLASHBOOT=1 -> flashboot.apfs --------------------------------

@@ -30,5 +30,14 @@ RAM_ROOT_SLACK=128 /bin/bash ./build.sh
 
 cd "$ROOT"
 python3 devices/thyme/check-root.py userland/root "$RC_JOBS"
-cp userland/root.apfs "out/thyme-boot/root-$SCENE.apfs"
-sha256sum "out/thyme-boot/root-$SCENE.apfs"
+output="out/thyme-boot/root-$SCENE.apfs"
+case "${RC_JOBS##*/}" in
+rc.jobs.ssh|rc.jobs.power)
+    private_image=$(mktemp "$output.XXXXXXXX")
+    trap 'rm -f -- "$private_image"' EXIT
+    cp -- userland/root.apfs "$private_image"
+    mv -f -- "$private_image" "$output"
+    ;;
+*) cp userland/root.apfs "$output" ;;
+esac
+sha256sum "$output"

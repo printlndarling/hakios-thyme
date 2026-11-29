@@ -109,6 +109,49 @@ Starting readings and host evidence are under
 `out/thyme-boot/staged-power-run.i2sz74sU/`.
 This was one stage-readiness attempt.
 
+### Native job staging and image permissions
+
+A local staged variant used the same kernel and protection profile
+with companion `9461b5169bfd`. It retained the original launch job
+files for `bluetoothd`, `locationd`, and `logd_helper` in a
+separate directory. The companion invoked its existing
+`launchctl bootstrap` in `user/501`, `user/501`, and
+`system`, respectively, with waits of 4, 2, and 2 seconds.
+Launchd logged the first two services spawning after the guard
+trip. The third command ran during protected shutdown, with
+the job's spawn unobserved.
+
+A single `cputop --snapshot` before the launchd handoff read
+39.3 °C chip, 27 °C battery and seven Mach processor records.
+Counter acquisition took about 0.50 ms. Three processor records
+contained all-zero tick totals. More than one valid snapshot
+per boot is required to interpret deltas. The raw pre-handoff
+sample establishes device execution of the tool. HDB transport,
+idle residency, and steady-state measurements remain open.
+
+The host built the prototype with umask 077 to keep the image
+private. This gave shared directories and the BlueTool responder
+mode 0700 inside the image, and launchd logged a permissions
+failure for a service account. The run reached the 57.6 °C rise
+guard, completed handoff after 28.041 s and returned to Android
+with matching logdump digests. Treat the thermal result as an
+observation of this prototype with its permissions fault.
+Console `logs/soak.HSTZPQaM/kernel.log` SHA-256 is
+`fd53928f15e1ea4a0a07d54365b9c1a11c5d7b9cfabcd9f1da29294fc08bc50b`.
+Starting measurements and runtime evidence are under
+`out/thyme-boot/staged-launchctl-run.PFZyenca/`.
+
+The canonical builder now uses runtime permissions when assembling
+HDB scenes and owner-only permissions when packaging the APFS on the
+host. Building again with caller umask 077 produced image
+`2d61413af9eb`. APFS inspection confirmed mode 0755 for the
+shared directories and both service executables checked, mode 0700
+for the HDB credential directory, and mode 0600 for the host key
+and WLAN configuration. The host APFS and its published copy both
+had mode 0600. The checker rejected an inaccessible service directory
+and an exposed fixture key. Device verification of the rebuilt image
+is pending.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

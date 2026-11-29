@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Native job staging and HDB image permissions on thyme (2026-11-30)
+
+- Companion `9461b5169bfd` captured a pre-launchd power snapshot
+  at 39.3 °C and bootstrapped two of the deferred tasks with the
+  original stock job files. Their spawn markers arrived during
+  protected shutdown. The run exposed service execute permissions
+  affected by host umask 077 and ended at the 57.6 °C rise guard.
+  Android boot and the logdump digest comparison passed. Console
+  `logs/soak.HSTZPQaM/kernel.log`, SHA-256
+  `fd53928f15e1ea4a0a07d54365b9c1a11c5d7b9cfabcd9f1da29294fc08bc50b`.
+- Canonical rebuilt image `2d61413af9eb` passed internal permission
+  checks under the same host umask, with owner-only permissions on
+  the packaged file. Android HDB and steady-state measurements
+  remain open for this scene.
+
 ## First staged power scene on thyme (2026-11-30)
 
 - Companion `0c89d833d374` associated WLAN in 2.0 s before

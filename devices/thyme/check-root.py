@@ -104,6 +104,14 @@ if scenario == "rc.jobs.power":
     rel = "LaunchDaemons/com.hakios.pkgsetup.plist"
     if os.path.lexists(os.path.join(root, rel)):
         missing.append(f"{rel} (would overlap the staged startup)")
+    for rel in (".", "bin", "bin/umi_bluetool", "bin/scname", "LaunchDaemons"):
+        path = os.path.join(root, rel)
+        if os.path.exists(path) and not os.stat(path).st_mode & 0o001:
+            missing.append(f"{rel} (service accounts need execute access)")
+    for rel in ("etc/hdb", "etc/hdb/host_key", "fw/network"):
+        path = os.path.join(root, rel)
+        if os.path.exists(path) and os.stat(path).st_mode & 0o077:
+            missing.append(f"{rel} (must be private)")
 jobs = os.path.join(root, "etc/rc.jobs")
 source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "userland", rc_jobs)
 if not os.path.isfile(jobs):
