@@ -5,7 +5,9 @@
 - Kernel `6a1a7b7a9c5c` with batching disabled recorded 1,045 turnstile
   items and 1,008 forwards in the late preemption burst. The earlier
   enabled run recorded 619 items and 139 forwards. The workload sizes
-  and burst windows differed between runs.
+  and burst windows differed between runs. The control also hit an H4
+  framing error during Bluetooth startup. The enabled run registered
+  the H4 endpoint and a client connected.
 - The control triggered sustained-rise protection at 59.6 °C, compared
   with 58.8 °C when enabled. Both returned before desktop steady state.
   Android boot and the logdump digest comparison passed. Console

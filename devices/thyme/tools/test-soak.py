@@ -50,6 +50,7 @@ class SoakTest(unittest.TestCase):
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_TEMP="310", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
+            SOAK_RADIO_PROFILE="daily", TEST_WLAN="1", TEST_BLUETOOTH="1",
             SOAK_TURNSTILE_BATCH="0", TEST_TURNSTILE_BATCH="0",
             SOAK_ADSP_DELAY_S="0", TEST_ADSP_DELAY_S="0",
             SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
@@ -86,6 +87,15 @@ case "$1" in
         for arg in thermal=1 thermal_stop=60 thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
+        for radio in "wifi=$TEST_WLAN" "bt=$TEST_BLUETOOTH"; do
+            case " $XL_CMDLINE " in
+                *" $radio "*) ;;
+                *) exit 31 ;;
+            esac
+        done
+        case " $XL_CMDLINE " in
+            *" wifi=0 "*" wifi=1 "*|*" wifi=1 "*" wifi=0 "*|*" bt=0 "*" bt=1 "*|*" bt=1 "*" bt=0 "*) exit 32 ;;
+        esac
         case " $XL_CMDLINE :$TEST_TURNSTILE_BATCH" in
             *" turnstile_batch=1 "*:1) ;;
             *" turnstile_batch="*) exit 29 ;;
@@ -210,6 +220,20 @@ esac
                 result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
                                    SOAK_THERMAL_STOP_C="60", SOAK_POWER_TRACE="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_radio_profiles_disable_only_the_selected_radio(self):
+        for profile, wlan, bluetooth in (("bluetooth-off", "1", "0"), ("wlan-off", "0", "1")):
+            with self.subTest(profile=profile):
+                (self.root / "logs/last.log").unlink(missing_ok=True)
+                result = self.soak(SOAK_RADIO_PROFILE=profile, TEST_WLAN=wlan,
+                                   TEST_BLUETOOTH=bluetooth)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_unknown_radio_profile_fails_before_upload(self):
+        result = self.soak(SOAK_RADIO_PROFILE="off")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SOAK_RADIO_PROFILE", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
 
     def test_turnstile_batch_requires_opt_in_power_trace(self):
         for options in ({"SOAK_TURNSTILE_BATCH": "1"}, {"SOAK_TURNSTILE_BATCH": "2"}):

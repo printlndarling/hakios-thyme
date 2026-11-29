@@ -16,6 +16,13 @@ SOAK_SECS=${SOAK_SECS:-1800}
 SOAK_STEP=${SOAK_STEP:-300}
 ARGS=$(tr -d '\n' < devices/thyme/ram.args)
 
+case "${SOAK_RADIO_PROFILE:-daily}" in
+daily) ;;
+bluetooth-off) ARGS=$(sed -E 's/(^| )bt=1($| )/\1bt=0\2/' <<<"$ARGS") ;;
+wlan-off) ARGS=$(sed -E 's/(^| )wifi=1($| )/\1wifi=0\2/' <<<"$ARGS") ;;
+*) echo "soak: SOAK_RADIO_PROFILE must be daily, bluetooth-off, or wlan-off" >&2; exit 1 ;;
+esac
+
 # Thermal diagnostics can set a lower cutoff while keeping the existing guard.
 if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
 	default_stop=$(sed -n 's/.*\bthermal_stop=\([0-9]*\).*/\1/p' devices/thyme/ram.args)

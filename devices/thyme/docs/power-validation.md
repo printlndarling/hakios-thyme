@@ -933,15 +933,17 @@ preemption bursts fell in different nominal sampling windows.
 | Battery reading at trigger | 28.0 °C | 28.0 °C |
 | Guard trigger to handoff | 1.385 s | 1.371 s |
 
-The forwarded notification ratio supports the batching mechanism. The lower
-candidate count was observed with different workload sizes and timing.
-Both boots hit sustained-rise protection before desktop steady state.
-This pair does not establish a reduction in temperature or input power.
-Keep the option off in the daily profile. The next isolation steps can use
-independent WLAN and Bluetooth controls. In the batched late window the
-Bluetooth control worker and two threads using the WLAN shim entry were
-among the leading kernel candidates. Candidate counts describe scheduler
-activity. They do not identify the threads' CPU time or power consumption.
+The forwarded notification ratio supports the batching mechanism. Workload
+sizes and timing differed, and H4 framing failed during Bluetooth startup
+in the control. Bluetooth reached its H4 endpoint in the batching run.
+A thermal comparison that isolates batching would need matched hardware
+initialization. Both boots hit sustained-rise protection before desktop
+steady state.
+
+In the batched late window the Bluetooth control worker and two threads
+using the WLAN shim entry were among the leading kernel candidates. The
+candidate counts describe scheduler activity. Measuring CPU time and power
+would require separate evidence.
 
 Android returned to Dozing and the logdump digests matched. Control
 console `logs/soak.ZRbdTKdC/kernel.log` has SHA-256

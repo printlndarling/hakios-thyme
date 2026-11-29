@@ -110,6 +110,11 @@ deallocation wakeup trial and requires `SOAK_POWER_TRACE=1`.
 Compare `powermpsc` and temperature traces with the option
 disabled on the same guarded profile.
 
+Set `SOAK_RADIO_PROFILE=bluetooth-off` or `wlan-off` to skip startup of
+one radio driver while collecting a guarded power trace. The default
+`daily` uses the radio settings in `ram.args`. A WLAN-off run can use
+loader logs for evidence. Wi-Fi HDB and SSH are unavailable in that run.
+
 For a lock-screen comparison, `SOAK_DISABLE_AUTO_UNLOCK=1` sends
 `autounlock=0` to suppress SpringBoard's development fallback.
 Pair it with a companion that schedules no unlock gesture during the
