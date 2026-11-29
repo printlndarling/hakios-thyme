@@ -53,6 +53,7 @@
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
 extern void loader_return(void);
+extern kern_return_t thread_terminate(thread_t thread);
 extern void hakios_var_save_on_return(void);
 
 #define TSENS0_TM               hakios_board_addr("tsens0", 0x0c263000UL)    /* dt: tsens@c222000, "tsens_tm_physical" */
@@ -78,6 +79,7 @@ static uint32_t thermal_rise_stop;
 static struct thermal_rise_guard rise_guard;
 static unsigned thermal_stop_strikes;
 static bool thermal_stopping;
+static uint64_t thermal_exit_started_ns;
 static uint32_t power_trace;
 
 #define THERMAL_STOP_TICKS 8               /* two seconds at or above thermal_stop */
@@ -312,10 +314,60 @@ trace_power(uint64_t ticks, int battery)
 	    ticks * THERMAL_TICK_MS, source, poll, temperature);
 }
 
+static uint64_t
+thermal_now_ns(void)
+{
+	uint64_t now;
+	absolutetime_to_nanoseconds(mach_absolute_time(), &now);
+	return now;
+}
+
+static uint64_t
+thermal_exit_ms(void)
+{
+	return (thermal_now_ns() - thermal_exit_started_ns) / NSEC_PER_MSEC;
+}
+
+static void
+thermal_exit_stage(const char *stage)
+{
+	tell("thermal-exit: since_ms=%llu stage=%s\n", thermal_exit_ms(), stage);
+}
+
+/* Some drivers sleep waiting for a firmware acknowledgement. Keep the
+ * governor sampling and the critical protection active during those waits. */
+static void
+thermal_exit_shutdown(__unused void *arg, __unused wait_result_t wr)
+{
+	thermal_exit_stage("save");
+	hakios_var_save_on_return();
+	thermal_exit_stage("adreno");
+	hakios_adreno_stop();
+	thermal_exit_stage("wifi");
+	hakios_wifi_stop();
+	thermal_exit_stage("adsp");
+	hakios_adsp_stop();
+	thermal_exit_stage("slpi");
+	hakios_slpi_stop();
+	thermal_exit_stage("handoff");
+	loader_return();
+	thread_terminate(current_thread());
+}
+
+static void
+thermal_exit_sample(uint64_t since_ms, int peak, int battery)
+{
+	tell("thermal-exit: since_ms=%llu hottest_deci_C=%d zone=%s peak_deci_C=%d battery_deci_C=%d\n",
+	    since_ms, gov.hottest_temp,
+	    gov.hottest >= 0 ? hakios_thermal_zones[gov.hottest].name : "-",
+	    peak, battery);
+}
+
 static void
 thermal_thread(__unused void *arg, __unused wait_result_t wr)
 {
-	uint64_t ticks = 0;
+	uint64_t ticks = 0, last_exit_sample_ms = 0;
+	int exit_peak = THERMAL_INVALID;
 	bool was_blind = false;
 
 	for (;;) {
@@ -328,12 +380,27 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			readings[z] = read_sensor(hakios_thermal_zones[z].block, hakios_thermal_zones[z].sensor);
 		}
 		int rising_zone = -1;
-		if (thermal_rise_stop == 1) {
-			uint64_t now_ns;
-			absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
-			rising_zone = thermal_rise_step(&rise_guard, readings, now_ns / NSEC_PER_MSEC);
+		if (thermal_rise_stop == 1 && !thermal_stopping) {
+			rising_zone = thermal_rise_step(&rise_guard, readings, thermal_now_ns() / NSEC_PER_MSEC);
 		}
 		flags = thermal_gov_step(&gov, readings, battery);
+		if (flags & THERMAL_EMERGENCY) {
+			panic("thermal: %s at %s C for %d ms with every core at its lowest speed: the run ends here to protect the phone",
+			    hakios_thermal_zones[gov.hottest].name, tenths_text(gov.hottest_temp, a, sizeof(a)),
+			    THERMAL_EMERGENCY_TICKS * THERMAL_TICK_MS);
+		}
+		if (thermal_stopping) {
+			uint64_t since_ms = thermal_exit_ms();
+			if (gov.hottest_temp != THERMAL_INVALID) {
+				exit_peak = MAX(exit_peak, gov.hottest_temp);
+			}
+			if (since_ms - last_exit_sample_ms >= 1000) {
+				thermal_exit_sample(since_ms, exit_peak, battery);
+				last_exit_sample_ms = since_ms;
+			}
+			delay_for_interval(THERMAL_TICK_MS, NSEC_PER_MSEC);
+			continue;
+		}
 		if (power_trace == 1 && ticks % (1000 / THERMAL_TICK_MS) == 0) {
 			trace_power(ticks, battery);
 			trace_idle_counters(ticks * THERMAL_TICK_MS);
@@ -365,8 +432,14 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		} else {
 			thermal_stop_strikes = 0;
 		}
-		if (!thermal_stopping && (battery_hot || rising_zone >= 0 || thermal_stop_strikes >= THERMAL_STOP_TICKS)) {
+		if (battery_hot || rising_zone >= 0 || thermal_stop_strikes >= THERMAL_STOP_TICKS) {
 			thermal_stopping = true;
+			thermal_exit_started_ns = thermal_now_ns();
+			if (thermal_caps_on) {
+				for (int d = 0; d < THERMAL_DOMAINS; d++) {
+					hakios_cpufreq_cap(d, 0);
+				}
+			}
 			if (battery_hot) {
 				tell("\n--- thermal: battery reads %s C, at or above thermal_battery_stop=%u: back to the loader ---\n",
 				    tenths_text(battery, a, sizeof(a)), thermal_battery_stop_celsius);
@@ -378,17 +451,15 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 				    hakios_thermal_zones[gov.hottest].name, tenths_text(gov.hottest_temp, a, sizeof(a)),
 				    thermal_stop_celsius, THERMAL_STOP_TICKS * THERMAL_TICK_MS);
 			}
-			hakios_var_save_on_return();
-			hakios_adreno_stop();
-			hakios_wifi_stop();
-			hakios_adsp_stop();
-			hakios_slpi_stop();
-			loader_return();
-		}
-		if (flags & THERMAL_EMERGENCY) {
-			panic("thermal: %s at %s C for %d ms with every core at its lowest speed: the run ends here to protect the phone",
-			    hakios_thermal_zones[gov.hottest].name, tenths_text(gov.hottest_temp, a, sizeof(a)),
-			    THERMAL_EMERGENCY_TICKS * THERMAL_TICK_MS);
+			exit_peak = gov.hottest_temp;
+			thermal_exit_sample(0, exit_peak, battery);
+			thread_t shutdown_thread;
+			if (kernel_thread_start(thermal_exit_shutdown, NULL, &shutdown_thread) == KERN_SUCCESS) {
+				thread_deallocate(shutdown_thread);
+			} else {
+				tell("thermal-exit: no shutdown thread; returning synchronously\n");
+				thermal_exit_shutdown(NULL, 0);
+			}
 		}
 		if (++ticks % (60000 / THERMAL_TICK_MS) == 0) {
 			tell("thermal: a minute: %s, hottest %s at %s C, slowed %u times so far\n", thermal_level_name(gov.level),

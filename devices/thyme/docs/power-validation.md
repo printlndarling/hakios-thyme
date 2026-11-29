@@ -206,6 +206,57 @@ The temperature at the return decision does not bound the peak
 during cleanup. Verify the decision-to-handoff interval and continue
 temperature sampling through the slow shutdown stages.
 
+## Thermal shutdown telemetry
+
+A thermal trigger puts the CPU domains controlled by the governor
+at their lowest allowed performance rows before orderly shutdown.
+The cleanup runs in a separate kernel thread. The governor
+continues reading TSENS and checking its critical-temperature
+protection until the kernel leaves. This cap only applies after the
+exit decision.
+
+The `thermal-exit` lines use one monotonic clock starting at the
+return decision. Stage markers indicate entry to state saving, GPU,
+WLAN, audio DSP and sensor DSP cleanup, and the call to the final
+loader handoff routine. Subtract adjacent timestamps to attribute
+cleanup time. The governor prints the current maximum and the peak
+over its 250 ms samples about once a second. The handoff marker
+precedes the final quiesce code, so the last printed peak covers
+the sampled interval only.
+
+Kernel `8a5c5f1b5cca` with loader `28591ef0777a` and companion
+`9ee09e91bfd4` used the guarded isolated, locked-startup scene with
+a 45-second timer. Android Dozing started at 32.3 °C maximum
+CPU/GPU and 29.5 °C battery. The rapid-rise guard fired at 57.2 °C
+on `cpu-1-3`. The maximum chip reading was 44.4 °C at 1.004 s
+after the decision and 38.5 °C at 29.104 s. The highest sampled
+reading throughout that interval was the trigger reading. The
+reported battery temperature stayed at 30 °C.
+
+| Stage entry | Time since trigger |
+|---|---:|
+| Save and GPU | 0 ms |
+| WLAN | 121 ms |
+| Audio DSP | 11,924 ms |
+| Sensor DSP | 29,868 ms |
+
+The WLAN stage occupied 11.803 s and recorded a QMI mode-off
+timeout. The span between audio DSP and sensor DSP stage markers
+was 17.944 s, including the audio driver's waits before its stop
+request. The scheduled timer expired during the orderly stop and
+entered its own return path. The final handoff trace line was cut
+short by the concurrent path. Use the complete stage markers for
+latency attribution and coordinate exit ownership before treating
+the handoff duration as measured.
+
+The loader returned normally, Android boot completed and the
+logdump digest matched. The WSL kernel build, rise fixture, 16
+mocked soak cases and eight HDB host cases passed. The console is
+`logs/soak.2Pr7OFMl/kernel.log`, SHA-256
+`887845565eb0baad0d85afcb9680023db6fccfa983b9a3322a837bbb3e304c77`.
+Starting measurements and digests are in
+`out/thyme-boot/thermal-exit-monitor-run.fbBFS2LC/`.
+
 ## Loader battery temperature telemetry
 
 With `power_trace=1`, `powerbattery` reports the provider, the

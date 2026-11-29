@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## Thermal shutdown sampling on thyme (2026-11-29)
+
+- Kernel `8a5c5f1b5cca` kept TSENS sampling active while the
+  shutdown worker ran. After the 57.2 °C rise trigger, the hottest
+  reading fell to 44.4 °C at 1.004 s and 38.5 °C at 29.104 s.
+- The WLAN stage took 11.803 s and a QMI mode-off request timed
+  out. The audio DSP stage spanned 17.944 s before sensor DSP
+  cleanup started. The scheduled timer expired during thermal
+  cleanup and the final handoff trace was truncated.
+- Android boot completed and the logdump checksum matched.
+  Console `logs/soak.2Pr7OFMl/kernel.log`, SHA-256
+  `887845565eb0baad0d85afcb9680023db6fccfa983b9a3322a837bbb3e304c77`.
+
 ## Loader battery temperature observations on thyme (2026-11-29)
 
 - Loader `28591ef0777a` and kernel `1fa27834329b` distinguish
