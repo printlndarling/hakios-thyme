@@ -593,6 +593,30 @@ SHA-256
 `3c309dfc2cd7a380acb032696056b9b70ca720fb215787eb146cc1397f3258c9`.
 See [verification history](HISTORY-LOG.md) for the guard snapshot.
 
+## Early launch workload in recent guarded runs
+
+Three recent guarded runs used companion `9ee09e91bfd4` with
+automatic unlock suppressed, explicit development network setup
+delayed and the optional cold app setup omitted. The most recent
+scheduler window before the launchd handoff reported at most
+five immediate ordinary preemptions. The first large post-handoff
+burst and first complete user-space CPU report were nearby:
+
+| Console | First large scheduler window | Immediate ordinary preemptions | First `cputop` aggregate |
+|---|---:|---:|---:|
+| Battery telemetry `soak.2aoZ76eb` | Nominal second 11 | 6,033 | 407% |
+| Shutdown sampling `soak.2Pr7OFMl` | Nominal second 12 | 4,491 | 421% |
+| Timer ownership `soak.ujBxJWYA` | Nominal second 11 | 5,171 | 414% |
+
+The first user-space reports put SpringBoard at 65–82% of one core,
+locationd at 54–59%, and logd_helper at 45–52%. Several other jobs
+were already active, including wifid. The user-space and kernel
+samplers have separate start times and different accounting.
+These observations identify a multi-process launch window and do
+not attribute the remote preemptions to individual processes.
+Measure the initiating and newly runnable tasks before deciding
+which launch work or scheduler behavior to change.
+
 ## Remote AST call sites
 
 Kernel `57f6768d8fee` used the immediate handoff companion
