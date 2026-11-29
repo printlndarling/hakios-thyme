@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Same-kernel turnstile wakeup batching control on thyme (2026-11-29)
+
+- Kernel `6a1a7b7a9c5c` with batching disabled recorded 1,045 turnstile
+  items and 1,008 forwards in the late preemption burst. The earlier
+  enabled run recorded 619 items and 139 forwards. The workload sizes
+  and burst windows differed between runs.
+- The control triggered sustained-rise protection at 59.6 °C, compared
+  with 58.8 °C when enabled. Both returned before desktop steady state.
+  Android boot and the logdump digest comparison passed. Console
+  `logs/soak.ZRbdTKdC/kernel.log`, SHA-256
+  `2674ff368ddd95e237a1212fbb802685281bb8837a0385b06cf7cd5f00179caf`.
+
 ## Turnstile deallocation wakeup batching trial on thyme (2026-11-29)
 
 - Kernel `6a1a7b7a9c5c` added opt-in batching with a requested 2 ms

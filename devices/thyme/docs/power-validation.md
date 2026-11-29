@@ -901,17 +901,53 @@ attribution run used the same profile on kernel `7317d638c96c`.
 
 The trial recorded about 4.5 turnstile items per forwarded notification during
 that interval. The builds, starting temperatures and observed workloads
-differed. Run the new kernel with the option off under matched conditions
-to establish a notification baseline and isolate the scheduling effect.
-Rapid startup heating still triggered protection before desktop steady state.
-The thermal worker reached handoff 1.371 s after the trigger. Android
-completed boot and the pre- and post-run logdump digests matched.
+differed. Rapid startup heating still triggered protection before desktop
+steady state. The thermal worker reached handoff 1.371 s after the trigger.
+Android completed boot and the pre- and post-run logdump digests matched.
 
 The kernel built in WSL2 and all 18 host soak tests passed. Console
 `logs/soak.WrmKyn2x/kernel.log` has SHA-256
 `02702644de9aa81ffc90e2f32d68b5cc389f743087c576f421be046f9ba21e2b`.
 The local run directory is
 `out/thyme-boot/startup-turnstile-batch-run.4oCFqeXt/`.
+
+#### Same-kernel control
+
+The control reused the exact kernel, loader and companion artifacts, profile,
+and guard settings. The boot command line omitted `turnstile_batch=1`.
+Both Android starts were Dozing at 100% charge on USB. The major late
+preemption bursts fell in different nominal sampling windows.
+
+| Measurement | Batching off | Batching on |
+|---|---:|---:|
+| Android before reboot, maximum CPU/GPU | 30.7 °C | 30.3 °C |
+| Android before reboot, battery | 27.7 °C | 27.5 °C |
+| First HakiOS governor sample, maximum TSENS | 34.2 °C | 37.7 °C |
+| Nominal governor window of the late burst | 13 s | 14 s |
+| Immediate ordinary preemptions in that window | 6,390 | 4,703 |
+| Deferred deallocation daemon candidates | 852 | 129 |
+| Turnstile work items | 1,045 | 619 |
+| Forwarded turnstile notifications | 1,008 | 139 |
+| Turnstile work items per forwarded notification | 1.04 | 4.45 |
+| Sustained-rise guard trigger | 59.6 °C | 58.8 °C |
+| Battery reading at trigger | 28.0 °C | 28.0 °C |
+| Guard trigger to handoff | 1.385 s | 1.371 s |
+
+The forwarded notification ratio supports the batching mechanism. The lower
+candidate count was observed with different workload sizes and timing.
+Both boots hit sustained-rise protection before desktop steady state.
+This pair does not establish a reduction in temperature or input power.
+Keep the option off in the daily profile. The next isolation steps can use
+independent WLAN and Bluetooth controls. In the batched late window the
+Bluetooth control worker and two threads using the WLAN shim entry were
+among the leading kernel candidates. Candidate counts describe scheduler
+activity. They do not identify the threads' CPU time or power consumption.
+
+Android returned to Dozing and the logdump digests matched. Control
+console `logs/soak.ZRbdTKdC/kernel.log` has SHA-256
+`2674ff368ddd95e237a1212fbb802685281bb8837a0385b06cf7cd5f00179caf`.
+Android measurements and the interval comparison are under
+`out/thyme-boot/startup-turnstile-control-run.nI1KOX75/`.
 
 ### Same-kernel trial without the log migration helper
 
