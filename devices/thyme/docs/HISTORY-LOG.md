@@ -1,5 +1,22 @@
 ## Chronological Verification Logs & Evidence
 
+## Cross-core signal tracing on thyme (2026-11-29)
+
+- Kernel `d2b311a42d5d` with companion `f2573e9c268f` retained the
+  firmware-only DDR profile, independent cores, disabled SDX55
+  startup and Gadget, 80 s RAM timer and 60 °C thermal guard. The
+  outgoing counters are active only with `power_trace=1`.
+- At nominal second 9, the trace counted 429 deferred idle wake
+  attempts and zero remote AST requests. At second 17, the same
+  counters showed zero deferred wake attempts and 12,516 remote AST
+  attempts, with 12,377 IPI handler calls and no WFI entries. The
+  hottest sample was 69.3 °C at second 16 and the thermal return
+  was 61.9 °C.
+- Android boot completed and the logdump SHA-256 matched. The
+  guard snapshot `logs/soak.6l0xq16G/kernel-live.2.log` has SHA-256
+  `aa0e262bcd1b086a09ca5624b74e0b39956c78da464edbb02451eeccf12f2a79`.
+  See [power validation](power-validation.md) for the sample breakdown.
+
 ## DDR bandwidth request isolation on thyme (2026-11-29)
 
 - Added `ddr=0` to the existing `dce9fb8a9d31` / `f2573e9c268f`

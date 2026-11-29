@@ -77,6 +77,15 @@ first sample or an unavailable CPU. WFI entry counts help verify the
 scheduler's busy estimates. Measuring power-domain residency requires
 separate platform counters.
 
+`poweripi` reports send attempts by reason across all CPUs for the
+same interval. `wake` and `deferred_wake` correspond to scheduler
+idle wake requests. `ast` counts remote asynchronous system trap
+checks, `xcall` counts regular and immediate cross-calls, and `timer`
+counts requests for a remote decrementer service. `other` covers
+the remaining signal types. Pending hardware interrupts can coalesce.
+Compare these outgoing counts with the separately recorded `ipi`
+handler calls in `poweridle`.
+
 The development USB gadget schedules a 1 ms event poll and explicitly
 keeps UTMI clocks awake. Compare with the gadget disabled to measure
 its contribution. Correlate per-core activity with process CPU time,
@@ -216,3 +225,28 @@ The firmware-only run's Android sample is in
 SHA-256
 `fa39439e2dd9ff0dd67c72b3955fc5bdb558cf72f6ac6cdb73a7b7c5db887db0`.
 The guard snapshot is indexed in the [verification history](HISTORY-LOG.md).
+
+## Cross-core signal attribution
+
+Kernel `d2b311a42d5d` added opt-in outgoing IPI counters to the
+same guarded `ddr=0` profile with companion `f2573e9c268f`. The
+stock Android starting CPU/GPU maximum was 34.2 °C and battery
+temperature 30.5 °C. The HakiOS first hottest sample was 36.6 °C.
+
+| Nominal governor sample | Hottest TSENS | WFI entries | IPI handler calls | Remote AST send attempts | Deferred idle wake send attempts |
+|---|---|---:|---:|---:|---:|
+| 9 s | 37.4 °C | 3,093 | 428 | 0 | 429 |
+| 15 s | 59.2 °C | 1,402 | 9,009 | 8,461 | 615 |
+| 16 s | 69.3 °C | 0 | 9,848 | 9,933 | 0 |
+| 17 s | 63.1 °C | 0 | 12,377 | 12,516 | 0 |
+
+Cross-calls, remote decrementer requests and other send types were
+zero in these intervals. Early IPIs were dominated by deferred wake
+requests. The two hottest busy intervals were dominated by
+`cause_ast_check()` signals. These counts identify the outgoing
+signal path. Multiple kernel call sites use it, including scheduler
+preemption, priority changes and thread suspension. Isolating the
+call sites and measuring their CPU time remains open.
+
+The guard returned at 61.9 °C. Android boot and the logdump checksum
+passed. See the [verification history](HISTORY-LOG.md) for the trace.

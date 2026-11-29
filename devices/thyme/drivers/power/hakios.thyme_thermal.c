@@ -229,6 +229,25 @@ trace_idle_counters(uint64_t governor_ms)
 	    governor_ms, timer[0], timer[1], timer[2], timer[3], timer[4], timer[5], timer[6], timer[7]);
 }
 
+static void
+trace_ipi_sends(uint64_t governor_ms)
+{
+	static uint32_t before[HAKIOS_IPI_KINDS];
+	uint32_t counts[HAKIOS_IPI_KINDS];
+	uint32_t delta[HAKIOS_IPI_KINDS];
+
+	ml_hakios_ipi_trace_totals(counts);
+	for (unsigned int kind = 0; kind < HAKIOS_IPI_KINDS; kind++) {
+		delta[kind] = counts[kind] - before[kind];
+		before[kind] = counts[kind];
+	}
+	if (governor_ms != 0) {
+		tell("poweripi: governor_ms=%llu wake=%u deferred_wake=%u ast=%u xcall=%u timer=%u other=%u\n",
+		    governor_ms, delta[HAKIOS_IPI_WAKE], delta[HAKIOS_IPI_DEFERRED_WAKE],
+		    delta[HAKIOS_IPI_AST], delta[HAKIOS_IPI_XCALL], delta[HAKIOS_IPI_TIMER], delta[HAKIOS_IPI_OTHER]);
+	}
+}
+
 /* Debug sampling starts before userland and uses the existing governor tick. */
 static void
 trace_power(uint64_t ticks, int battery)
@@ -277,6 +296,7 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		if (power_trace == 1 && ticks % (1000 / THERMAL_TICK_MS) == 0) {
 			trace_power(ticks, battery);
 			trace_idle_counters(ticks * THERMAL_TICK_MS);
+			trace_ipi_sends(ticks * THERMAL_TICK_MS);
 		}
 
 		if ((flags & THERMAL_CAPS_CHANGED) && thermal_caps_on) {

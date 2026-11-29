@@ -2442,6 +2442,32 @@ index b9549da357b4..cca31ea32502 100644
  #define __USES_V_CRYPTO_INTRINSICS 1
  #else
  #define __USES_V_CRYPTO_INTRINSICS 0
+diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
+index abf7ec7826e8..4743c6dc41c5 100644
+--- a/osfmk/arm/cpu_common.c
++++ b/osfmk/arm/cpu_common.c
+@@ -43,6 +43,9 @@
+ #include <arm/caches_internal.h>
+ #include <arm/cpu_data_internal.h>
+ #include <arm/cpu_internal.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ #include <arm/misc_protos.h>
+ #include <arm/machine_cpu.h>
+ #include <arm/rtclock.h>
+@@ -499,6 +502,11 @@ cpu_signal_internal(cpu_data_t *target_proc,
+ 	__builtin_arm_dsb(DSB_ISHST);
+ 
+ 	if (!(target_proc->cpu_signal & SIGPdisabled)) {
++#if defined(__arm64__)
++		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++			ml_hakios_ipi_trace_send(current_proc->cpu_number, signal, defer);
++		}
++#endif
+ 		if (defer) {
+ #if defined(HAS_IPI)
+ 			if (gFastIPI) {
 diff --git a/osfmk/arm/Makefile b/osfmk/arm/Makefile
 index 7900cccfb58b..5b3c7018df9e 100644
 --- a/osfmk/arm/Makefile
@@ -2455,7 +2481,7 @@ index 7900cccfb58b..5b3c7018df9e 100644
  		machine_kpc.h \
  		pmap_public.h \
 diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
-index 94e91306b143..aabe506b429b 100644
+index 94e91306b143..b07fdd91748a 100644
 --- a/osfmk/arm64/cpu.c
 +++ b/osfmk/arm64/cpu.c
 @@ -43,6 +43,7 @@
@@ -2466,20 +2492,60 @@ index 94e91306b143..aabe506b429b 100644
  #include <arm/misc_protos.h>
  #include <arm/machine_cpu.h>
  #include <arm/rtclock.h>
-@@ -477,6 +478,36 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+@@ -477,6 +478,76 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
  	return ipending || (nirqc != irqc);
  }
  
 +/* Each CPU writes only its own cache line while this boot's trace is active. */
 +static struct {
 +	uint32_t wfi;
++	uint32_t ipi_sent[HAKIOS_IPI_KINDS];
 +} __attribute__((aligned(64))) hakios_idle_trace[MAX_CPUS];
-+static bool hakios_idle_trace_enabled;
++bool hakios_idle_trace_enabled;
 +
 +void
 +ml_hakios_idle_trace_start(void)
 +{
 +	os_atomic_store(&hakios_idle_trace_enabled, true, relaxed);
++}
++
++void
++ml_hakios_ipi_trace_send(int cpu, unsigned int signal, bool deferred)
++{
++	enum hakios_ipi_kind kind;
++
++	switch (signal) {
++	case SIGPnop:
++		kind = deferred ? HAKIOS_IPI_DEFERRED_WAKE : HAKIOS_IPI_WAKE;
++		break;
++	case SIGPast:
++		kind = HAKIOS_IPI_AST;
++		break;
++	case SIGPxcall:
++	case SIGPxcallImm:
++		kind = HAKIOS_IPI_XCALL;
++		break;
++	case SIGPdec:
++		kind = HAKIOS_IPI_TIMER;
++		break;
++	default:
++		kind = HAKIOS_IPI_OTHER;
++		break;
++	}
++	os_atomic_inc(&hakios_idle_trace[cpu].ipi_sent[kind], relaxed);
++}
++
++void
++ml_hakios_ipi_trace_totals(uint32_t counts[HAKIOS_IPI_KINDS])
++{
++	const int last_cpu = ml_get_max_cpu_number();
++
++	for (unsigned int kind = 0; kind < HAKIOS_IPI_KINDS; kind++) {
++		counts[kind] = 0;
++		for (int cpu = 0; cpu <= last_cpu; cpu++) {
++			counts[kind] += os_atomic_load(&hakios_idle_trace[cpu].ipi_sent[kind], relaxed);
++		}
++	}
 +}
 +
 +bool
@@ -2503,7 +2569,7 @@ index 94e91306b143..aabe506b429b 100644
  /*
   *	Routine:	cpu_idle
   *	Function:
-@@ -568,7 +599,12 @@ cpu_idle(void)
+@@ -568,7 +639,12 @@ cpu_idle(void)
  #endif /* MONOTONIC */
  
  	if (wfi) {
@@ -2517,7 +2583,7 @@ index 94e91306b143..aabe506b429b 100644
  		platform_cache_idle_enter();
  #endif
  
-@@ -584,6 +620,9 @@ cpu_idle(void)
+@@ -584,6 +660,9 @@ cpu_idle(void)
  		// <rdar://problem/15827409> CPU1 Stuck in WFIWT Because of MMU Prefetch
  		typhoon_prepare_for_wfi();
  #endif
