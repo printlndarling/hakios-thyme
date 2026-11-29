@@ -1,5 +1,21 @@
 ## Chronological Verification Logs & Evidence
 
+## Scheduler IPI decisions on thyme (2026-11-29)
+
+- Guarded kernel `389a84769615` with companion `f2573e9c268f`
+  recorded immediate IPI decisions from the scheduler policy.
+  Android Dozing started at 33.5 °C CPU/GPU maximum and 30.5 °C
+  battery.
+- At nominal second 17, all 12,632 matching scheduler dispatch
+  sends came from ordinary preemption decisions. Same-priority
+  non-realtime timeshare threads accounted for 3,272, and 252
+  found the scheduler's urgent bit already pending. No other
+  immediate scheduler event types were recorded in this window.
+- The thermal guard returned at 65.0 °C. Android reboot and the
+  logdump checksum passed. Guard snapshot
+  `logs/soak.7umCeEim/kernel-live.3.log`, SHA-256
+  `99f4c23cd53aade15fabe9c1f4d0f76e2e540d2cda008caa197e97b70c523dcb`.
+
 ## Remote AST call sites on thyme (2026-11-29)
 
 - Guarded RAM Boot used kernel `57f6768d8fee`, the `ddr=0` and

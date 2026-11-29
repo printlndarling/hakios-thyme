@@ -3452,7 +3452,7 @@ index 3657d83c5b6f..ded2ff427d68 100644
  		 * This is a secondary SMT processor.  If the primary is running
  		 * a realtime thread, only allow realtime threads on the secondary.
 diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
-index 8e29586464de..75fac9e3b99f 100644
+index 8e29586464de..b8037861707b 100644
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
 @@ -1516,7 +1516,7 @@ thread_stop(
@@ -3568,7 +3568,87 @@ index 8e29586464de..75fac9e3b99f 100644
  				/* secondary can only run realtime thread */
  				if (idle_reason == 0) {
  					idle_reason = 4;
-@@ -4833,7 +4871,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
+@@ -4740,6 +4778,55 @@ sched_ipi_deferred_policy(processor_set_t pset, processor_t dst,
+ 	return SCHED_IPI_NONE;
+ }
+ 
++#if defined(__arm64__)
++static struct {
++	uint32_t events[SCHED_IPI_EVENT_RT_PREEMPT + 1];
++	uint32_t equal_timeshare;
++	uint32_t already_urgent;
++} __attribute__((aligned(64))) hakios_sched_ipi_trace[MAX_SCHED_CPUS];
++
++static void
++trace_immediate_ipi(processor_t dst, thread_t thread, sched_ipi_event_t event, bool already_urgent)
++{
++	int cpu = current_processor()->cpu_id;
++	os_atomic_inc(&hakios_sched_ipi_trace[cpu].events[event], relaxed);
++	if (already_urgent) {
++		os_atomic_inc(&hakios_sched_ipi_trace[cpu].already_urgent, relaxed);
++	}
++	if (event == SCHED_IPI_EVENT_PREEMPT && thread != THREAD_NULL &&
++	    thread->sched_mode == TH_MODE_TIMESHARE && thread->sched_pri < BASEPRI_RTQUEUES &&
++	    thread->sched_pri == dst->current_pri) {
++		os_atomic_inc(&hakios_sched_ipi_trace[cpu].equal_timeshare, relaxed);
++	}
++}
++
++void
++ml_hakios_sched_ipi_trace_totals(struct hakios_sched_ipi_counters *counts)
++{
++	uint32_t events[SCHED_IPI_EVENT_RT_PREEMPT + 1] = { 0 };
++	uint32_t equal_timeshare = 0;
++	uint32_t already_urgent = 0;
++
++	for (unsigned int cpu = 0; cpu < MAX_SCHED_CPUS; cpu++) {
++		for (unsigned int event = SCHED_IPI_EVENT_BOUND_THR; event <= SCHED_IPI_EVENT_RT_PREEMPT; event++) {
++			events[event] += os_atomic_load(&hakios_sched_ipi_trace[cpu].events[event], relaxed);
++		}
++		equal_timeshare += os_atomic_load(&hakios_sched_ipi_trace[cpu].equal_timeshare, relaxed);
++		already_urgent += os_atomic_load(&hakios_sched_ipi_trace[cpu].already_urgent, relaxed);
++	}
++	*counts = (struct hakios_sched_ipi_counters){
++		.bound = events[SCHED_IPI_EVENT_BOUND_THR],
++		.preempt = events[SCHED_IPI_EVENT_PREEMPT],
++		.smt_rebalance = events[SCHED_IPI_EVENT_SMT_REBAL],
++		.spill = events[SCHED_IPI_EVENT_SPILL],
++		.rebalance = events[SCHED_IPI_EVENT_REBALANCE],
++		.realtime = events[SCHED_IPI_EVENT_RT_PREEMPT],
++		.equal_timeshare = equal_timeshare,
++		.already_urgent = already_urgent,
++	};
++}
++#endif
++
+ sched_ipi_type_t
+ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
+ {
+@@ -4765,14 +4852,21 @@ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
+ 		bit_set(pset->pending_deferred_AST_cpu_mask, dst->cpu_id);
+ 		break;
+ #endif /* CONFIG_SCHED_DEFERRED_AST */
+-	default:
+-		if (bit_set_if_clear(pset->pending_AST_URGENT_cpu_mask, dst->cpu_id)) {
++	default: {
++		bool new_urgent = bit_set_if_clear(pset->pending_AST_URGENT_cpu_mask, dst->cpu_id);
++		if (new_urgent) {
+ 			KTRC(MACHDBG_CODE(DBG_MACH_SCHED, MACH_PENDING_AST_URGENT) | DBG_FUNC_START,
+ 			    dst->cpu_id, pset->pending_AST_URGENT_cpu_mask, (uintptr_t)thread_tid(thread), 4);
+ 		}
+ 		bit_set(pset->pending_AST_PREEMPT_cpu_mask, dst->cpu_id);
++#if defined(__arm64__)
++		if (ipi_type == SCHED_IPI_IMMEDIATE && __improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++			trace_immediate_ipi(dst, thread, event, !new_urgent);
++		}
++#endif
+ 		break;
+ 	}
++	}
+ 	return ipi_type;
+ }
+ 
+@@ -4833,7 +4927,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
  		machine_signal_idle(dst);
  		break;
  	case SCHED_IPI_IMMEDIATE:
@@ -3577,7 +3657,7 @@ index 8e29586464de..75fac9e3b99f 100644
  		break;
  	case SCHED_IPI_DEFERRED:
  		machine_signal_idle_deferred(dst);
-@@ -6034,7 +6072,7 @@ set_sched_pri(
+@@ -6034,7 +6128,7 @@ set_sched_pri(
  		    processor != PROCESSOR_NULL &&
  		    processor != current_processor() &&
  		    processor->active_thread == thread) {
@@ -3586,7 +3666,7 @@ index 8e29586464de..75fac9e3b99f 100644
  		}
  	}
  }
-@@ -6984,7 +7022,7 @@ thread_set_eager_preempt(thread_t thread)
+@@ -6984,7 +7078,7 @@ thread_set_eager_preempt(thread_t thread)
  		if (last_processor != PROCESSOR_NULL &&
  		    last_processor->state == PROCESSOR_RUNNING &&
  		    last_processor->active_thread == thread) {

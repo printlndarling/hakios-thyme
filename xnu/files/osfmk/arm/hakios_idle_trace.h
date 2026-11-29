@@ -38,7 +38,19 @@ struct hakios_ipi_counters {
 	uint32_t ast_pending;
 };
 
+struct hakios_sched_ipi_counters {
+	uint32_t bound;
+	uint32_t preempt;
+	uint32_t smt_rebalance;
+	uint32_t spill;
+	uint32_t rebalance;
+	uint32_t realtime;
+	uint32_t equal_timeshare;
+	uint32_t already_urgent;
+};
+
 extern bool hakios_idle_trace_enabled;
+void ml_hakios_sched_ipi_trace_totals(struct hakios_sched_ipi_counters *counts);
 void ml_hakios_idle_trace_start(void);
 bool ml_hakios_idle_counters(int cpu, struct hakios_cpu_idle_counters *counters);
 void ml_hakios_ipi_trace_send(int cpu, unsigned int signal, bool deferred,

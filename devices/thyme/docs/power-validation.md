@@ -94,7 +94,17 @@ thread or scheduler operations. `other` includes unclassified senders.
 target's AST signal bit was already set when the sender updated its signal
 mask. Counters only run with `power_trace=1`.
 
-The development USB gadget schedules a 1 ms event poll and explicitly
+`powersched` records the scheduler events for which `sched_ipi_action`
+chose an immediate IPI. `equal_timeshare` counts ordinary preemption
+decisions with a non-realtime timeshare candidate at the running
+thread's effective scheduler priority. `already_urgent` counts
+decisions for which the scheduler's pending urgent AST bit was
+already set. These two counters are subsets of the event counts.
+The scheduler mask and the target CPU signal bit in `powerast` are
+separate state. The scheduler decision and outgoing send samples may
+differ because they occur at different points in the path.
+
+ and explicitly
 keeps UTMI clocks awake. Compare with the gadget disabled to measure
 its contribution. Correlate per-core activity with process CPU time,
 interrupt and driver activity, GPU residency, and clocks and power
@@ -319,3 +329,31 @@ The first burst subsided after second 17. A later burst at
 seconds 43–44 caused the thermal guard to return at 66.2 °C.
 Android rebooted and the logdump checksum matched. See the
 [verification history](HISTORY-LOG.md) for the retained snapshot.
+
+## Scheduler events behind the immediate AST burst
+
+Kernel `389a84769615` reused the immediate-handoff companion and
+guarded `ddr=0` profile. Android Dozing started at 33.5 °C CPU/GPU
+maximum and 30.5 °C battery. The new scheduler decision counters
+recorded the following sample intervals.
+
+| Nominal sample | Hottest TSENS | Immediate scheduler dispatch sends | Ordinary preemption decisions | Equal-priority timeshare subset | Already-urgent subset |
+|---|---|---:|---:|---:|---:|
+| 11 s | 54.1 °C | 3,442 | 3,442 | 212 | 392 |
+| 15 s | 59.2 °C | 6,874 | 6,874 | 846 | 175 |
+| 16 s | 62.3 °C | 11,358 | 11,358 | 1,933 | 164 |
+| 17 s | 63.9 °C | 12,632 | 12,632 | 3,272 | 252 |
+
+The bound-thread, SMT rebalancing, spill, cluster rebalance, and
+real-time decision counters were zero in all four intervals.
+Ordinary runnable preemption accounted for the immediate dispatch
+burst. Equal-priority timeshare preemption represented 25.9% of
+those decisions in the last interval. The already-urgent share was
+2.0%. These subsets describe candidate work for a targeted trial.
+Measure the target's quantum state and useful preemptions before
+changing dispatch semantics. Varying the launch workload is another
+way to compare the CPU work and thermal response.
+
+The guard returned at 65.0 °C. Android rebooted and the logdump
+checksum matched. See [verification history](HISTORY-LOG.md) for
+the retained snapshot.
