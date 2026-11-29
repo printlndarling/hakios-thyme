@@ -36,6 +36,8 @@ bool umi_wifi_init(void);
 #define UMI_QRTR_NODE_APPS 1u
 #define UMI_QRTR_PORT_CTRL 0xfffffffeu
 #define UMI_QRTR_NODE_BCAST 0xffffffffu
+#define UMI_QRTR_SEND_TIMEOUT_MS 10000u
+#define UMI_QRTR_STOP_TIMEOUT_MS 1000u
 
 struct umi_qrtr_service {
 	bool valid;
@@ -314,8 +316,16 @@ umi_qrtr_send_locked(struct hakios_qrtr_port *port, uint32_t node, uint32_t dst_
 	if (length >= 3 && ((const uint8_t *)data)[0] == 0)
 		transaction = (uint16_t)((const uint8_t *)data)[1] |
 		    (uint16_t)((const uint8_t *)data)[2] << 8;
+	/* During service removal a mode-off command can lose its reply.
+	 * Let the existing endpoint reset retire the transfer promptly. */
+	const bool stopping = umi_normal_session && !os_atomic_load(&umi_service_wanted, acquire);
+	const unsigned timeout_ms = stopping ? UMI_QRTR_STOP_TIMEOUT_MS : UMI_QRTR_SEND_TIMEOUT_MS;
 	error = umi_mhi_send_qrtr_packet(umi_qrtr.mhi, umi_qrtr_tx_packet,
-	    frame_length, 10000, transaction);
+	    frame_length, timeout_ms, transaction);
+	if (stopping && error == ETIMEDOUT) {
+		hakios_tl("UMI Wi-Fi: shutdown QRTR deadline %u ms; TX complete=%d reply=%d\n",
+		    timeout_ms, umi_qrtr.mhi->ipcr_tx_done, umi_qrtr.mhi->ipcr_response_done);
+	}
 	return error ? error : umi_qrtr_flush_resume();
 }
 
@@ -798,6 +808,7 @@ umi_wifi_service_thread(__unused void *argument)
 	os_atomic_store(&umi_service_ready, false, release);
 	os_atomic_store(&umi_service_finished, true, release);
 	wakeup(&umi_service_ready);
+	wakeup(&umi_service_finished);
 }
 
 void

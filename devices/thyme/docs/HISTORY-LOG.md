@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Bounded WLAN wait during thermal exit on thyme (2026-11-29)
+
+- Kernel `7bf4b508ce5e` used a one-second QRTR deadline for
+  sends begun after WLAN stop. The mode-off frame completed on
+  TX with no QMI reply. Endpoint reset and service stop followed.
+- The WLAN stage took 1.158 s, down from 11.377 s on the preceding
+  run. Thermal protection still triggered during startup at
+  56.4 °C. The orderly worker called handoff after 1.613 s.
+  Android boot and the logdump digest comparison passed.
+- Console `logs/soak.a4IVE0gv/kernel.log`, SHA-256
+  `61a140769819ae72d1740708c9820a59116ed0511b0da8e2bf5a9ae4e9fbe1ad`.
+
 ## Thermal return ownership and timer fallback on thyme (2026-11-29)
 
 - Kernel `465e180f5832` allows a single orderly shutdown worker.

@@ -295,6 +295,38 @@ explicit panic path. The kernel build, thermal guard fixture and
 Starting measurements and checksums are in
 `out/thyme-boot/thermal-exit-ownership-run.JIYvFgbp/`.
 
+## WLAN wait during thermal shutdown
+
+In the timer-ownership run, the first WLAN mode-off warning
+came from the send path. On thyme the QRTR transport sends
+through MHI and waits for both transfer completion and the
+matching QMI reply. Its normal limit was 10 seconds. A send
+that begins after the WLAN service receives a stop request now
+uses a one-second limit. The existing timeout path leaves
+the transfer for endpoint reset and the normal PCIe/SMMU
+cleanup. A transaction already in progress retains its own
+deadline.
+
+Kernel `7bf4b508ce5e` reused the isolated locked-startup companion,
+loader and 45-second timer. Android Dozing started at 33.1 °C
+CPU/GPU maximum and 30.0 °C battery. WLAN startup reached its
+ready gate at 9.319 s, compared with 9.256 s in the preceding run.
+At the thermal return, the mode-off request completed on the MHI
+TX ring and the QMI reply was absent at the new limit. The console
+recorded endpoint reset and WLAN service completion. The WLAN
+stage took 1.158 s, compared with 11.377 s in the preceding run.
+The audio and sensor stages completed and the thermal worker
+called the final handoff routine 1.613 s after the trigger.
+Android boot completed and the logdump digest matched.
+
+The guard still fired during startup at 56.4 °C, with the highest
+reading at 1.004 s after the trigger at 41.6 °C. The result measures
+the shorter shutdown and leaves startup heating under investigation.
+The WSL kernel build, 56,628 QMI assertions and 16 mocked soak
+cases passed. Hardware evidence is `logs/soak.a4IVE0gv/kernel.log`,
+SHA-256
+`61a140769819ae72d1740708c9820a59116ed0511b0da8e2bf5a9ae4e9fbe1ad`.
+
 ## Loader battery temperature telemetry
 
 With `power_trace=1`, `powerbattery` reports the provider, the
