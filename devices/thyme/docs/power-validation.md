@@ -7,6 +7,34 @@ early reboot. Android boot completed. This reading does not identify
 the sensor group, the casing temperature, or the amount of power
 consumed by the device.
 
+## Development thermal protection
+
+The historical daily RAM profile requested a 95 °C on-chip return
+threshold. The driver allowed a nominal two-second confirmation and
+used the thermal governor's hottest valid TSENS reading. Early tests
+reached 60 °C long before steady state. The current development RAM
+profile therefore requests 60 °C, with the existing nominal two-second
+confirmation. The regular launch preflight now requires Android's
+battery reading below 40 °C and at least 40% charge.
+
+The supplemental kernel guards enabled by this profile return to the
+loader on a reported battery temperature of 40 °C or higher, or on a
+sustained rapid on-chip rise. The rise guard tracks each sensor
+separately. Once a sensor is at or above 55 °C, two adjacent measured
+windows of 500–1,000 ms must each show at least 3 °C/s. Invalid samples
+and gaps break the trend. The absolute guard, timed return, existing
+25% charge protection, and emergency path provide additional layers.
+
+These values are conservative project thresholds for current
+development. Record chip, battery and device-surface evidence
+separately. Use a compatible kernel build and confirm the
+`thermal: supplemental guards` log before counting the battery or rate
+protection as active. The build and host checks cover the logic and
+argument boundaries. Real-device acceptance requires a guarded
+reproduction with the new kernel. Battery and sensor fault paths can
+be exercised through input fixtures without heating the physical
+battery. [Android Thermal HAL guidance](https://source.android.com/docs/core/power/thermal-mitigation).
+
 ## Measurement conditions
 
 Record the starting battery state and temperature, the same physical

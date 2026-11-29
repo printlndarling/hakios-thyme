@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Conservative development temperature guards on thyme (2026-11-29)
+
+- The development RAM profile now requests a 60 °C chip guard and
+  preflight accepts a battery reading below 40 °C. The new kernel
+  supports an independent 40 °C battery return and a same-sensor
+  guard for a sustained rapid rise above 55 °C.
+- Host rise-guard fixtures and 16 soak cases passed. WSL produced
+  kernel `f24d5d5e167e`. The new supplemental guards are compiled
+  and host-tested. Their device activation and the next guarded
+  return are pending hardware verification.
+
 ## Delayed Wi-Fi and HDB startup stage on thyme (2026-11-29)
 
 - Reused guarded kernel `7abc843cda83` and `autounlock=0`.

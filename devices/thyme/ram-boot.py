@@ -229,8 +229,8 @@ def preflight(adb):
     battery = command(adb, "-s", serial, "shell", "dumpsys", "battery")
     level = re.search(r"^\s*level:\s*(\d+)\s*$", battery, re.MULTILINE)
     temp = re.search(r"^\s*temperature:\s*(\d+)\s*$", battery, re.MULTILINE)
-    if not level or not temp or int(level[1]) < 40 or int(temp[1]) >= 450:
-        raise ValueError("RAM boot requires at least 40% charge and battery temperature below 45 °C")
+    if not level or not temp or int(level[1]) < 40 or int(temp[1]) >= 400:
+        raise ValueError("RAM boot requires at least 40% charge and battery temperature below 40 °C")
     return serial
 
 

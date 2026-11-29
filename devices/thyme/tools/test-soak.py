@@ -47,7 +47,7 @@ class SoakTest(unittest.TestCase):
             os.environ, PATH=f"{self.root}:{os.environ['PATH']}", XL_ADB_SERIAL="",
             SYSTEM_IMAGE="image", SCENE="image", XL_BOOT_IMAGE="boot.img", XL_LOADER="image",
             SOAK_SECS="5", SOAK_STEP="1", SOAK_METAL_APPS="0", SOAK_UIM_READONLY="0", TEST_UIM_READONLY="0", TEST_METAL="0",
-            SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_LOG=TIMER,
+            SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_TEMP="310", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
             SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
@@ -66,7 +66,7 @@ class SoakTest(unittest.TestCase):
 case "$*" in
     devices) printf 'List of devices attached\nTEST\tdevice\n' ;;
     '-s TEST shell getprop ro.product.device') printf '%s\r\n' "$TEST_PRODUCT" ;;
-    '-s TEST shell dumpsys battery') printf '  level: %s\r\n  temperature: 310\r\n' "$TEST_LEVEL" ;;
+    '-s TEST shell dumpsys battery') printf '  level: %s\r\n  temperature: %s\r\n' "$TEST_LEVEL" "$TEST_TEMP" ;;
     '-s TEST shell getprop sys.boot_completed') printf '1\r\n' ;;
     *) exit 1 ;;
 esac
@@ -81,7 +81,7 @@ case "$1" in
     ramdisk) touch uploaded ;;
     run)
         [ "$XL_REBOOT_AFTER:$XL_DETACH:$XL_ADB_SERIAL" = '1:0:TEST' ] || exit 1
-        for arg in thermal=1 battery_stop=25 wdt=1; do
+        for arg in thermal=1 thermal_stop=60 thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
         case "$XL_CMDLINE:$TEST_METAL" in
@@ -171,6 +171,10 @@ esac
         self.assertIn("timed return verified", result.stdout)
         [log] = (self.root / "logs").glob("soak.*/kernel.log")
         self.assertEqual(log.read_text(), TIMER + "\n")
+
+    def test_preflight_accepts_battery_below_thermal_cutoff(self):
+        result = self.soak(TEST_TEMP="399")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_explicit_metal_app_scene(self):
         result = self.soak(SOAK_METAL_APPS="1", TEST_METAL="1")
@@ -263,6 +267,7 @@ esac
     def test_preflight_refuses_before_uploading(self):
         for overrides in (
             {"TEST_LEVEL": "39"}, {"TEST_PRODUCT": "umi"}, {"XL_ADB_SERIAL": "OTHER"},
+            {"TEST_TEMP": "400"}, {"SOAK_THERMAL_STOP_C": "61"},
             {"SOAK_UIM_READONLY": "all"}, {"SOAK_DSDS_PROBE": "all"},
             {"SOAK_DISABLE_AUTO_UNLOCK": "no"},
             {"TEST_FASTBOOT": "OTHER fastboot"}, {"SOAK_STEP": "00"}, {"SOAK_USB_HANDOFF": "all"}, {"TEST_PAYLOAD_EXIT": "1"}, {"SOAK_METAL_APPS": "all"},

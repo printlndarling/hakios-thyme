@@ -73,6 +73,9 @@ static LCK_MTX_DECLARE(thermal_mtx, &thermal_lck_grp);
 static char thermal_text[3072];
 static int thermal_pressure, thermal_hottest = THERMAL_INVALID, thermal_throttles, thermal_running;
 static uint32_t thermal_stop_celsius = 105;
+static uint32_t thermal_battery_stop_celsius;
+static uint32_t thermal_rise_stop;
+static struct thermal_rise_guard rise_guard;
 static unsigned thermal_stop_strikes;
 static bool thermal_stopping;
 static uint32_t power_trace;
@@ -318,6 +321,12 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		for (int z = 0; z < THERMAL_ZONES; z++) {
 			readings[z] = read_sensor(hakios_thermal_zones[z].block, hakios_thermal_zones[z].sensor);
 		}
+		int rising_zone = -1;
+		if (thermal_rise_stop == 1) {
+			uint64_t now_ns;
+			absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
+			rising_zone = thermal_rise_step(&rise_guard, readings, now_ns / NSEC_PER_MSEC);
+		}
 		flags = thermal_gov_step(&gov, readings, battery);
 		if (power_trace == 1 && ticks % (1000 / THERMAL_TICK_MS) == 0) {
 			trace_power(ticks, battery);
@@ -342,22 +351,33 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		}
 		was_blind = (flags & THERMAL_BLIND) != 0;
 		write_text(battery);
+		const bool battery_hot = thermal_battery_stop_celsius != 0 &&
+		    battery >= (int)thermal_battery_stop_celsius * 10;
 		if (thermal_stop_celsius != 0 && gov.hottest_temp != THERMAL_INVALID &&
 		    gov.hottest_temp >= (int)thermal_stop_celsius * 10) {
-			if (++thermal_stop_strikes >= THERMAL_STOP_TICKS && !thermal_stopping) {
-				thermal_stopping = true;
+			thermal_stop_strikes++;
+		} else {
+			thermal_stop_strikes = 0;
+		}
+		if (!thermal_stopping && (battery_hot || rising_zone >= 0 || thermal_stop_strikes >= THERMAL_STOP_TICKS)) {
+			thermal_stopping = true;
+			if (battery_hot) {
+				tell("\n--- thermal: battery reads %s C, at or above thermal_battery_stop=%u: back to the loader ---\n",
+				    tenths_text(battery, a, sizeof(a)), thermal_battery_stop_celsius);
+			} else if (rising_zone >= 0) {
+				tell("\n--- thermal: %s reads %s C during sustained rise: back to the loader ---\n",
+				    hakios_thermal_zones[rising_zone].name, tenths_text(readings[rising_zone], a, sizeof(a)));
+			} else {
 				tell("\n--- thermal: %s reads %s C, at or above thermal_stop=%u for %d ms: back to the loader ---\n",
 				    hakios_thermal_zones[gov.hottest].name, tenths_text(gov.hottest_temp, a, sizeof(a)),
 				    thermal_stop_celsius, THERMAL_STOP_TICKS * THERMAL_TICK_MS);
-				hakios_var_save_on_return();
-				hakios_adreno_stop();
-				hakios_wifi_stop();
-				hakios_adsp_stop();
-				hakios_slpi_stop();
-				loader_return();
 			}
-		} else {
-			thermal_stop_strikes = 0;
+			hakios_var_save_on_return();
+			hakios_adreno_stop();
+			hakios_wifi_stop();
+			hakios_adsp_stop();
+			hakios_slpi_stop();
+			loader_return();
 		}
 		if (flags & THERMAL_EMERGENCY) {
 			panic("thermal: %s at %s C for %d ms with every core at its lowest speed: the run ends here to protect the phone",
@@ -393,6 +413,11 @@ hakios_thermal_init(void)
 	}
 	PE_parse_boot_argn("thermal", &mode, sizeof(mode));
 	PE_parse_boot_argn("power_trace", &power_trace, sizeof(power_trace));
+	PE_parse_boot_argn("thermal_rise_stop", &thermal_rise_stop, sizeof(thermal_rise_stop));
+	uint32_t battery_stop = 0;
+	if (PE_parse_boot_argn("thermal_battery_stop", &battery_stop, sizeof(battery_stop)) && battery_stop <= 45) {
+		thermal_battery_stop_celsius = battery_stop;
+	}
 	uint32_t stop = thermal_stop_celsius;
 	if (PE_parse_boot_argn("thermal_stop", &stop, sizeof(stop)) && stop <= 160) {
 		thermal_stop_celsius = stop;
@@ -416,6 +441,10 @@ hakios_thermal_init(void)
 	tell("thermal: %d sensors; the prime core reads %s C; caps %s; stop at %u C; every %d ms\n", THERMAL_ZONES,
 	    tenths_text(readings[13], a, sizeof(a)), thermal_caps_on ? "on" : "off (thermal=2: watching only)",
 	    thermal_stop_celsius, THERMAL_TICK_MS);
+	if (thermal_battery_stop_celsius != 0 || thermal_rise_stop == 1) {
+		tell("thermal: supplemental guards: battery stop=%u C, sustained rise=%s\n",
+		    thermal_battery_stop_celsius, thermal_rise_stop == 1 ? "on" : "off");
+	}
 	if (power_trace == 1) {
 		ml_hakios_idle_trace_start();
 	}

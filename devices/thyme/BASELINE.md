@@ -54,7 +54,12 @@ that manifest in the same commit. The manifest also hashes the complete
 effective boot-argument string, including `RAM_EXTRA_ARGS`, so a focused test
 cannot silently disable `wifi`, `bt` or another subsystem.
 
-## Boot arguments
+## Recorded boot arguments
+
+These values describe the historical pinned artifacts above. The
+current development launch profile uses the lower thermal thresholds
+in [ram.args](ram.args). A new canonical regression baseline needs
+fresh hardware acceptance before its hashes replace the historical pins.
 
 ```text
 touchscreen=1 buttons=1 umi_touch=1 umi_keys=1 bootcpu=7 cpus=7

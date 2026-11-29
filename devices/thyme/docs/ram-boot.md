@@ -65,8 +65,11 @@ and kernel logs on capable development hosts, use the repository's
 
 Use a single authorized thyme in Android and put `adb` and `fastboot` on
 `PATH`. The soak uses the same 40% minimum charge and battery temperature
-below 45 °C as the cross-platform launcher. Start from a fresh loader
-session with the desired system image. The script validates the embedded
+below 40 °C as the cross-platform launcher. The development profile requests a 60 °C chip return,
+40 °C battery return and a sustained-rise guard on a compatible
+kernel. See [power validation](power-validation.md) for the policy and
+test scope. Start from a fresh loader session with the desired system
+image. The script validates the embedded
 loader and stages a host-only payload check before changing the USB state.
 
 ```sh

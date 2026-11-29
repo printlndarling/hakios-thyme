@@ -249,6 +249,59 @@ thermal_gov_step(struct thermal_gov *g, const int16_t *tenths, int battery)
 	return flags;
 }
 
+#define THERMAL_RISE_FLOOR_DECI_C 550
+#define THERMAL_RISE_DECI_C_PER_S 30
+#define THERMAL_RISE_MIN_WINDOW_MS 500
+#define THERMAL_RISE_MAX_WINDOW_MS 1000
+#define THERMAL_RISE_WINDOWS 2
+
+struct thermal_rise_guard {
+	bool have_previous;
+	uint64_t previous_ms;
+	int16_t previous[THERMAL_ZONES];
+	uint8_t streak[THERMAL_ZONES];
+};
+
+/* Return the hottest qualifying sensor, or -1. A changing hottest zone
+ * must never manufacture a rising trend. */
+static inline int
+thermal_rise_step(struct thermal_rise_guard *g, const int16_t temperatures[THERMAL_ZONES], uint64_t now_ms)
+{
+	uint64_t elapsed = now_ms - g->previous_ms;
+	bool reset = !g->have_previous || now_ms < g->previous_ms || elapsed > THERMAL_RISE_MAX_WINDOW_MS;
+	int zone = -1;
+
+	if (!reset && elapsed < THERMAL_RISE_MIN_WINDOW_MS) {
+		for (int z = 0; z < THERMAL_ZONES; z++) {
+			if (temperatures[z] == THERMAL_INVALID) {
+				g->previous[z] = THERMAL_INVALID;
+				g->streak[z] = 0;
+			}
+		}
+		return -1;
+	}
+
+	for (int z = 0; z < THERMAL_ZONES; z++) {
+		int16_t current = temperatures[z];
+		int32_t rise = current - g->previous[z];
+
+		if (reset || current == THERMAL_INVALID || g->previous[z] == THERMAL_INVALID ||
+		    rise * 1000 < THERMAL_RISE_DECI_C_PER_S * (int32_t)elapsed) {
+			g->streak[z] = 0;
+		} else if (g->streak[z] < THERMAL_RISE_WINDOWS) {
+			g->streak[z]++;
+		}
+		g->previous[z] = current;
+		if (g->streak[z] >= THERMAL_RISE_WINDOWS && current >= THERMAL_RISE_FLOOR_DECI_C &&
+		    (zone < 0 || current > temperatures[zone])) {
+			zone = z;
+		}
+	}
+	g->previous_ms = now_ms;
+	g->have_previous = true;
+	return zone;
+}
+
 static inline const char *
 thermal_level_name(int level)
 {

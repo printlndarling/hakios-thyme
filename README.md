@@ -38,7 +38,7 @@ Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM
 
 Start HakiOS over USB from Windows, Linux, or macOS. **HakiOS runs in RAM. Restart the phone to return to Android.**
 
-You need an unlocked Xiaomi Mi 10S (`thyme`) running Android with USB debugging enabled and authorized, a data cable, at least 40% charge, and a battery temperature below 45 °C. Install Python 3.8 or later and [download and extract the repository ZIP](https://github.com/printlndarling/hakios-thyme/archive/refs/heads/main.zip) or clone the repository.
+You need an unlocked Xiaomi Mi 10S (`thyme`) running Android with USB debugging enabled and authorized, a data cable, at least 40% charge, and a battery temperature below 40 °C. Install Python 3.8 or later and [download and extract the repository ZIP](https://github.com/printlndarling/hakios-thyme/archive/refs/heads/main.zip) or clone the repository.
 
 Put the four images from the same build in a directory named `thyme-bundle` inside the repository. The required files are `xnu-usb.img`, `hakios-kernel`, `root.apfs`, and `system.apfs`. Build the loader with the current `devices/thyme/build-loader.sh` so diagnostics stay in RAM. The launcher downloads [Google Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools) to a local cache if they are missing.
 
@@ -92,7 +92,7 @@ Add `--check` to validate the loader and payload size before connecting the phon
 ## Current Priorities
 
 - **Outdoor GNSS & Cellular Polish**: Verify open-sky 3D satellite fixes via `umi_gnssd` and SMS when needed.
-- **Abnormal heat and power management (P0)**. Startup heating and the cross-core interrupt burst shifted with the launchd handoff in a guarded RAM Boot comparison. Matched Android comparisons for idle, locked standby and deep sleep are pending. [Power validation](devices/thyme/docs/power-validation.md).
+- **Abnormal heat and power management (P0)**. Development RAM Boot requests a 60 °C chip return, plus battery and sustained-rise guards on the new kernel. Startup heating and the cross-core interrupt burst shifted with the launchd handoff in a guarded comparison. Matched Android comparisons for idle, locked standby and deep sleep are pending. [Power validation](devices/thyme/docs/power-validation.md).
 - **Real-device debugging (P0)**. Establish key-only LAN debugging, then bring up the SM8250 DWC3 gadget, usbmux, lockdown and standard iOS services. [Debug roadmap](devices/thyme/docs/debug.md)
 - **VPU Decode**. Complete `pil-venus` HFI hardware video decode.
 - **Graphics & Persistence**: System `MTLDevice` support for third-party apps; safe, opt-in persistent storage.
