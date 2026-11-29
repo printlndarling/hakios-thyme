@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Same-kernel Bluetooth driver startup control on thyme (2026-11-29)
+
+- Kernel `6a1a7b7a9c5c` with `bt=0` skipped the H4 transport
+  while retaining the WLAN startup request. The Bluetooth-enabled
+  reference registered its H4 endpoint and accepted a client.
+- Rapid startup heating reproduced. The rise guard fired at
+  56.4 °C with the Bluetooth driver disabled and at 58.8 °C
+  in the reference. Android boot and the logdump digest comparison
+  passed. Console `logs/soak.RGQLwlAS/kernel.log`, SHA-256
+  `ababd86eb0a861860a3c19112d4f87d5df6bedd2bd976dace8eabfe46968f5e5`.
+
 ## Same-kernel turnstile wakeup batching control on thyme (2026-11-29)
 
 - Kernel `6a1a7b7a9c5c` with batching disabled recorded 1,045 turnstile

@@ -951,6 +951,44 @@ console `logs/soak.ZRbdTKdC/kernel.log` has SHA-256
 Android measurements and the interval comparison are under
 `out/thyme-boot/startup-turnstile-control-run.nI1KOX75/`.
 
+### Same-kernel Bluetooth driver startup control
+
+Kernel `6a1a7b7a9c5c` ran with `turnstile_batch=1`, `slpi=0`,
+`adsp_start_delay=12`, automatic unlock suppressed, and the same loader,
+companion and thermal settings. The control used the earlier run with a
+registered H4 endpoint and connected client. That run provides a positive
+Bluetooth baseline after the separate H4 framing error described above.
+The new run changed the radio setting from `bt=1` to `bt=0`. The boot
+metadata also carries the current time and checkout-derived version label.
+The recorded kernel, loader and companion hashes matched.
+
+| Measurement | Bluetooth driver active | Bluetooth driver disabled |
+|---|---:|---:|
+| Android before reboot, maximum CPU/GPU | 30.3 °C | 30.7 °C |
+| Android before reboot, battery | 27.5 °C | 27.7 °C |
+| First HakiOS governor sample, maximum TSENS | 37.7 °C | 35.0 °C |
+| Nominal governor second 11, maximum TSENS | 54.5 °C | 43.2 °C |
+| Nominal governor second 14, maximum TSENS | 54.1 °C | 56.4 °C |
+| Immediate ordinary preemptions at nominal second 14 | 4,703 | 6,623 |
+| Sustained-rise guard trigger | 58.8 °C | 56.4 °C |
+| Battery reading at trigger | 28.0 °C | 28.0 °C |
+| Guard trigger to handoff | 1.371 s | 1.356 s |
+
+The disabled profile skipped the H4 endpoint and kept the WLAN startup
+request. User-space Bluetooth jobs were still present. Rapid heating
+reproduced without the Bluetooth driver and stopped the run before desktop
+steady state. Starting kernel temperatures and workload intervals differed,
+so quantifying the driver's thermal contribution requires additional
+traces and measured input power. The WLAN driver remains a separate
+isolation target.
+
+Android boot completed, Dozing was restored, and the logdump partition
+digests matched. The console `logs/soak.RGQLwlAS/kernel.log` has SHA-256
+`ababd86eb0a861860a3c19112d4f87d5df6bedd2bd976dace8eabfe46968f5e5`.
+Starting samples and interval comparison are in
+`out/thyme-boot/startup-radio-bt-off-run.WThX8XV1/`. The corresponding
+host option for radio isolation is `SOAK_RADIO_PROFILE=bluetooth-off`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second
