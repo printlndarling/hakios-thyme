@@ -78,6 +78,7 @@
 #include <libkern/OSAtomic.h>
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
+#include <os/atomic_private.h>
 #include <pexpert/pexpert.h>
 #include <sys/systm.h>
 #include <sys/hakios.audio.h>
@@ -89,7 +90,7 @@ extern kern_return_t thread_terminate(thread_t thread);
 extern void loader_log_putc(char c);
 
 bool umi_speaker_dsp_test(void);
-bool umi_speaker_prepare(void);
+bool umi_speaker_prepare(bool (*cancelled)(void));
 bool umi_speaker_calibrated(void);
 bool umi_speaker_start(void);
 bool umi_speaker_volume(uint32_t below, uint32_t step_ms);
@@ -959,7 +960,13 @@ hakios_audio_dsp_memory_put(void)
 #define PCM_CHANNEL_FL                          1
 #define PCM_CHANNEL_FR                          2
 
-static volatile bool stopping;          /* the run is ending: whatever plays stops */
+static bool stopping;                   /* the run is ending: whatever plays stops */
+
+static bool
+sound_stopping(void)
+{
+	return os_atomic_load(&stopping, acquire);
+}
 static bool mapped, copp_open, stream_open;
 static uint32_t map_handle, copp;
 static volatile uint32_t returned;      /* the periods the DSP has said it is done with (a bit each) */
@@ -1165,7 +1172,7 @@ play(uint32_t ms, bool amplifiers)
 				sent++;
 			}
 		}
-		if (!tone_over && (now - began >= ms * 1000ull || stopping)) {
+		if (!tone_over && (now - began >= ms * 1000ull || sound_stopping())) {
 			tone_over = true;
 		}
 		if (tone_over && written_done - done_before >= sent) {
@@ -1322,11 +1329,11 @@ feeder_thread(__unused void *parameter, __unused wait_result_t result)
 	uint32_t sent = 0, failed = 0;
 
 	returned = 0;
-	for (unsigned p = 0; p < PERIODS; p++) {
+	for (unsigned p = 0; p < PERIODS && !sound_stopping(); p++) {
 		period_fill_ios(p);
 		sent += period_write(p);
 	}
-	while (!stopping) {
+	while (!sound_stopping()) {
 		uint32_t back = returned;
 		static bool was_on;
 
@@ -1440,7 +1447,7 @@ watch(void)
 
 	guard_level(below);                     /* (from the first sample on: see guard_off()) */
 
-	while (!stopping) {
+	while (!sound_stopping()) {
 		uint64_t now = now_us(), sounded = last_sound_us;
 		uint32_t extra_now, generation_now;
 		bool muted_now;
@@ -1554,16 +1561,17 @@ static bool running, taken_down;
 static void
 take_down(void)
 {
-	stopping = true;
-	if (level >= 4) {
-		hakios_audio_set_sink("nothing", NULL);
-	}
-	for (unsigned ms = 0; ms < 3000 && (feeder_runs || watcher_runs); ms++) {
-		sleep_ms(1);
-	}
+	os_atomic_store(&stopping, true, release);
 	lck_mtx_lock(&sound_lock);
 	if (running && !taken_down) {
 		taken_down = true;
+		/* Startup has finished publishing any workers and the sink under this lock. */
+		if (level >= 4) {
+			hakios_audio_set_sink("nothing", NULL);
+		}
+		for (unsigned ms = 0; ms < 3000 && (feeder_runs || watcher_runs); ms++) {
+			sleep_ms(1);
+		}
 		if (umi_profile) {
 			umi_speaker_shutdown();
 		} else {
@@ -1590,9 +1598,10 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 	bool ok = false;
 
 	lck_mtx_lock(&sound_lock);
-	if (taken_down) {
+	if (sound_stopping()) {
 		lck_mtx_unlock(&sound_lock);
 		thread_terminate(current_thread());
+		return;
 	}
 	if (level == 4) {
 		say("sound: level 4: what iOS plays, through the port, a stream and the amplifiers, until the run ends\n");
@@ -1623,7 +1632,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 	announce(umi_profile ? "UMI MI2S2 pins: GPIO133 SCK, GPIO135 WS, GPIO137 SD1" :
 	    "the TDM pins (GPIO 97 to 100) to the interface, as Android's active state has them");
 	pins_on();
-	if (!afe_on()) {
+	if (sound_stopping() || !afe_on()) {
 		goto out;
 	}
 	sleep_ms(20);
@@ -1636,14 +1645,15 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		ok = true;
 		goto out;
 	}
-	if (!stream_on()) {
+	if (sound_stopping() || !stream_on()) {
 		goto out;
 	}
 	if (umi_profile && level == 3) {
 		uint32_t test_seconds = seconds ? seconds : 1;
 
 		announce("UMI protected speaker test: OTP trims, board limits, firmware and a capped test tone");
-		if (!umi_speaker_prepare() || !umi_speaker_start() || !umi_speaker_volume(below, 50)) goto out;
+		if (!umi_speaker_prepare(sound_stopping) || sound_stopping() ||
+		    !umi_speaker_start() || !umi_speaker_volume(below, 50)) goto out;
 		if (test_channel == 3) {
 			say("sound: UMI SPEAKER STEREO TEST: %u s LEFT only, 2 s silence, %u s RIGHT only, %u.%03u dB under unity\n",
 			    test_seconds, test_seconds, below / 8, below % 8 * 125);
@@ -1671,7 +1681,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		announce(umi_profile ? "UMI CS35L41 protection, powered down until iOS plays" :
 		    "the amplifiers, set up from Android's Music profile, powered down until iOS plays");
 		if (umi_profile) {
-			if (!umi_speaker_prepare()) goto out;
+			if (!umi_speaker_prepare(sound_stopping)) goto out;
 			uint32_t requested_below;
 			if (umi_speaker_calibrated() && !PE_parse_boot_argn("sound_below", &requested_below, sizeof(requested_below))) {
 				below = 12 * 8;
@@ -1682,6 +1692,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 			hakios_adsp_fw_free(acf, acf_size);
 			acf = NULL;
 		}
+		if (sound_stopping()) goto out;
 		feeder_runs = true;
 		if (kernel_thread_start(feeder_thread, NULL, &feeder) != KERN_SUCCESS) {
 			feeder_runs = false;
@@ -1776,21 +1787,25 @@ hakios_sound_dsp_up(void)
 	if (level >= 2 && level <= 3 && seconds > 3) {
 		seconds = 3;            /* the test tone: three seconds at most */
 	}
-	running = true;
-	if (kernel_thread_start(sound_thread, NULL, &thread) != KERN_SUCCESS) {
-		running = false;
-		say("sound: no thread\n");
+	lck_mtx_lock(&sound_lock);
+	if (sound_stopping()) {
+		lck_mtx_unlock(&sound_lock);
 		return;
 	}
-	thread_deallocate(thread);
+	bool started = kernel_thread_start(sound_thread, NULL, &thread) == KERN_SUCCESS;
+	running = started;
+	lck_mtx_unlock(&sound_lock);
+	if (started) {
+		thread_deallocate(thread);
+	} else {
+		say("sound: no thread\n");
+	}
 }
 
 void
 hakios_sound_dsp_down(void)
 {
-	if (running) {
-		take_down();
-	}
+	take_down();
 }
 
 void

@@ -1434,10 +1434,12 @@ umi_cs35l41_write(uint8_t address, uint32_t reg, uint32_t value)
 }
 
 static bool
-umi_cs35l41_memory(uint8_t address, uint32_t reg, const uint8_t *data, uint32_t length)
+umi_cs35l41_memory(uint8_t address, uint32_t reg, const uint8_t *data, uint32_t length, bool (*cancelled)(void))
 {
 	uint8_t chunk[60], readback[60];
 	for (uint32_t done = 0; done < length;) {
+		/* Complete a write/readback pair and release the bus before stopping. */
+		if (cancelled && cancelled()) return false;
 		uint32_t n = length - done;
 		if (n > sizeof(chunk)) n = sizeof(chunk);
 		memcpy(chunk, data + done, n);
@@ -1480,11 +1482,12 @@ static uint32_t umi_halo_xm[2], umi_cspl_xm[2];
 static bool umi_runtime_preparing;
 
 static bool
-umi_cs35l41_preload(uint8_t address)
+umi_cs35l41_preload(uint8_t address, bool (*cancelled)(void))
 {
 	uint64_t size = 0, coeff_size = 0;
 	const uint8_t *fw = NULL;
 	for (unsigned retry = 0; retry < 100 && fw == NULL; retry++) {
+		if (cancelled && cancelled()) return false;
 		fw = hakios_image_file("fw/cs35l41", "cs35l41-dsp1-spk-prot-revb2.wmfw", &size, NULL);
 		if (fw == NULL) wait_ms(100);
 	}
@@ -1527,7 +1530,7 @@ umi_cs35l41_preload(uint8_t address)
 	for (uint64_t p = 40; p < size;) {
 		uint32_t hdr = umi_le32(fw + p), length = umi_le32(fw + p + 4), reg;
 		if (umi_cs35l41_region(hdr >> 24, hdr & 0xffffff, length, false, &reg)) {
-			if (!umi_cs35l41_memory(address, reg, fw + p + 8, length)) return false;
+			if (!umi_cs35l41_memory(address, reg, fw + p + 8, length, cancelled)) return false;
 			say("umi-audio: amp %#x: verified %u firmware bytes at %#x\n", address, length, reg);
 		}
 		p += 8 + length;
@@ -1582,7 +1585,7 @@ umi_cs35l41_preload(uint8_t address)
 				at += offset;
 				if (at > UINT32_MAX || !umi_cs35l41_region(type, (uint32_t)at, length, true, &reg)) return false;
 				if (pass) {
-					if (!umi_cs35l41_memory(address, reg, coeff + p + 20, length)) return false;
+					if (!umi_cs35l41_memory(address, reg, coeff + p + 20, length, cancelled)) return false;
 					say("umi-audio: amp %#x: verified %u tuning bytes at %#x\n", address, length, reg);
 				}
 			}
@@ -2193,8 +2196,9 @@ umi_speaker_volume(uint32_t below, uint32_t step_ms)
 }
 
 static bool
-umi_speaker_begin(bool keep)
+umi_speaker_begin(bool keep, bool (*cancelled)(void))
 {
+	if (cancelled && cancelled()) return false;
 	if (tlmm == 0) tlmm = ml_io_map(UMI_TLMM_NORTH_PHYS, TLMM_SIZE);
 	if (tlmm == 0) return false;
 	uint32_t cfg = rd(GPIO_CFG(UMI_AMP_RESET)), io = rd(GPIO_IO(UMI_AMP_RESET));
@@ -2208,10 +2212,15 @@ umi_speaker_begin(bool keep)
 	for (unsigned i = 0; i < 2; i++) {
 		uint8_t a = i ? 0x42 : 0x40;
 		uint32_t id, rev;
-		if (!umi_cs35l41_read(a, 0, &id) || id != UMI_CS35L41_CHIP_ID ||
+		if ((cancelled && cancelled()) ||
+		    !umi_cs35l41_read(a, 0, &id) || id != UMI_CS35L41_CHIP_ID ||
 		    !umi_cs35l41_read(a, 4, &rev) || rev != 0xb2 ||
-		    (keep && !umi_cs35l41_board_setup(a)) || !umi_cs35l41_preload(a) || !umi_cs35l41_dsp_boot(a)) {
-			say("umi-audio: amp %#x HALO startup test failed; outputs kept disabled\n", a);
+		    (keep && !umi_cs35l41_board_setup(a)) ||
+		    !umi_cs35l41_preload(a, cancelled) ||
+		    (cancelled && cancelled()) || !umi_cs35l41_dsp_boot(a)) {
+			if (!cancelled || !cancelled()) {
+				say("umi-audio: amp %#x HALO startup test failed; outputs kept disabled\n", a);
+			}
 			ok = false;
 			break;
 		}
@@ -2228,12 +2237,13 @@ umi_speaker_begin(bool keep)
 	spin_us(2000);
 	wr(GPIO_IO(UMI_AMP_RESET), io & 2);
 	wr(GPIO_CFG(UMI_AMP_RESET), cfg);
-	say("umi-audio: HALO execution/mailbox test %s; both chips reset, output stages never enabled\n", ok ? "passed" : "failed");
+	say("umi-audio: HALO execution/mailbox test %s; both chips reset, output stages never enabled\n",
+	    ok ? "passed" : (cancelled && cancelled()) ? "cancelled for shutdown" : "failed");
 	return ok;
 }
 
-bool umi_speaker_dsp_test(void) { return umi_speaker_begin(false); }
-bool umi_speaker_prepare(void) { return umi_speaker_begin(true); }
+bool umi_speaker_dsp_test(void) { return umi_speaker_begin(false, NULL); }
+bool umi_speaker_prepare(bool (*cancelled)(void)) { return umi_speaker_begin(true, cancelled); }
 bool umi_speaker_calibrated(void) { return umi_output_ready && umi_unit_calibrated[0] && umi_unit_calibrated[1]; }
 
 static void
@@ -2323,7 +2333,7 @@ umi_amp_probe_thread(__unused void *parameter, __unused wait_result_t result)
 		for (unsigned i = 0; i < sizeof(amps) / sizeof(amps[0]); i++) {
 			if (!umi_cs35l41_read(amps[i].address, UMI_CS35L41_DEVID, &devid) || devid != UMI_CS35L41_CHIP_ID ||
 			    !umi_cs35l41_read(amps[i].address, UMI_CS35L41_REVID, &revid) || revid != 0xb2 ||
-			    !umi_cs35l41_preload(amps[i].address)) {
+			    !umi_cs35l41_preload(amps[i].address, NULL)) {
 				say("umi-audio: amp %#x firmware staging failed; stopping before playback\n", amps[i].address);
 				break;
 			}

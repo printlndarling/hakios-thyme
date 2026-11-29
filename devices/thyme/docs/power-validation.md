@@ -24,13 +24,30 @@ turnstile and console changes reduced specific kinds of work without
 a measured steady-state power benefit. Use the existing evidence
 when evaluating these hypotheses.
 
+### Historical long-run comparison
+
+HakiOS has older long-run temperature evidence. The 2026-11-08 daily
+scene recorded a startup sample at 67.0 °C and three consecutive minute
+samples at 43.6 °C at console times 1136.654–1257.014 s
+(`logs/230103-run.log`, SHA-256
+`5c7cb7fb10f10a0877e24b18f57baba0da089e724f0867624fdf6fef3f2f52a8`).
+On 2026-11-12, a scripted 30-minute daily scene recorded 58.8–60.3 °C at
+console times 1443.096–1864.443 s while exercising Wi-Fi and system apps
+(`logs/174520-run.log`, SHA-256
+`b6f54637e3716fcc000709c6cced137479f5240d0f2c5cca49ae783a4f9518c9`).
+Both ran older kernels and scenes with a 95 °C chip exit threshold.
+They establish that earlier builds could complete startup and cool
+during use. The logs lack matched input power and screen-state
+intervals, and they cannot establish today's desktop or standby result.
+Keep the current 60 °C, battery, and rise protections enabled.
+
 ### Telemetry audit
 
 | Signal | Meaning and validation |
 |---|---|
 | TSENS and battery | Thyme reads valid signed TSENS samples in tenths of a degree. Record named CPU and GPU zones when comparing with stock, plus the hottest available zone and the sensor that tripped the rate guard. These can differ. Save battery temperature, its source, and a consistent case or ambient reading when available. Battery telemetry can be retained or rounded by its provider. |
 | Clock and guard | `governor_ms` is the loop count times the nominal 250 ms cadence. Scheduling and work in the loop can extend it. The rise guard compares windows on a device monotonic clock. The absolute guard uses eight qualifying samples. Use device monotonic acquisition times for interval calculations, and align operating-system phases by observable milestones. |
-| CPU time and idle | XNU recount supplies scheduler-accounted active and idle time. The Mach processor API exposes its cumulative per-processor tick totals. Either view tracks scheduler idle. Platform power-domain residency needs separate evidence. Existing `cputop` per-process percentages use task CPU-time deltas, with 100% representing one core. Short-lived processes can exit between reads. |
+| CPU time and idle | XNU `processor_cpu_load_info()` divides lifetime recount user, system and scheduler idle time by the tick interval. Calculate deltas from two snapshots and confirm logical CPU coverage against online CPU state in the same window before deriving a whole-device utilization percentage. The early snapshots returned seven rows, with three all-zero. Validate on a settled boot, and use separate evidence for platform power-domain residency. Existing `cputop` per-process percentages use task CPU-time deltas, with 100% representing one core. Short-lived processes can exit between reads. |
 | GPU and peripherals | A requested EPSS row or the Adreno frequency report indicates a frequency setting. Capture GPU activity or residency and active peripheral sessions separately when their counters are available. The existing WFI entry counters count entries. |
 | Electrical power | Battery voltage and net battery current describe the battery. A USB input meter with voltage and current logging is the decision metric for connected whole-device input power. Record cable, charger, charge state, and measurement point on both systems. Record input power as unavailable when the meter is absent. |
 | Observer cost | `power_trace=1` adds scheduler instrumentation and periodic log formatting. The process profiler also queries live tasks on each interval. Use sparse endpoint snapshots for the steady-state run. Quantify overhead with matched quiet intervals with endpoint-only collection and with the planned sampling cadence, using the meter when available. |
@@ -171,6 +188,47 @@ The evidence directory is
 `out/thyme-boot/staged-launchctl-fixed-run.cdnbqdHz/`.
 The three-job sequence is a closed startup experiment. The
 permission fix remains part of the canonical HDB builder.
+
+### Audio shutdown during protected return
+
+The two native job staging logs spent 26.523 s and 26.520 s
+between the ADSP and SLPI shutdown markers. The sound thread
+held its setup lock while loading and verifying the two CS35L41
+amplifiers. The shutdown path waited for that work to finish.
+The sound path now publishes its stop request before acquiring
+the setup lock. CS35L41 firmware preparation checks for the
+request before starting and between I²C write/readback pairs.
+Interrupted preparation resets the amplifiers with the output
+stages disabled. The audio stream, clock, pins and SMMU still
+go through their orderly teardown before ADSP shutdown.
+
+The RAM retest used kernel `834ccb52edfb` and the same corrected
+companion `37ff878d159c`, loader and boot image. Android Dozing
+started at 31.1 °C CPU/GPU maximum and 28.2 °C battery.
+The absolute chip guard was 60 °C, the battery limit 40 °C
+and the sustained-rise guard was enabled. The latter triggered at
+59.2 °C. An in-flight audio stream setup finished, and the
+amplifier firmware load was skipped. Stream teardown completed
+and the ADSP acknowledged shutdown before TrustZone stopped it.
+The ADSP stage took 1.667 s, and handoff occurred at 3.169 s.
+The hottest sensor was 44.0 °C at 1.004 s and 43.6 °C at
+3.011 s during shutdown. The phone returned to Android and
+the logdump partition digest matched its pre-test value.
+
+A host fixture using the driver routine exercised cancellation
+before the first transaction, cancellation between pairs and
+complete firmware readback. The RAM run covered cancellation
+before firmware preparation. On-device cancellation partway
+through firmware loading and normal speaker playback in the
+updated build remain unverified. The clean XNU build linked
+arm64 with the known kext symbol-set failures, and the 21 host
+soak tests passed. This run supplies shutdown timings. Desktop
+idle, input power and locked standby still need measured windows.
+
+Console `logs/soak.vF4Cb9fC/kernel.log`, SHA-256
+`15a629684c84168f4295956a7703871dc78e2321d8e87b85c111a2ad3314b05e`.
+Host evidence and Android readings are under
+`out/thyme-boot/sound-stop-run.ONHPDOSv/`.
 
 ## Development thermal protection
 

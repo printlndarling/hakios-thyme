@@ -1,5 +1,22 @@
 ## Chronological Verification Logs & Evidence
 
+## Protected audio shutdown on thyme (2026-11-30)
+
+- In the corrected staging companion, a guarded RAM test of kernel
+  `834ccb52edfb` reached the 59.2 °C sustained-rise guard.
+  Audio teardown completed before speaker firmware loading.
+  The ADSP-to-SLPI interval fell from 26.520 s to 1.667 s
+  and handoff went from 28.038 s to 3.169 s. The DSP
+  acknowledged shutdown, TrustZone stopped it, Android booted,
+  and logdump digests matched.
+- A host fixture verified that an interrupted CS35L41 firmware upload
+  completes the current write/readback pair and stops before the next
+  pair. The no-cancellation case retained full readback. A clean build
+  produced the arm64 kernel, and all 21 soak tests passed. The
+  retest ended before a measurable desktop window.
+- Console `logs/soak.vF4Cb9fC/kernel.log`, SHA-256
+  `15a629684c84168f4295956a7703871dc78e2321d8e87b85c111a2ad3314b05e`.
+
 ## Native job staging and HDB image permissions on thyme (2026-11-30)
 
 - Companion `9461b5169bfd` captured a pre-launchd power snapshot
