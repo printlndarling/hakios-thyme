@@ -646,8 +646,45 @@ were already active, including wifid. The user-space and kernel
 samplers have separate start times and different accounting.
 These observations identify a multi-process launch window and do
 not attribute the remote preemptions to individual processes.
-Measure the initiating and newly runnable tasks before deciding
-which launch work or scheduler behavior to change.
+The `powerproc` trace extends that measurement when `power_trace=1`.
+It counts immediate ordinary preemption decisions with an available
+candidate thread. Each interval reports up to four PIDs for each
+role. The sender is the task on the CPU taking the scheduling
+decision. The candidate is the task whose thread triggered that
+decision. Counts describe scheduling activity, while CPU time
+comes from the workload sampler. The last bucket counts unknown
+PIDs and PIDs 256 or higher. The two columns are independent
+distributions. They do not encode sender-to-candidate pairs.
+Resolve PIDs with the launch and `cputop` logs from the same boot.
+
+Kernel `4ac79d1a769e` kept the same companion and 45-second
+guarded profile. Stock Android Dozing started at CPU/GPU 32.7 °C
+maximum and battery 30.2 °C. At nominal governor second 11 the
+independent scheduler counter and each PID distribution reported
+2,122 preemptions, with no overflow. The launchd and `cputop`
+logs from the same boot provided these names.
+
+| Role | Highest counts in that interval |
+|---|---|
+| Sender | SpringBoard 243, wifid 226, locationd 179, kernel_task 172 |
+| Candidate | kernel_task 588, wifid 239, usermanagerd 201, SpringBoard 149 |
+
+The largest sending process accounted for 11.5% of the events.
+Kernel candidates accounted for 27.7%. The independently timed
+first `cputop` interval reported 409% total CPU time across the
+active processes, including SpringBoard 74%, locationd 59%, and
+logd_helper 46% of one core. The trace supports investigating
+multiple participating processes and splitting `kernel_task`
+by thread. It does not identify a single cause of the heat or
+measure the overhead of instrumentation.
+
+The sustained-rise guard fired at 55.3 °C and the worker entered
+final handoff after 1.456 s. Android boot completed and the
+logdump checksum matched. The kernel build and 16 mocked soak
+cases passed. Evidence is `logs/soak.aT2DqIPB/kernel.log`, SHA-256
+`cd9e15d8073b3b1e28c7f0f925a77d994ac030ae5e21d0b5bad3a81740513892`.
+Starting measurements and checksums are in
+`out/thyme-boot/startup-ipi-process-run.GoVJUA0E/`.
 
 ## Remote AST call sites
 

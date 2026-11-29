@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## Early preemption process attribution on thyme (2026-11-29)
+
+- Kernel `4ac79d1a769e` adds PID attribution to opt-in power
+  tracing. Both observed roles accounted for the independent
+  total of 2,122 ordinary immediate preemptions in the first
+  large interval, with no unknown or out-of-range PID.
+- SpringBoard, wifid and locationd led sender counts.
+  Kernel threads accounted for 588 candidates, or 27.7%.
+  The startup guard fired at 55.3 °C. Android boot and logdump
+  digest comparison passed.
+- Console `logs/soak.aT2DqIPB/kernel.log`, SHA-256
+  `cd9e15d8073b3b1e28c7f0f925a77d994ac030ae5e21d0b5bad3a81740513892`.
+
 ## Bounded WLAN wait during thermal exit on thyme (2026-11-29)
 
 - Kernel `7bf4b508ce5e` used a one-second QRTR deadline for

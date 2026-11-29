@@ -280,6 +280,51 @@ trace_sched_ipi(uint64_t governor_ms)
 	before = now;
 }
 
+static void
+trace_sched_task_role(uint64_t governor_ms, const char *role, uint32_t *now, uint32_t *before)
+{
+	uint32_t tracked = 0;
+	for (unsigned int pid = 0; pid <= HAKIOS_SCHED_PID_LIMIT; pid++) {
+		uint32_t total = now[pid];
+		now[pid] -= before[pid];
+		before[pid] = total;
+		if (pid < HAKIOS_SCHED_PID_LIMIT) {
+			tracked += now[pid];
+		}
+	}
+	uint32_t overflow = now[HAKIOS_SCHED_PID_LIMIT];
+	if (governor_ms == 0 || (tracked == 0 && overflow == 0)) {
+		return;
+	}
+
+	int pid[4] = { -1, -1, -1, -1 };
+	uint32_t hits[4] = { 0 };
+	for (unsigned int rank = 0; rank < sizeof(pid) / sizeof(pid[0]); rank++) {
+		for (unsigned int candidate = 0; candidate < HAKIOS_SCHED_PID_LIMIT; candidate++) {
+			if (now[candidate] > hits[rank]) {
+				hits[rank] = now[candidate];
+				pid[rank] = (int)candidate;
+			}
+		}
+		if (pid[rank] >= 0) {
+			now[pid[rank]] = 0;
+		}
+	}
+	tell("powerproc: governor_ms=%llu role=%s tracked=%u overflow=%u top=%d:%u,%d:%u,%d:%u,%d:%u\n",
+	    governor_ms, role, tracked, overflow, pid[0], hits[0], pid[1], hits[1],
+	    pid[2], hits[2], pid[3], hits[3]);
+}
+
+static void
+trace_sched_tasks(uint64_t governor_ms)
+{
+	static struct hakios_sched_task_counters now, before;
+
+	ml_hakios_sched_task_trace_totals(&now);
+	trace_sched_task_role(governor_ms, "sender", now.sender, before.sender);
+	trace_sched_task_role(governor_ms, "candidate", now.candidate, before.candidate);
+}
+
 /* Debug sampling starts before userland and uses the existing governor tick. */
 static void
 trace_power(uint64_t ticks, int battery)
@@ -407,6 +452,7 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			trace_idle_counters(ticks * THERMAL_TICK_MS);
 			trace_ipi_sends(ticks * THERMAL_TICK_MS);
 			trace_sched_ipi(ticks * THERMAL_TICK_MS);
+			trace_sched_tasks(ticks * THERMAL_TICK_MS);
 		}
 
 		if ((flags & THERMAL_CAPS_CHANGED) && thermal_caps_on) {
