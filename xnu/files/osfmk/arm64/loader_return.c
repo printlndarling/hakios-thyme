@@ -43,6 +43,7 @@ extern void gic_v3_irq_cpu_shutdown(void);
 #endif
 
 void loader_log_putc(char c);
+void loader_log_write(const char *bytes, size_t length);
 void loader_return(void);
 bool loader_return_claim_orderly(void);
 extern void hakios_adreno_quiesce(void);
@@ -94,12 +95,12 @@ static uint32_t loader_log_lock;
 static void loader_log_put_locked(char c);
 
 void
-loader_log_putc(char c)
+loader_log_write(const char *bytes, size_t length)
 {
 	uint64_t daif;
 	bool locked = false;
 
-	if (c == '\r') {
+	if (length == 0) {
 		return;
 	}
 	daif = __builtin_arm_rsr64("DAIF");
@@ -107,11 +108,23 @@ loader_log_putc(char c)
 	for (uint32_t tries = 0; !locked && tries < 10000000; tries++) {
 		locked = os_atomic_cmpxchg(&loader_log_lock, 0, 1, acquire);
 	}
-	loader_log_put_locked(c);
+	for (size_t i = 0; i < length; i++) {
+		if (bytes[i] != '\r') {
+			loader_log_put_locked(bytes[i]);
+		}
+	}
 	if (locked) {
 		os_atomic_store(&loader_log_lock, 0, release);
 	}
 	__builtin_arm_wsr64("DAIF", daif);
+}
+
+void
+loader_log_putc(char c)
+{
+	if (c != '\r') {
+		loader_log_write(&c, 1);
+	}
 }
 
 /*
@@ -123,23 +136,7 @@ void loader_log_line(const char *line);
 void
 loader_log_line(const char *line)
 {
-	uint64_t daif;
-	bool locked = false;
-
-	daif = __builtin_arm_rsr64("DAIF");
-	__builtin_arm_wsr("DAIFSet", DAIFSC_IRQF | DAIFSC_FIQF);
-	for (uint32_t tries = 0; !locked && tries < 10000000; tries++) {
-		locked = os_atomic_cmpxchg(&loader_log_lock, 0, 1, acquire);
-	}
-	for (; *line != 0; line++) {
-		if (*line != '\r') {
-			loader_log_put_locked(*line);
-		}
-	}
-	if (locked) {
-		os_atomic_store(&loader_log_lock, 0, release);
-	}
-	__builtin_arm_wsr64("DAIF", daif);
+	loader_log_write(line, __builtin_strlen(line));
 }
 
 static void

@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Console log mirror batching on thyme (2026-11-29)
+
+- Kernel `43f73c473889` mirrored each terminal output block with
+  one lock acquisition. Host checks covered interrupt restoration,
+  byte filtering and ring wrap. The device retained launchd output
+  and a 209-byte `cputop` line.
+- Startup still reached the sustained-rise guard at 55.7 °C.
+  Handoff took 1.301 s. Android boot and the logdump digest
+  comparison passed. Console `logs/soak.L7QwlqQK/kernel.log`,
+  SHA-256
+  `986ccd13f923fa69b8ffc8198e1041773a11c204fdcb00b5c9598eaf01ff81a1`.
+
 ## Same-kernel Adreno startup control on thyme (2026-11-29)
 
 - Kernel `c8a3d59b3097` with `gpu=0` skipped Adreno driver

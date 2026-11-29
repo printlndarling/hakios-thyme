@@ -665,6 +665,43 @@ SHA-256
 `3c309dfc2cd7a380acb032696056b9b70ca720fb215787eb146cc1397f3258c9`.
 See [verification history](HISTORY-LOG.md) for the guard snapshot.
 
+## Console log mirroring during startup
+
+The ARM console drains the terminal output in transfers of up to
+80 bytes. The loader log mirror used to acquire its global lock and
+mask interrupts for every byte in a transfer. It now sends the
+masked 7-bit output to the loader log in one call per transfer.
+The mirror still drops carriage returns and handles embedded
+NUL bytes by length. A host check with address and undefined
+behavior sanitizers compared byte-by-byte and block writes across
+the head and ring boundaries. It also checked lock counts and
+restoration of interrupt state.
+
+Kernel `43f73c473889` (Mach-O UUID
+`9B55F5D5-39D1-3C5C-A5A9-F75E80170BCC`) reused the loader,
+companion, and guarded profile of the EPSS request check, with
+Adreno and WLAN enabled. Android Dozing started at 32.7 °C
+CPU/GPU maximum and 29.2 °C battery. The previous boot started
+at 32.3 °C CPU/GPU maximum and 29.0 °C battery. Both first
+HakiOS governor samples read 36.2 °C.
+
+The new run retained the launchd handoff and a 209-byte
+`cputop` line spanning more than two terminal transfers.
+It reached 47.5 °C at nominal governor second 10 and triggered
+the sustained-rise guard at 55.7 °C, compared with 48.7 °C
+and 56.8 °C in the earlier build. Both boots stopped before
+desktop steady state. Measuring a thermal or input-power
+effect from batching needs additional matched observations.
+
+The thermal worker reached handoff in 1.301 s, Android boot
+completed, and the logdump digests matched. WSL2 linked the
+kernel with the project's expected kext symbol-set failures.
+The host thermal-rise assertions and 20 soak tests passed.
+Console `logs/soak.L7QwlqQK/kernel.log` has SHA-256
+`986ccd13f923fa69b8ffc8198e1041773a11c204fdcb00b5c9598eaf01ff81a1`.
+Start samples and the comparison are under
+`out/thyme-boot/console-write-batch-run.BLtyeSM4/`.
+
 ## Early launch workload in recent guarded runs
 
 Three recent guarded runs used companion `9ee09e91bfd4` with
