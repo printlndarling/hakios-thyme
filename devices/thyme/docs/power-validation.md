@@ -686,6 +686,44 @@ cases passed. Evidence is `logs/soak.aT2DqIPB/kernel.log`, SHA-256
 Starting measurements and checksums are in
 `out/thyme-boot/startup-ipi-process-run.GoVJUA0E/`.
 
+### Same-kernel trial without the log migration helper
+
+The trial used kernel `4ac79d1a769e` and the same 45-second
+isolated RAM Boot with automatic unlock suppressed. The
+companion tree differed only by omission of
+`LaunchDaemons/com.apple.logd_helper.plist`. The trial image was
+`68db438f5ab9`, compared with `9ee09e91bfd4` for the control.
+`logd` still started and its request for the omitted Mach service
+returned no matching service. The helper did not spawn.
+
+| Measurement | Control | Helper omitted |
+|---|---:|---:|
+| Android before reboot, maximum CPU/GPU | 32.7 °C | 33.1 °C |
+| Android before reboot, battery | 30.2 °C | 30.5 °C |
+| Nominal governor second 10, maximum TSENS | 44.0 °C | 44.0 °C |
+| Nominal governor second 11, maximum TSENS | 54.9 °C | 49.4 °C |
+| Immediate ordinary preemptions at nominal second 11 | 2,122 | 1,206 |
+| Kernel candidates within that count | 588 | 426 |
+| First complete `cputop` aggregate | 409% | 518% |
+| Sustained-rise guard trigger | 55.3 °C | 58.4 °C |
+
+Both runs triggered the rise guard before nominal governor
+second 12. The omitted job changed the workload in the sampled
+window. Substantial CPU activity and rapid heating persisted,
+and the first process CPU report was higher in the trial. The
+samplers have different origins and independently timed windows.
+The missing service also affects the experiment. This pair gives
+no basis for removing the helper from the daily image.
+
+The thermal worker called handoff 1.706 s after the trial trigger.
+Android boot completed and the logdump digest matched. Trial
+console `logs/soak.VqZXQfFq/kernel.log`, SHA-256
+`863ef6538e792c67258935e8b752f6cc343b31283a8c7a81a83e0754682cfb94`.
+The trial image and verified one-file change are in
+`out/thyme-boot/thermal-logd-helper-control.l3tmVBbT/`.
+Starting measurements and checksums are in
+`out/thyme-boot/thermal-logd-helper-run.6VuCFX6W/`.
+
 ## Remote AST call sites
 
 Kernel `57f6768d8fee` used the immediate handoff companion

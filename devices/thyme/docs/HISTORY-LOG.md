@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Log migration helper startup control on thyme (2026-11-29)
+
+- Reused kernel `4ac79d1a769e` and the 45-second guarded profile.
+  Companion `68db438f5ab9` omitted only the launch registration
+  for `com.apple.logd_helper`. Stock `logd` ran and its lookup
+  confirmed that the helper's service was absent.
+- Immediate ordinary preemptions in the nominal second-11 sample
+  fell from 2,122 to 1,206, while the first `cputop` aggregate
+  increased from 409% to 518%. A rapid rise still forced exit
+  at 58.4 °C. The daily companion retains the helper.
+- Android boot and logdump digest comparison passed. Console
+  `logs/soak.VqZXQfFq/kernel.log`, SHA-256
+  `863ef6538e792c67258935e8b752f6cc343b31283a8c7a81a83e0754682cfb94`.
+
 ## Early preemption process attribution on thyme (2026-11-29)
 
 - Kernel `4ac79d1a769e` adds PID attribution to opt-in power
