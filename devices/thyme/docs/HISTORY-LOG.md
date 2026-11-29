@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Remote AST call sites on thyme (2026-11-29)
+
+- Guarded RAM Boot used kernel `57f6768d8fee`, the `ddr=0` and
+  independent-CPU profile, and immediate handoff companion
+  `f2573e9c268f`. Starting Android Dozing temperatures were
+  33.5 °C CPU/GPU maximum and 30.5 °C battery.
+- At nominal second 17, 13,273 of 13,744 AST send attempts came from
+  immediate scheduler dispatch and 237 found a pending signal bit.
+  A second burst reached 11,732 dispatch attempts at second 44.
+  The guard returned at 66.2 °C. Android boot and the logdump
+  checksum passed.
+- Guard snapshot `logs/soak.xZY8o1OE/kernel-live.5.log`, SHA-256
+  `f2128251adadec37d0bbbf6cd857210b4034e1d03c0215dba068684f88834575`.
+  See [power validation](power-validation.md) for the source counts.
+
 ## Launchd handoff timing control on thyme (2026-11-29)
 
 - Reused kernel `d2b311a42d5d` and the 60 °C guarded, firmware-only

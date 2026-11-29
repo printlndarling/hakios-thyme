@@ -232,19 +232,27 @@ trace_idle_counters(uint64_t governor_ms)
 static void
 trace_ipi_sends(uint64_t governor_ms)
 {
-	static uint32_t before[HAKIOS_IPI_KINDS];
-	uint32_t counts[HAKIOS_IPI_KINDS];
-	uint32_t delta[HAKIOS_IPI_KINDS];
+	static struct hakios_ipi_counters before;
+	struct hakios_ipi_counters counts, delta;
 
-	ml_hakios_ipi_trace_totals(counts);
+	ml_hakios_ipi_trace_totals(&counts);
 	for (unsigned int kind = 0; kind < HAKIOS_IPI_KINDS; kind++) {
-		delta[kind] = counts[kind] - before[kind];
-		before[kind] = counts[kind];
+		delta.sent[kind] = counts.sent[kind] - before.sent[kind];
 	}
+	for (unsigned int source = 0; source < HAKIOS_AST_SOURCES; source++) {
+		delta.ast[source] = counts.ast[source] - before.ast[source];
+	}
+	delta.ast_pending = counts.ast_pending - before.ast_pending;
+	before = counts;
 	if (governor_ms != 0) {
 		tell("poweripi: governor_ms=%llu wake=%u deferred_wake=%u ast=%u xcall=%u timer=%u other=%u\n",
-		    governor_ms, delta[HAKIOS_IPI_WAKE], delta[HAKIOS_IPI_DEFERRED_WAKE],
-		    delta[HAKIOS_IPI_AST], delta[HAKIOS_IPI_XCALL], delta[HAKIOS_IPI_TIMER], delta[HAKIOS_IPI_OTHER]);
+		    governor_ms, delta.sent[HAKIOS_IPI_WAKE], delta.sent[HAKIOS_IPI_DEFERRED_WAKE],
+		    delta.sent[HAKIOS_IPI_AST], delta.sent[HAKIOS_IPI_XCALL], delta.sent[HAKIOS_IPI_TIMER],
+		    delta.sent[HAKIOS_IPI_OTHER]);
+		tell("powerast: governor_ms=%llu dispatch=%u stop_wait=%u priority=%u eager=%u sfi=%u thread_act=%u other=%u pending=%u\n",
+		    governor_ms, delta.ast[HAKIOS_AST_DISPATCH], delta.ast[HAKIOS_AST_STOP_WAIT],
+		    delta.ast[HAKIOS_AST_PRIORITY], delta.ast[HAKIOS_AST_EAGER], delta.ast[HAKIOS_AST_SFI],
+		    delta.ast[HAKIOS_AST_THREAD_ACT], delta.ast[HAKIOS_AST_OTHER], delta.ast_pending);
 	}
 }
 

@@ -86,6 +86,14 @@ the remaining signal types. Pending hardware interrupts can coalesce.
 Compare these outgoing counts with the separately recorded `ipi`
 handler calls in `poweridle`.
 
+`powerast` classifies remote AST sends by kernel call site.
+`dispatch` is the scheduler's immediate dispatch path. `stop_wait`,
+`priority`, `eager`, `sfi`, and `thread_act` identify the corresponding
+thread or scheduler operations. `other` includes unclassified senders.
+`pending` is a subset of all AST sends. It counts sends for which the
+target's AST signal bit was already set when the sender updated its signal
+mask. Counters only run with `power_trace=1`.
+
 The development USB gadget schedules a 1 ms event poll and explicitly
 keeps UTMI clocks awake. Compare with the gadget disabled to measure
 its contribution. Correlate per-core activity with process CPU time,
@@ -284,3 +292,30 @@ checksum. Its starting sample is in
 SHA-256
 `3c309dfc2cd7a380acb032696056b9b70ca720fb215787eb146cc1397f3258c9`.
 See [verification history](HISTORY-LOG.md) for the guard snapshot.
+
+## Remote AST call sites
+
+Kernel `57f6768d8fee` used the immediate handoff companion
+`f2573e9c268f` and its guarded `ddr=0` profile. Starting Android
+Dozing temperatures were 33.5 °C maximum for the CPU/GPU and
+30.5 °C for the battery.
+
+| Nominal sample | Hottest TSENS | WFI entries | Remote AST sends | Scheduler dispatch | Priority changes | Target signal already pending |
+|---|---|---:|---:|---:|---:|---:|
+| 16 s | 61.5 °C | 0 | 10,536 | 10,240 | 293 | 95 |
+| 17 s | 63.9 °C | 0 | 13,744 | 13,273 | 463 | 237 |
+| 44 s | 64.2 °C | 0 | 12,374 | 11,732 | 638 | 84 |
+
+Thread activation supplied the remaining three, eight, and four
+sends in these intervals. The pending count overlaps the source
+columns. At second 17, the scheduler's immediate dispatch path
+accounted for about 96.6% of the sends. About 1.7% of the sends
+found the target's interrupt signal already pending. The next
+attribution step is the scheduler event that led to immediate
+dispatch. The measurement supports prioritizing that path over
+coalescing sends based on an already-pending hardware signal bit.
+
+The first burst subsided after second 17. A later burst at
+seconds 43–44 caused the thermal guard to return at 66.2 °C.
+Android rebooted and the logdump checksum matched. See the
+[verification history](HISTORY-LOG.md) for the retained snapshot.

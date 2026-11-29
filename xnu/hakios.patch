@@ -2291,6 +2291,31 @@ index e26a1d70f470..f91095c98d26 100644
  
  #if APPLE_ARM64_ARCH_FAMILY
  	configure_late_apple_regs();
+diff --git a/osfmk/arm/cpu_internal.h b/osfmk/arm/cpu_internal.h
+index 73cae00a364d..6870f94ea39e 100644
+--- a/osfmk/arm/cpu_internal.h
++++ b/osfmk/arm/cpu_internal.h
+@@ -34,6 +34,9 @@
+ 
+ #include <mach/kern_return.h>
+ #include <arm/cpu_data_internal.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ 
+ extern void                                             cpu_bootstrap(
+ 	void);
+@@ -49,6 +52,10 @@ extern kern_return_t                    cpu_signal(
+ 	void                    *p0,
+ 	void                    *p1);
+ 
++#if defined(__arm64__)
++extern kern_return_t cpu_signal_ast(cpu_data_t *target, enum hakios_ast_source source);
++#endif
++
+ extern kern_return_t                    cpu_signal_deferred(
+ 	cpu_data_t              *target);
+ 
 diff --git a/osfmk/arm/io_map.c b/osfmk/arm/io_map.c
 index 18ef2f02122f..aafd8e5c3ea3 100644
 --- a/osfmk/arm/io_map.c
@@ -2443,31 +2468,63 @@ index b9549da357b4..cca31ea32502 100644
  #else
  #define __USES_V_CRYPTO_INTRINSICS 0
 diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
-index abf7ec7826e8..4743c6dc41c5 100644
+index abf7ec7826e8..71fde6aefc7f 100644
 --- a/osfmk/arm/cpu_common.c
 +++ b/osfmk/arm/cpu_common.c
-@@ -43,6 +43,9 @@
+@@ -43,6 +43,7 @@
  #include <arm/caches_internal.h>
  #include <arm/cpu_data_internal.h>
  #include <arm/cpu_internal.h>
-+#if defined(__arm64__)
 +#include <arm/hakios_idle_trace.h>
-+#endif
  #include <arm/misc_protos.h>
  #include <arm/machine_cpu.h>
  #include <arm/rtclock.h>
-@@ -499,6 +502,11 @@ cpu_signal_internal(cpu_data_t *target_proc,
+@@ -410,7 +411,7 @@ cpu_signal_internal(cpu_data_t *target_proc,
+     unsigned int signal,
+     void *p0,
+     void *p1,
+-    boolean_t defer)
++    boolean_t defer, __unused enum hakios_ast_source source)
+ {
+ 	unsigned int    Check_SIGPdisabled;
+ 	int             current_signals;
+@@ -499,6 +500,12 @@ cpu_signal_internal(cpu_data_t *target_proc,
  	__builtin_arm_dsb(DSB_ISHST);
  
  	if (!(target_proc->cpu_signal & SIGPdisabled)) {
 +#if defined(__arm64__)
 +		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
-+			ml_hakios_ipi_trace_send(current_proc->cpu_number, signal, defer);
++			ml_hakios_ipi_trace_send(current_proc->cpu_number, signal, defer, source,
++			    (current_signals & SIGPast) != 0);
 +		}
 +#endif
  		if (defer) {
  #if defined(HAS_IPI)
  			if (gFastIPI) {
+@@ -532,13 +539,21 @@ cpu_signal(cpu_data_t *target_proc,
+     void *p0,
+     void *p1)
+ {
+-	return cpu_signal_internal(target_proc, signal, p0, p1, FALSE);
++	return cpu_signal_internal(target_proc, signal, p0, p1, FALSE, HAKIOS_AST_OTHER);
+ }
+ 
++#if defined(__arm64__)
++kern_return_t
++cpu_signal_ast(cpu_data_t *target_proc, enum hakios_ast_source source)
++{
++	return cpu_signal_internal(target_proc, SIGPast, NULL, NULL, FALSE, source);
++}
++#endif
++
+ kern_return_t
+ cpu_signal_deferred(cpu_data_t *target_proc)
+ {
+-	return cpu_signal_internal(target_proc, SIGPnop, NULL, NULL, TRUE);
++	return cpu_signal_internal(target_proc, SIGPnop, NULL, NULL, TRUE, HAKIOS_AST_OTHER);
+ }
+ 
+ void
 diff --git a/osfmk/arm/Makefile b/osfmk/arm/Makefile
 index 7900cccfb58b..5b3c7018df9e 100644
 --- a/osfmk/arm/Makefile
@@ -2481,7 +2538,7 @@ index 7900cccfb58b..5b3c7018df9e 100644
  		machine_kpc.h \
  		pmap_public.h \
 diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
-index 94e91306b143..b07fdd91748a 100644
+index 94e91306b143..47adda211b61 100644
 --- a/osfmk/arm64/cpu.c
 +++ b/osfmk/arm64/cpu.c
 @@ -43,6 +43,7 @@
@@ -2492,14 +2549,14 @@ index 94e91306b143..b07fdd91748a 100644
  #include <arm/misc_protos.h>
  #include <arm/machine_cpu.h>
  #include <arm/rtclock.h>
-@@ -477,6 +478,76 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+@@ -477,6 +478,86 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
  	return ipending || (nirqc != irqc);
  }
  
 +/* Each CPU writes only its own cache line while this boot's trace is active. */
 +static struct {
 +	uint32_t wfi;
-+	uint32_t ipi_sent[HAKIOS_IPI_KINDS];
++	struct hakios_ipi_counters ipi;
 +} __attribute__((aligned(64))) hakios_idle_trace[MAX_CPUS];
 +bool hakios_idle_trace_enabled;
 +
@@ -2510,7 +2567,8 @@ index 94e91306b143..b07fdd91748a 100644
 +}
 +
 +void
-+ml_hakios_ipi_trace_send(int cpu, unsigned int signal, bool deferred)
++ml_hakios_ipi_trace_send(int cpu, unsigned int signal, bool deferred,
++    enum hakios_ast_source source, bool ast_pending)
 +{
 +	enum hakios_ipi_kind kind;
 +
@@ -2520,6 +2578,10 @@ index 94e91306b143..b07fdd91748a 100644
 +		break;
 +	case SIGPast:
 +		kind = HAKIOS_IPI_AST;
++		os_atomic_inc(&hakios_idle_trace[cpu].ipi.ast[source], relaxed);
++		if (ast_pending) {
++			os_atomic_inc(&hakios_idle_trace[cpu].ipi.ast_pending, relaxed);
++		}
 +		break;
 +	case SIGPxcall:
 +	case SIGPxcallImm:
@@ -2532,19 +2594,24 @@ index 94e91306b143..b07fdd91748a 100644
 +		kind = HAKIOS_IPI_OTHER;
 +		break;
 +	}
-+	os_atomic_inc(&hakios_idle_trace[cpu].ipi_sent[kind], relaxed);
++	os_atomic_inc(&hakios_idle_trace[cpu].ipi.sent[kind], relaxed);
 +}
 +
 +void
-+ml_hakios_ipi_trace_totals(uint32_t counts[HAKIOS_IPI_KINDS])
++ml_hakios_ipi_trace_totals(struct hakios_ipi_counters *counts)
 +{
 +	const int last_cpu = ml_get_max_cpu_number();
 +
-+	for (unsigned int kind = 0; kind < HAKIOS_IPI_KINDS; kind++) {
-+		counts[kind] = 0;
-+		for (int cpu = 0; cpu <= last_cpu; cpu++) {
-+			counts[kind] += os_atomic_load(&hakios_idle_trace[cpu].ipi_sent[kind], relaxed);
++	*counts = (struct hakios_ipi_counters){ 0 };
++	for (int cpu = 0; cpu <= last_cpu; cpu++) {
++		const struct hakios_ipi_counters *ipi = &hakios_idle_trace[cpu].ipi;
++		for (unsigned int kind = 0; kind < HAKIOS_IPI_KINDS; kind++) {
++			counts->sent[kind] += os_atomic_load(&ipi->sent[kind], relaxed);
 +		}
++		for (unsigned int source = 0; source < HAKIOS_AST_SOURCES; source++) {
++			counts->ast[source] += os_atomic_load(&ipi->ast[source], relaxed);
++		}
++		counts->ast_pending += os_atomic_load(&ipi->ast_pending, relaxed);
 +	}
 +}
 +
@@ -2569,7 +2636,7 @@ index 94e91306b143..b07fdd91748a 100644
  /*
   *	Routine:	cpu_idle
   *	Function:
-@@ -568,7 +639,12 @@ cpu_idle(void)
+@@ -568,7 +649,12 @@ cpu_idle(void)
  #endif /* MONOTONIC */
  
  	if (wfi) {
@@ -2583,7 +2650,7 @@ index 94e91306b143..b07fdd91748a 100644
  		platform_cache_idle_enter();
  #endif
  
-@@ -584,6 +660,9 @@ cpu_idle(void)
+@@ -584,6 +670,9 @@ cpu_idle(void)
  		// <rdar://problem/15827409> CPU1 Stuck in WFIWT Because of MMU Prefetch
  		typhoon_prepare_for_wfi();
  #endif
@@ -2594,7 +2661,7 @@ index 94e91306b143..b07fdd91748a 100644
  #if HAS_RETENTION_STATE
  		arm64_retention_wfi();
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index e76e7e70ab9c..828a51171c7e 100644
+index e76e7e70ab9c..de13fbcb6c43 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
 @@ -734,6 +734,9 @@ ml_get_machine_mem(void)
@@ -2780,7 +2847,27 @@ index e76e7e70ab9c..828a51171c7e 100644
  
  	*processor_out = processor;
  	*ipi_handler_out = cpu_signal_handler;
-@@ -2237,8 +2350,16 @@ _enable_virtual_timer(void)
+@@ -1499,11 +1612,16 @@ init_ast_check(
+  *	Function:
+  */
+ void
+-cause_ast_check(
+-	processor_t processor)
++cause_ast_check(processor_t processor)
++{
++	cause_ast_check_from(processor, HAKIOS_AST_OTHER);
++}
++
++void
++cause_ast_check_from(processor_t processor, enum hakios_ast_source source)
+ {
+ 	if (current_processor() != processor) {
+-		cpu_signal(processor_to_cpu_datap(processor), SIGPast, (void *)NULL, (void *)NULL);
++		cpu_signal_ast(processor_to_cpu_datap(processor), source);
+ 		KERNEL_DEBUG_CONSTANT_IST(KDEBUG_TRACE, MACHDBG_CODE(DBG_MACH_SCHED, MACH_REMOTE_AST), processor->cpu_id, 1 /* ast */, 0, 0, 0);
+ 	}
+ }
+@@ -2237,8 +2355,16 @@ _enable_virtual_timer(void)
  	uint64_t cntvctl = CNTV_CTL_EL0_ENABLE; /* One wants to use 32 bits, but "mrs" prefers it this way */
  
  	__builtin_arm_wsr64("CNTV_CTL_EL0", cntvctl);
@@ -3274,6 +3361,33 @@ index dfa89c7b0d29..07e0ba5bf44c 100644
  
  #define KALLOC_TYPE_ASSERT_COMPATIBLE_POINTER(ptr, type) \
  	_Static_assert(KALLOC_TYPE_IS_COMPATIBLE_PTR(ptr, type), \
+diff --git a/osfmk/kern/machine.h b/osfmk/kern/machine.h
+index 4dc023aaeb94..2873d76a347b 100644
+--- a/osfmk/kern/machine.h
++++ b/osfmk/kern/machine.h
+@@ -39,6 +39,9 @@
+ #include <kern/startup.h>
+ #include <kern/thread_group.h>
+ #include <kern/work_interval.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ 
+ 
+ /*
+@@ -63,6 +66,12 @@ extern void init_ast_check(
+ extern void cause_ast_check(
+ 	processor_t         processor);
+ 
++#if defined(__arm64__)
++extern void cause_ast_check_from(processor_t processor, enum hakios_ast_source source);
++#else
++#define cause_ast_check_from(processor, source) cause_ast_check(processor)
++#endif
++
+ extern kern_return_t cpu_control(
+ 	int                 slot_num,
+ 	processor_info_t    info,
 diff --git a/osfmk/kern/percpu.h b/osfmk/kern/percpu.h
 index 4fb223ee9788..df563bc04910 100644
 --- a/osfmk/kern/percpu.h
@@ -3338,9 +3452,27 @@ index 3657d83c5b6f..ded2ff427d68 100644
  		 * This is a secondary SMT processor.  If the primary is running
  		 * a realtime thread, only allow realtime threads on the secondary.
 diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
-index 8e29586464de..0a7de6fc4be7 100644
+index 8e29586464de..75fac9e3b99f 100644
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
+@@ -1516,7 +1516,7 @@ thread_stop(
+ 		if (oncpu) {
+ 			assert(thread->state & TH_RUN);
+ 			processor = thread->chosen_processor;
+-			cause_ast_check(processor);
++			cause_ast_check_from(processor, HAKIOS_AST_STOP_WAIT);
+ 		}
+ 
+ 		thread->wake_active = TRUE;
+@@ -1624,7 +1624,7 @@ thread_wait(
+ 		if (oncpu) {
+ 			assert(thread->state & TH_RUN);
+ 			processor = thread->chosen_processor;
+-			cause_ast_check(processor);
++			cause_ast_check_from(processor, HAKIOS_AST_STOP_WAIT);
+ 		}
+ 
+ 		thread->wake_active = TRUE;
 @@ -2042,6 +2042,7 @@ sched_vm_group_maintenance(void)
  #endif
  
@@ -3436,6 +3568,55 @@ index 8e29586464de..0a7de6fc4be7 100644
  				/* secondary can only run realtime thread */
  				if (idle_reason == 0) {
  					idle_reason = 4;
+@@ -4833,7 +4871,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
+ 		machine_signal_idle(dst);
+ 		break;
+ 	case SCHED_IPI_IMMEDIATE:
+-		cause_ast_check(dst);
++		cause_ast_check_from(dst, HAKIOS_AST_DISPATCH);
+ 		break;
+ 	case SCHED_IPI_DEFERRED:
+ 		machine_signal_idle_deferred(dst);
+@@ -6034,7 +6072,7 @@ set_sched_pri(
+ 		    processor != PROCESSOR_NULL &&
+ 		    processor != current_processor() &&
+ 		    processor->active_thread == thread) {
+-			cause_ast_check(processor);
++			cause_ast_check_from(processor, HAKIOS_AST_PRIORITY);
+ 		}
+ 	}
+ }
+@@ -6984,7 +7022,7 @@ thread_set_eager_preempt(thread_t thread)
+ 		if (last_processor != PROCESSOR_NULL &&
+ 		    last_processor->state == PROCESSOR_RUNNING &&
+ 		    last_processor->active_thread == thread) {
+-			cause_ast_check(last_processor);
++			cause_ast_check_from(last_processor, HAKIOS_AST_EAGER);
+ 		}
+ 
+ 		thread_unlock(thread);
+diff --git a/osfmk/kern/sfi.c b/osfmk/kern/sfi.c
+index 720fb94a3121..eb935ed51bb7 100644
+--- a/osfmk/kern/sfi.c
++++ b/osfmk/kern/sfi.c
+@@ -368,7 +368,7 @@ sfi_timer_global_off(
+ 		if (processor == current_processor()) {
+ 			ast_on(AST_SFI);
+ 		} else {
+-			cause_ast_check(processor);
++			cause_ast_check_from(processor, HAKIOS_AST_SFI);
+ 		}
+ 	}
+ 
+@@ -1103,7 +1103,7 @@ sfi_reevaluate(thread_t thread)
+ 					if (processor != PROCESSOR_NULL &&
+ 					    processor->state == PROCESSOR_RUNNING &&
+ 					    processor->active_thread == thread) {
+-						cause_ast_check(processor);
++						cause_ast_check_from(processor, HAKIOS_AST_SFI);
+ 					} else {
+ 						/*
+ 						 * Runnable thread that's not on a CPU currently. When a processor
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
 index bec97fbf7243..203e1f48783f 100644
 --- a/osfmk/kern/startup.c
@@ -3517,6 +3698,37 @@ index 384ef23fe0e1..d5ab6db0edbc 100644
  uint64_t
  thread_last_run_time(thread_t th)
  {
+diff --git a/osfmk/kern/thread_act.c b/osfmk/kern/thread_act.c
+index aae7a0c6e5b0..932a503bae2b 100644
+--- a/osfmk/kern/thread_act.c
++++ b/osfmk/kern/thread_act.c
+@@ -1090,7 +1090,7 @@ thread_set_apc_ast_locked(thread_t thread)
+ 		if (processor != PROCESSOR_NULL &&
+ 		    processor->state == PROCESSOR_RUNNING &&
+ 		    processor->active_thread == thread) {
+-			cause_ast_check(processor);
++			cause_ast_check_from(processor, HAKIOS_AST_THREAD_ACT);
+ 		}
+ 	}
+ }
+@@ -1333,7 +1333,7 @@ act_set_ast(
+ 		if (processor != PROCESSOR_NULL &&
+ 		    processor->state == PROCESSOR_RUNNING &&
+ 		    processor->active_thread == thread) {
+-			cause_ast_check(processor);
++			cause_ast_check_from(processor, HAKIOS_AST_THREAD_ACT);
+ 		}
+ 		thread_unlock(thread);
+ 	}
+@@ -1445,7 +1445,7 @@ act_set_ast_reset_pcs(task_t task, thread_t thread)
+ 			thread->t_rr_state.trr_ipi_ack_pending = true;
+ 			needs_wait = true;
+ 			thread_ast_set(thread, AST_RESET_PCS);
+-			cause_ast_check(processor);
++			cause_ast_check_from(processor, HAKIOS_AST_THREAD_ACT);
+ 		} else if (thread_reset_pcs_in_range(task, thread)) {
+ 			if (thread->t_rr_state.trr_fault_state) {
+ 				thread->t_rr_state.trr_fault_state =
 diff --git a/osfmk/kern/work_interval.c b/osfmk/kern/work_interval.c
 index f2b9ce24bd8d..3aed167fe32e 100644
 --- a/osfmk/kern/work_interval.c

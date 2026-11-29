@@ -21,10 +21,28 @@ enum hakios_ipi_kind {
 	HAKIOS_IPI_KINDS
 };
 
+enum hakios_ast_source {
+	HAKIOS_AST_OTHER,
+	HAKIOS_AST_DISPATCH,
+	HAKIOS_AST_STOP_WAIT,
+	HAKIOS_AST_PRIORITY,
+	HAKIOS_AST_EAGER,
+	HAKIOS_AST_SFI,
+	HAKIOS_AST_THREAD_ACT,
+	HAKIOS_AST_SOURCES
+};
+
+struct hakios_ipi_counters {
+	uint32_t sent[HAKIOS_IPI_KINDS];
+	uint32_t ast[HAKIOS_AST_SOURCES];
+	uint32_t ast_pending;
+};
+
 extern bool hakios_idle_trace_enabled;
 void ml_hakios_idle_trace_start(void);
 bool ml_hakios_idle_counters(int cpu, struct hakios_cpu_idle_counters *counters);
-void ml_hakios_ipi_trace_send(int cpu, unsigned int signal, bool deferred);
-void ml_hakios_ipi_trace_totals(uint32_t counts[HAKIOS_IPI_KINDS]);
+void ml_hakios_ipi_trace_send(int cpu, unsigned int signal, bool deferred,
+    enum hakios_ast_source source, bool ast_pending);
+void ml_hakios_ipi_trace_totals(struct hakios_ipi_counters *counts);
 
 #endif
