@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## Lock-screen startup control on thyme (2026-11-29)
+
+- Used guarded kernel `7abc843cda83` and companion `010cdd0ec073`.
+  `autounlock=0` suppressed SpringBoard's fallback and the first
+  scripted unlock and swipe were replaced with a 27.2 s wait. The
+  console confirmed the lock-screen option took effect.
+- At nominal second 43, 11,906 ordinary preemptions and 62.3 °C
+  reproduced the late burst. Thermal return was 66.6 °C. The HDB
+  observer recorded listener startup and skipped login at the guard.
+- Android boot completed. Logdump SHA-256 matched. Snapshot
+  `logs/soak.fDvBlgSK/kernel-live.5.log` SHA-256
+  `adf247dd250d5a7facfbb4a987e5ac96fa53b00047a9233c1853dc572aed08ab`.
+
 ## First-quantum same-kernel control on thyme (2026-11-29)
 
 - Used the same kernel and companion with `sched_equal_quantum=0`.

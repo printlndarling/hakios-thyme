@@ -50,6 +50,7 @@ class SoakTest(unittest.TestCase):
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
+            SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
         )
         self.env.pop("XL_FOLLOW", None)
         self.env.pop("XL_FOLLOW_KEEP", None)
@@ -134,6 +135,10 @@ case "$1" in
         for arg in $profile_args; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
+        case " $XL_CMDLINE :$TEST_DISABLE_AUTO_UNLOCK" in
+            *" autounlock=0 "*":1") ;;
+            *" autounlock="*|*":1") exit 1 ;;
+        esac
         [ "$XL_USB_HANDOFF" = "$TEST_USB_HANDOFF" ] || exit 1
         if [ "$XL_USB_HANDOFF" = 1 ]; then
             exit "$TEST_RUN_EXIT"
@@ -187,6 +192,10 @@ esac
                 result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
                                    SOAK_THERMAL_STOP_C="60", SOAK_POWER_TRACE="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_disable_springboard_auto_unlock(self):
+        result = self.soak(SOAK_DISABLE_AUTO_UNLOCK="1", TEST_DISABLE_AUTO_UNLOCK="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_invalid_power_profile_refused_before_uploading(self):
         result = self.soak(SOAK_POWER_PROFILE="unknown")
@@ -255,6 +264,7 @@ esac
         for overrides in (
             {"TEST_LEVEL": "39"}, {"TEST_PRODUCT": "umi"}, {"XL_ADB_SERIAL": "OTHER"},
             {"SOAK_UIM_READONLY": "all"}, {"SOAK_DSDS_PROBE": "all"},
+            {"SOAK_DISABLE_AUTO_UNLOCK": "no"},
             {"TEST_FASTBOOT": "OTHER fastboot"}, {"SOAK_STEP": "00"}, {"SOAK_USB_HANDOFF": "all"}, {"TEST_PAYLOAD_EXIT": "1"}, {"SOAK_METAL_APPS": "all"},
             {"SOAK_METAL_APPS": "1", "TEST_METAL_BUNDLE": "0"},
         ):

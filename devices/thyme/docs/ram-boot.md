@@ -95,6 +95,11 @@ SOAK_POWER_PROFILE=isolated SOAK_POWER_TRACE=1 SOAK_THERMAL_STOP_C=60 \
   SOAK_UIM_READONLY=1 SOAK_SECS=80 devices/thyme/soak.sh
 ```
 
+For a lock-screen comparison, `SOAK_DISABLE_AUTO_UNLOCK=1` sends
+`autounlock=0` to suppress SpringBoard's development fallback.
+Pair it with a companion that schedules no unlock gesture during the
+measurement window.
+
 Each run saves its upload and run transcripts, the final kernel log and any
 screenshots under a unique `logs/soak.*` directory. A successful run requires
 a normal loader result, the kernel timer-expiry marker, and Android boot

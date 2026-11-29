@@ -149,7 +149,7 @@ remains open until that test passes.
 |---|---|---|
 | Abnormal temperature rise | 🚧 Hardware | The guard stopped the startup heat spike with Gadget and SDX55 startup disabled, across both CPU pairing profiles and with the maximum DDR vote skipped. An 18 s delay before launchd moved the first large remote AST burst and the first sample above 60 °C by 19 nominal governor seconds. Immediate scheduler dispatch produced 96.6% of remote AST sends in one hot interval. A follow-up attributed the dispatch burst to ordinary preemption, with equal-priority timeshare work making up 25.9% in the last interval. An opt-in first-quantum trial recorded 7.1% fewer ordinary preemptions in one early window. Both policies still hit the 60 °C guard. Thermal benefit, measured input power and matched screen-on and locked tests remain open. |
 | Screen-on idle power | ❌ Hardware | Compare stable device input power and temperature slope against stock Android at matched brightness, refresh rate, radio and charging state. |
-| Locked standby | 🚧 Hardware | Stock Android USB-connected Dozing reference collected. Compare with a matched HakiOS locked run and record display blanking, wake sources and idle residency. |
+| Locked standby | 🚧 Hardware | Stock Android USB-connected Dozing reference collected. A guarded HakiOS lock-screen startup reproduced the late thermal spike with automatic unlock suppressed. Stable locked standby, display blanking, wake sources and idle residency are pending. |
 | Deep sleep and wake | ❌ Hardware | Measure application-processor low-power residency and current with USB and active debug channels disconnected. Verify wake, networking and charging afterward. |
 
 [Power validation and evidence](docs/power-validation.md)

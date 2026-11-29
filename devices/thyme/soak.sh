@@ -66,6 +66,11 @@ isolated|equal-quantum)
 *) echo "soak: SOAK_POWER_PROFILE must be daily, isolated, or equal-quantum" >&2; exit 1 ;;
 esac
 export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=$pcie2_test pcie2_bhi=$pcie2_bhi ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=$pcie2_mhi pcie2_nr=0"
+case "${SOAK_DISABLE_AUTO_UNLOCK:-0}" in
+0) ;;
+1) XL_CMDLINE="$XL_CMDLINE autounlock=0" ;;
+*) echo "soak: SOAK_DISABLE_AUTO_UNLOCK must be 0 or 1" >&2; exit 1 ;;
+esac
 case "${SOAK_USB_GADGET:-0}" in
 0) ;;
 1|2) if [ "$XL_USB_HANDOFF" != 1 ]; then

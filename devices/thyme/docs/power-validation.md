@@ -443,3 +443,38 @@ responsiveness are unverified. Both logs showed the SSH listener
 starting near the guard exit. Authenticated telemetry was outside
 this pair. Both boots returned to Android and the logdump checksum
 matched. The mode remains an opt-in test for further validation.
+
+## Lock-screen startup control
+
+The developer companion used in the first-quantum pair posts an
+unlock at about nominal second 35–36 and then performs an up-swipe.
+Its script then joins Wi-Fi, configures DHCP and starts the HDB
+listener. To isolate the lock-screen state, companion `010cdd0ec073`
+replaced the first scripted gesture with `rwtouch wait 27.2` and
+reused the later Wi-Fi and HDB steps. `SOAK_DISABLE_AUTO_UNLOCK=1`
+also suppressed SpringBoard's independent ten-second fallback.
+The delayed gesture scheduled after 165 s was outside the 80 s
+RAM Boot. The console confirmed `autounlock=0` and captured no
+posted unlock or cover-sheet dismissal.
+
+Both boots used kernel `7abc843cda83`, firmware DDR requests,
+`sched_equal_quantum=0` and a 60 °C thermal stop. The lock-screen
+trial started from Android Dozing at 30.7 °C CPU/GPU maximum and
+27.7 °C battery. The previous control began at 30.0 °C and 27.2 °C.
+
+| Nominal governor reading | Prior unlock scene | Locked startup |
+|---|---:|---:|
+| Ordinary preemptions at 43 s | 11,396 | 11,906 |
+| Hottest sample at 43 s | 64.6 °C | 62.3 °C |
+| Thermal guard return | 61.9 °C | 66.6 °C |
+
+The second burst reproduced with the automatic unlock paths
+suppressed. In the locked trace the explicit Wi-Fi join began
+after sample 38 s, and HDB was invoked after sample 42 s.
+The workload at the burst still included SpringBoard,
+`intelligenceplatformd`, `suggestd` and icon services. The
+HDB listener recorded startup. The authenticated probe waited
+until the late comparison window had elapsed and skipped the
+request when the guard returned. Locked steady-state,
+authenticated HDB thermal sampling and input power remain open.
+Android returned with the logdump checksum intact.
