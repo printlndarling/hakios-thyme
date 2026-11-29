@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Sustained-rise guard on thyme (2026-11-29)
+
+- Kernel `a4e36fa8539f` enabled 60 °C absolute, 40 °C battery,
+  and sustained-rise protection. The latter returned to the
+  loader at 56.4 °C on `cpu-1-3` at nominal governor second 11.
+  The final interval recorded 6,327 ordinary preemptions.
+- Android boot completed and the logdump checksum matched. Guard
+  snapshot `logs/soak.fDbImRzx/kernel-live.2.log`, SHA-256
+  `4d02603e9eab8e5f78304d3ff15b25d7dcac1dc33f67632976ab9792b4d25aaa`.
+  Battery cutoff and settled HakiOS power remain open.
+
 ## Stock Android startup and locked standby references on thyme (2026-11-29)
 
 - Dozing remained active for six samples over 57.1 s. CPU/GPU
@@ -23,7 +34,7 @@
 - A host regression covers a 61 °C AOSS reading alongside a
   58 °C CPU reading with a lower passive trip. The build
   `a4e36fa8539f` includes this change and the supplemental guards.
-  Device verification is pending.
+  The later sustained-rise run used this build.
 
 ## Desktop temperature and CPU idle reference on stock thyme (2026-11-29)
 
@@ -55,8 +66,8 @@
   guard for a sustained rapid rise above 55 °C.
 - Host rise-guard fixtures and 16 soak cases passed. WSL produced
   kernel `f24d5d5e167e`. The new supplemental guards are compiled
-  and host-tested. Their device activation and the next guarded
-  return are pending hardware verification.
+  and host-tested. The later sustained-rise run confirmed device
+  activation and a return to Android.
 
 ## Delayed Wi-Fi and HDB startup stage on thyme (2026-11-29)
 

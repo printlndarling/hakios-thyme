@@ -35,8 +35,8 @@ development. Record chip, battery and device-surface evidence
 separately. Use a compatible kernel build and confirm the
 `thermal: supplemental guards` log before counting the battery or rate
 protection as active. The build and host checks cover the logic and
-argument boundaries. Real-device acceptance requires a guarded
-reproduction with the new kernel. Battery and sensor fault paths can
+argument boundaries. The real-device run below confirmed the
+sustained-rise return. Battery and sensor fault paths can
 be exercised through input fixtures without heating the physical
 battery. [Android Thermal HAL guidance](https://source.android.com/docs/core/power/thermal-mitigation).
 
@@ -162,6 +162,40 @@ governor traces use a different clock origin. Keep the 60 °C
 development return while investigating the boot workload and
 collecting matched HakiOS windows. Input power and package-level
 deep sleep still require independent measurement.
+
+## Sustained-rise return on the device
+
+The protected 80-second run used kernel `a4e36fa8539f` and
+companion `9ee09e91bfd4` with the isolated power profile, locked
+startup, XNU USB Gadget disabled, and the optional cold app setup
+omitted. Before switching to RAM Boot, Android was Dozing at
+32.3 °C maximum CPU/GPU, 29.0 °C battery and 100% charge.
+
+The kernel confirmed the 60 °C absolute chip threshold, 40 °C
+battery threshold and sustained-rise guard. From nominal governor
+seconds 9 to 11, the maximum TSENS reading rose from 36.6 to
+43.2 to 56.4 °C. At the final sample, the hottest zone was
+`cpu-1-3`. The same-sensor sustained-rise check returned to the
+loader before the absolute threshold was reached. In that interval
+the scheduler trace counted 6,327 immediate ordinary preemptions
+and the estimated CPU busy time ranged from 62.4% to 100% across
+the seven online CPUs. The console recorded the launchd handoff
+between the nominal seconds 10 and 11 samples.
+
+The loader reported an orderly return. Android boot completed and
+the logdump digest matched. The reported battery guard was active.
+The loader-fed temperature reported 29 °C through nominal second 10
+and 25 °C at the final sample. Its source and freshness still need
+verification for battery cutoff acceptance. The short run provides no
+HakiOS desktop or locked standby baseline.
+
+The final console is `logs/soak.fDbImRzx/kernel.log`, SHA-256
+`6c574ab231d7689d9e6879033f602bfd620cbe1afcf82b8259d25c8e0d076073`.
+The earliest retained guard snapshot is
+`logs/soak.fDbImRzx/kernel-live.2.log`, SHA-256
+`4d02603e9eab8e5f78304d3ff15b25d7dcac1dc33f67632976ab9792b4d25aaa`.
+Starting conditions and the matching partition digest are in
+`out/thyme-boot/thermal-safety-run.Qsxq4r6P/`.
 
 ## Guarded HakiOS tracing
 
