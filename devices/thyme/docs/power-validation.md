@@ -819,6 +819,54 @@ Starting conditions and checksums are in
 The one-argument wrapper is in
 `out/thyme-boot/thermal-sensor-dsp-control.4vljHUuM/`.
 
+### Deferred deallocation queue work
+
+With `power_trace=1`, `powermpsc` reports completed work batches
+from queues registered with XNU's deferred deallocation daemon.
+The report includes the owner thread ID, callback offset within
+`__TEXT`, work item count, and CPU time counted on the worker.
+Resolve the callback with the UUID-matched kernel and debug
+symbols. The report measures completed batches from up to 12
+registered queues, and time can be attributed to a later window
+when a batch crosses a sample boundary. The scheduler's candidate
+count remains an independent measure of those threads becoming
+runnable.
+
+Kernel `7317d638c96c` ran with companion `9ee09e91bfd4`, a
+45-second guarded scene, `slpi=0` and the 12-second ADSP hold.
+Android Dozing started at 30.0 °C maximum CPU/GPU and 27.0 °C
+battery. This is a queue attribution run with its own starting
+conditions.
+
+The trace tied TID 105 to the deferred deallocation daemon. At
+nominal second 14 it was the candidate in 984 of 7,945 immediate
+ordinary preemptions. Its completed child batches in that window
+were:
+
+| Callback | Items | Measured worker CPU time |
+|---|---:|---:|
+| `turnstile_deallocate_queue_invoke` | 1,295 | 1.052 ms |
+| `thread_terminate_queue_invoke` | 27 | 3.031 ms |
+| `smr_deallocate_queue_invoke` | 19 | 0.166 ms |
+
+The three completed batches total 4.249 ms of worker CPU time.
+These figures separate the high rate of candidate events and
+turnstile items from the time spent processing the recorded
+batches. They exclude interrupt, dispatch and uncompleted-batch
+cost. The earlier nominal second 11 sample recorded 22.230 ms
+in the thread termination batches, so the activity varied by
+phase. Total boot thermal attribution remains open.
+
+The guard fired at 55.3 °C. Android boot and logdump digest
+comparison passed. WSL kernel build and 17 mocked soak cases
+passed. The matched kernel and DWARF UUID is
+`1B7D9120-B228-3D4B-A516-8BCB11665430`. Callback evidence is
+`out/thyme-boot/startup-mpsc-work.f3nIn2du/mpsc-work-report.txt`.
+The console is `logs/soak.FDI1WIzj/kernel.log`, SHA-256
+`dd4d8848d6d5b448d38e363d66f66240d70da036af6678f2f572db4c14415ff0`.
+Starting conditions and checksums are in
+`out/thyme-boot/startup-mpsc-work-run.UDUKsxLV/`.
+
 ### Same-kernel trial without the log migration helper
 
 The trial used kernel `4ac79d1a769e` and the same 45-second

@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Deferred deallocation workload during thyme startup (2026-11-29)
+
+- Kernel `7317d638c96c` identified TID 105 as the deferred
+  deallocation daemon. At nominal second 14 it accounted for
+  984 immediate ordinary preemption candidates. Its completed
+  child batches used 4.249 ms of worker CPU time, including
+  1,295 turnstile items in 1.052 ms.
+- The rise guard fired at 55.3 °C. Android boot and the logdump
+  digest comparison passed. Console `logs/soak.FDI1WIzj/kernel.log`,
+  SHA-256
+  `dd4d8848d6d5b448d38e363d66f66240d70da036af6678f2f572db4c14415ff0`.
+
 ## Guarded early boot with both DSPs inactive on thyme (2026-11-29)
 
 - Kernel `67625a2c7e8b` used the ADSP hold together with

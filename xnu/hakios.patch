@@ -4184,3 +4184,150 @@ index 3ebc295117a3..de101eafc83b 100755
  def find_non_ascii(s):
      for c in s:
          if ord(c) >= 0x80: return True
+diff --git a/osfmk/kern/mpsc_queue.c b/osfmk/kern/mpsc_queue.c
+index 6c0813f..e61cc2e 100644
+--- a/osfmk/kern/mpsc_queue.c
++++ b/osfmk/kern/mpsc_queue.c
+@@ -31,6 +31,12 @@
+ #include <kern/mpsc_queue.h>
+ #include <kern/queue.h>
+ #include <kern/thread.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#include <arm/machine_routines.h>
++#include <kern/recount.h>
++#include <mach/vm_param.h>
++#endif
+ 
+ #pragma mark Validaation panics for queues in general
+ 
+@@ -133,6 +139,70 @@ mpsc_queue_batch_next(mpsc_queue_chain_t cur, mpsc_queue_chain_t tail)
+ 
+ static void _mpsc_daemon_queue_drain(mpsc_daemon_queue_t, thread_t);
+ static void _mpsc_daemon_queue_enqueue(mpsc_daemon_queue_t, mpsc_queue_chain_t);
++static struct mpsc_daemon_queue thread_deferred_deallocation_queue;
++
++#if defined(__arm64__)
++struct hakios_mpsc_slot {
++	mpsc_daemon_queue_t queue;
++	struct hakios_mpsc_counters totals;
++};
++
++static struct hakios_mpsc_slot mpsc_trace[HAKIOS_MPSC_TRACE_QUEUES];
++static unsigned int mpsc_trace_registered;
++
++static void
++mpsc_trace_register(mpsc_daemon_queue_t dq, mpsc_daemon_invoke_fn_t invoke)
++{
++	unsigned int slot = os_atomic_inc_orig(&mpsc_trace_registered, relaxed);
++	if (slot >= HAKIOS_MPSC_TRACE_QUEUES) {
++		return;
++	}
++	vm_offset_t addr = (vm_offset_t)VM_KERNEL_STRIP_PTR((uintptr_t)invoke);
++	if (addr >= vm_kernel_stext && addr < vm_kernel_etext) {
++		mpsc_trace[slot].totals.invoke_offset = (uint32_t)(addr - vm_kernel_stext);
++	}
++	os_atomic_store(&mpsc_trace[slot].queue, dq, release);
++}
++
++static struct hakios_mpsc_slot *
++mpsc_trace_slot(mpsc_daemon_queue_t dq)
++{
++	if (dq->mpd_kind != MPSC_QUEUE_KIND_NESTED ||
++	    dq->mpd_target != &thread_deferred_deallocation_queue) {
++		return NULL;
++	}
++	for (unsigned int slot = 0; slot < HAKIOS_MPSC_TRACE_QUEUES; slot++) {
++		if (os_atomic_load(&mpsc_trace[slot].queue, acquire) == dq) {
++			return &mpsc_trace[slot];
++		}
++	}
++	return NULL;
++}
++
++static uint64_t
++mpsc_trace_run_time(void)
++{
++	boolean_t interrupts = ml_set_interrupts_enabled(FALSE);
++	uint64_t time = recount_current_thread_time_mach();
++	ml_set_interrupts_enabled(interrupts);
++	return time;
++}
++
++uint64_t
++ml_hakios_mpsc_trace_totals(struct hakios_mpsc_counters queues[HAKIOS_MPSC_TRACE_QUEUES])
++{
++	for (unsigned int slot = 0; slot < HAKIOS_MPSC_TRACE_QUEUES; slot++) {
++		struct hakios_mpsc_slot *entry = &mpsc_trace[slot];
++		queues[slot] = (struct hakios_mpsc_counters){ 0 };
++		if (os_atomic_load(&entry->queue, acquire) != NULL) {
++			queues[slot].invoke_offset = entry->totals.invoke_offset;
++			queues[slot].items = os_atomic_load(&entry->totals.items, relaxed);
++			queues[slot].cpu_ticks = os_atomic_load(&entry->totals.cpu_ticks, relaxed);
++		}
++	}
++	return thread_tid(thread_deferred_deallocation_queue.mpd_thread);
++}
++#endif
+ 
+ /* thread based queues */
+ 
+@@ -305,17 +375,41 @@ again:
+ 
+ 	os_atomic_dependency_t dep = os_atomic_make_dependency((uintptr_t)st);
+ 	if ((head = mpsc_queue_dequeue_batch(&dq->mpd_queue, &tail, dep))) {
++#if defined(__arm64__)
++		struct hakios_mpsc_slot *trace = NULL;
++		uint64_t started = 0, items = 0;
++		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++			trace = mpsc_trace_slot(dq);
++			if (trace != NULL) {
++				started = mpsc_trace_run_time();
++			}
++		}
++#endif
+ 		do {
+ 			mpsc_queue_batch_foreach_safe(cur, head, tail) {
+ 				os_atomic_store(&cur->mpqc_next,
+ 				    MPSC_QUEUE_NOTQUEUED_MARKER, relaxed);
+ 				invoke(cur, dq);
++#if defined(__arm64__)
++				if (trace != NULL) {
++					items++;
++				}
++#endif
+ 			}
+ 		} while ((head = mpsc_queue_dequeue_batch(&dq->mpd_queue, &tail, dep)));
+ 
+ 		if (dq->mpd_options & MPSC_QUEUE_OPTION_BATCH) {
+ 			invoke(MPSC_QUEUE_BATCH_END, dq);
+ 		}
++#if defined(__arm64__)
++		if (trace != NULL) {
++			uint64_t finished = mpsc_trace_run_time();
++			os_atomic_add(&trace->totals.items, items, relaxed);
++			if (finished >= started) {
++				os_atomic_add(&trace->totals.cpu_ticks, finished - started, relaxed);
++			}
++		}
++#endif
+ 	}
+ 
+ 	if (self) {
+@@ -473,8 +567,6 @@ mpsc_daemon_queue_cancel_and_wait(mpsc_daemon_queue_t dq)
+ 
+ #pragma mark deferred deallocation daemon
+ 
+-static struct mpsc_daemon_queue thread_deferred_deallocation_queue;
+-
+ void
+ thread_deallocate_daemon_init(void)
+ {
+@@ -495,4 +587,7 @@ thread_deallocate_daemon_register_queue(mpsc_daemon_queue_t dq,
+ {
+ 	mpsc_daemon_queue_init_with_target(dq, invoke,
+ 	    &thread_deferred_deallocation_queue, MPSC_DAEMON_INIT_NONE);
++#if defined(__arm64__)
++	mpsc_trace_register(dq, invoke);
++#endif
+ }

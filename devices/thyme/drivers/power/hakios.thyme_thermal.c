@@ -362,6 +362,25 @@ trace_sched_kernel_threads(uint64_t governor_ms)
 	}
 }
 
+static void
+trace_mpsc_work(uint64_t governor_ms)
+{
+	static struct hakios_mpsc_counters before[HAKIOS_MPSC_TRACE_QUEUES];
+	struct hakios_mpsc_counters now[HAKIOS_MPSC_TRACE_QUEUES];
+	uint64_t tid = ml_hakios_mpsc_trace_totals(now);
+
+	for (unsigned int i = 0; i < HAKIOS_MPSC_TRACE_QUEUES; i++) {
+		uint64_t items = now[i].items - before[i].items;
+		uint64_t cpu_ns;
+		absolutetime_to_nanoseconds(now[i].cpu_ticks - before[i].cpu_ticks, &cpu_ns);
+		if (governor_ms != 0 && (items != 0 || cpu_ns != 0)) {
+			tell("powermpsc: governor_ms=%llu tid=%llu invoke_offset=%#x items=%llu cpu_us=%llu\n",
+			    governor_ms, tid, now[i].invoke_offset, items, cpu_ns / NSEC_PER_USEC);
+		}
+		before[i] = now[i];
+	}
+}
+
 /* Debug sampling starts before userland and uses the existing governor tick. */
 static void
 trace_power(uint64_t ticks, int battery)
@@ -491,6 +510,7 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			trace_sched_ipi(ticks * THERMAL_TICK_MS);
 			trace_sched_tasks(ticks * THERMAL_TICK_MS);
 			trace_sched_kernel_threads(ticks * THERMAL_TICK_MS);
+			trace_mpsc_work(ticks * THERMAL_TICK_MS);
 		}
 
 		if ((flags & THERMAL_CAPS_CHANGED) && thermal_caps_on) {
