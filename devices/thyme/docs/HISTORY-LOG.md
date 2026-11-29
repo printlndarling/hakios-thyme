@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Same-kernel audio DSP startup control on thyme (2026-11-29)
+
+- Kernel `67625a2c7e8b` ran with the same companion and guards
+  and no startup hold. Immediate ordinary preemptions at nominal
+  seconds 11–12 totaled 7,166 versus 3,823 with the hold.
+  Maximum sampled temperature in those two windows was 53.7 °C
+  versus 54.1 °C. Both runs still hit the sustained-rise guard.
+- The control triggered at 58.8 °C. Android boot and logdump
+  checksum comparison passed. Console
+  `logs/soak.phuPh4As/kernel.log`, SHA-256
+  `c47477f04ea34e8850c73dabe82069b4d82e6d35945908f62e2843833a7ce9eb`.
+
 ## Audio DSP startup offset on thyme (2026-11-29)
 
 - Kernel `67625a2c7e8b` held audio DSP startup for 12 s while

@@ -750,9 +750,8 @@ before firmware bring-up. The same sample had about 44% fewer
 preemptions. Rapid heating persisted and the guard fired at
 56.4 °C between nominal seconds 13 and 14. The reference
 fired at 60.7 °C after nominal second 15. This pair samples
-different points in a transient startup workload. Repeat using
-the same kernel with and without the option before quantifying
-a sustained thermal benefit.
+different points in a transient startup workload. The paired
+comparison below holds the kernel image fixed.
 
 The worker entered handoff 1.419 s after the trigger. Android
 boot and logdump digest comparison passed. The kernel build and
@@ -761,6 +760,33 @@ boot and logdump digest comparison passed. The kernel build and
 `bdb474bf5e11d7ff6856a47fa02c5937eae702603d7d4278a56cc19e993ec861`.
 Starting measurements and checksums are in
 `out/thyme-boot/thermal-adsp-delay-run.Bx10Hmp3/`.
+
+A follow-up with delay 0 repeated the same kernel `67625a2c7e8b`,
+companion, loader, 45-second timer and thermal profile. Its
+Android starting conditions were 33.8 °C maximum CPU/GPU and
+30.5 °C battery.
+
+| Observation | Same kernel, no hold | Same kernel, 12-second hold |
+|---|---:|---:|
+| Immediate ordinary preemptions in nominal seconds 11–12 combined | 7,166 | 3,823 |
+| PID 0 candidates in those two windows | 1,884 | 1,055 |
+| Highest sampled TSENS at nominal seconds 11–12 | 53.7 °C | 54.1 °C |
+| First `cputop` aggregate | 417% | 389% |
+| Sustained-rise trigger | 58.8 °C | 56.4 °C |
+
+Holding ADSP reduced ordinary preemptions in this early pair of
+windows by 46.7%. The maximum sampled chip temperatures in the
+same window were close. Both profiles triggered the sustained-rise
+guard during startup. This single pair supports a contribution to
+early scheduler activity and leaves sustained thermal benefit
+unverified. The earlier reference comparison remains above.
+
+Normal ADSP startup reached the handoff call 29.561 s after the
+trigger. Android boot and logdump digest comparison passed.
+Console `logs/soak.phuPh4As/kernel.log`, SHA-256
+`c47477f04ea34e8850c73dabe82069b4d82e6d35945908f62e2843833a7ce9eb`.
+Starting conditions and checksums are in
+`out/thyme-boot/thermal-adsp-immediate-run.XGuQG0jQ/`.
 
 ### Same-kernel trial without the log migration helper
 
