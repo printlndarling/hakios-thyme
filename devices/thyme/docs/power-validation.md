@@ -7,6 +7,77 @@ early reboot. Android boot completed. This reading does not identify
 the sensor group, the casing temperature, or the amount of power
 consumed by the device.
 
+## Steady-state investigation
+
+The user-reported symptom is sustained warmth after the system becomes
+usable. A real-device stock Android cold boot recorded a 78.3 °C
+chip peak before recovering to 36.2 °C. A guarded HakiOS startup
+that ends before the desktop settles establishes an early thermal
+trajectory and a protection result. Desktop temperature slope,
+locked standby, and input power are separate measurements.
+
+The retained controls reproduced rapid startup heating with the USB
+Gadget and SDX55 startup skipped, with both DSPs held out of early
+startup, and in separate runs with both radio drivers or Adreno
+bring-up disabled. Delaying launchd moved the workload burst. The
+turnstile and console changes reduced specific kinds of work without
+a measured steady-state power benefit. Use the existing evidence
+when evaluating these hypotheses.
+
+### Telemetry audit
+
+| Signal | Meaning and validation |
+|---|---|
+| TSENS and battery | Thyme reads valid signed TSENS samples in tenths of a degree. Record named CPU and GPU zones when comparing with stock, plus the hottest available zone and the sensor that tripped the rate guard. These can differ. Save battery temperature, its source, and a consistent case or ambient reading when available. Battery telemetry can be retained or rounded by its provider. |
+| Clock and guard | `governor_ms` is the loop count times the nominal 250 ms cadence. Scheduling and work in the loop can extend it. The rise guard compares windows on a device monotonic clock. The absolute guard uses eight qualifying samples. Use device monotonic acquisition times for interval calculations, and align operating-system phases by observable milestones. |
+| CPU time and idle | XNU recount supplies scheduler-accounted active and idle time. The Mach processor API exposes its cumulative per-processor tick totals. Either view tracks scheduler idle. Platform power-domain residency needs separate evidence. Existing `cputop` per-process percentages use task CPU-time deltas, with 100% representing one core. Short-lived processes can exit between reads. |
+| GPU and peripherals | A requested EPSS row or the Adreno frequency report indicates a frequency setting. Capture GPU activity or residency and active peripheral sessions separately when their counters are available. The existing WFI entry counters count entries. |
+| Electrical power | Battery voltage and net battery current describe the battery. A USB input meter with voltage and current logging is the decision metric for connected whole-device input power. Record cable, charger, charge state, and measurement point on both systems. Record input power as unavailable when the meter is absent. |
+| Observer cost | `power_trace=1` adds scheduler instrumentation and periodic log formatting. The process profiler also queries live tasks on each interval. Use sparse endpoint snapshots for the steady-state run. Quantify overhead with matched quiet intervals with endpoint-only collection and with the planned sampling cadence, using the meter when available. |
+
+The one-shot HDB snapshot uses Mach CPU accounting and read-only
+sysctls. It brackets acquisition with device monotonic timestamps,
+then emits the results. The bracket measures counter acquisition
+on the device. SSH setup, process launch and stdout transport add
+separate cost. Refer to [the HDB snapshot format](debug.md#on-demand-power-snapshot).
+
+### Staged startup and acceptance
+
+1. Prepare a RAM-only scene that starts the existing authenticated
+   HDB service when its LAN interface is ready. The current SSH
+   scene waits 25 seconds before its development unlock action and
+   runs network setup afterward. The staged scene should establish
+   readiness without relying on that development UI sequence.
+   Test HDB readiness independently from the desktop. Keep the standard 60 °C chip,
+   40 °C battery and sustained-rise protection, watchdog, charge
+   protection and timed return active.
+2. Evaluate a scene that separates HakiOS-owned optional startup
+   work from the desktop and essential platform services. Pace
+   optional work from explicit readiness or idle milestones. Verify
+   that deferred features become available before counting a usable
+   desktop. Preserve stock platform executables, launch validation and
+   required service registrations. Reuse normal CPU and device policy.
+3. In a successful boot confirm SpringBoard is usable, then start a
+   quiet desktop interval after at least one minute without input.
+   Take matching boundary snapshots and meter readings. Match the
+   stock launcher reference for brightness, refresh rate, radio/SIM
+   state, USB charging and ambient conditions. Capture process CPU
+   time and thread activity over the same interval if the workload
+   needs attribution.
+4. Measure locked standby separately. Confirm screen blanking, then
+   let the device sit with active debugging disconnected. Use
+   boundary checks and independent meter and residency evidence.
+   Extend successful configurations to repeated everyday sessions
+   and long-duration stability checks.
+
+Record achieved milestones, temperature slope, CPU time, idle
+residency, and measured input power per phase. A guarded exit or a
+missing desktop marker yields a startup-only record. Close a branch
+after three consecutive experiments without a new actionable
+conclusion and re-evaluate the hypothesis. Prefer measurable CPU
+time, residency or electrical power over scheduler event counts
+when selecting follow-up changes.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

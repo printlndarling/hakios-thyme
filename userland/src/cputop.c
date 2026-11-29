@@ -9,12 +9,15 @@
  * with all the time it has had.
  *
  *   usage: cputop [SECONDS [LOOKS]]     every SECONDS (default 5), LOOKS times (default: until the run ends)
+ *          cputop --snapshot           one system accounting and power snapshot from HDB
  */
+#include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 /* libproc's, which the iPhoneOS SDK does not declare (XNU's bsd/sys/proc_info.h, libsyscall/wrappers/libproc) */
@@ -81,9 +84,86 @@ time_before(int pid, int *found)
 	return 0;
 }
 
+static unsigned long long
+monotonic_ns(mach_timebase_info_data_t timebase)
+{
+	return (unsigned long long)((__uint128_t)mach_absolute_time() * timebase.numer / timebase.denom);
+}
+
+static int
+power_snapshot(void)
+{
+	static const char *const metrics[] = {
+		"kern.hakios.thermal_running",
+		"kern.hakios.thermal_hottest",
+		"kern.hakios.battery_temperature_c",
+		"kern.hakios.battery_from_dsp",
+		"kern.hakios.battery_soc",
+		"kern.hakios.battery_voltage_mv",
+		"kern.hakios.battery_current_ma",
+		"kern.hakios.battery_charger_present",
+		"kern.hakios.battery_charging",
+		"kern.hakios.gpu_freq_mhz",
+		"kern.hakios.gpu_dvfs_switches",
+	};
+	struct {
+		int value;
+		int available;
+	} readings[sizeof(metrics) / sizeof(metrics[0])];
+	mach_timebase_info_data_t timebase;
+	if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.denom == 0) {
+		fprintf(stderr, "cputop: Mach clock timebase unavailable\n");
+		return 1;
+	}
+
+	mach_port_t host = mach_host_self();
+	processor_info_array_t info = NULL;
+	mach_msg_type_number_t count = 0;
+	natural_t cpus = 0;
+	const unsigned long long started_ns = monotonic_ns(timebase);
+	const kern_return_t result = host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &cpus, &info, &count);
+	(void)mach_port_deallocate(mach_task_self(), host);
+	const int cpu_available = result == KERN_SUCCESS && cpus > 0 && info &&
+	    count / CPU_STATE_MAX == cpus && count % CPU_STATE_MAX == 0;
+
+	for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); i++) {
+		size_t size = sizeof(readings[i].value);
+		readings[i].available = sysctlbyname(metrics[i], &readings[i].value, &size, NULL, 0) == 0 &&
+		    size == sizeof(readings[i].value);
+	}
+	const unsigned long long completed_ns = monotonic_ns(timebase);
+
+	printf("power_snapshot 1 %llu %llu\n", started_ns, completed_ns);
+	if (cpu_available) {
+		for (natural_t i = 0; i < cpus; i++) {
+			const integer_t *cpu = info + i * CPU_STATE_MAX;
+			printf("cpu_ticks %u %u %u %u %u\n", i,
+			    (uint32_t)cpu[CPU_STATE_USER], (uint32_t)cpu[CPU_STATE_SYSTEM],
+			    (uint32_t)cpu[CPU_STATE_IDLE], (uint32_t)cpu[CPU_STATE_NICE]);
+		}
+	} else {
+		printf("cpu_ticks unavailable\n");
+	}
+	if (result == KERN_SUCCESS && info && count > 0) {
+		(void)vm_deallocate(mach_task_self(), (vm_address_t)info, (vm_size_t)count * sizeof(*info));
+	}
+	for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); i++) {
+		if (readings[i].available) {
+			printf("sysctl %s %d\n", metrics[i], readings[i].value);
+		} else {
+			printf("sysctl %s unavailable\n", metrics[i]);
+		}
+	}
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
+	if (argc == 2 && strcmp(argv[1], "--snapshot") == 0) {
+		return power_snapshot();
+	}
+
 	unsigned seconds = argc > 1 ? (unsigned)atoi(argv[1]) : 5, looks = argc > 2 ? (unsigned)atoi(argv[2]) : 0;
 	static int pids[MAX_PROCS];
 	static struct share shares[MAX_PROCS];

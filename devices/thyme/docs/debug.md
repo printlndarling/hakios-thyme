@@ -40,6 +40,38 @@ its host pin, use the same absolute directory with `hdb.py --state`
 and the build's `HDB_STATE`. The RAM Boot timeout and shutdown guards
 remain in force during SSH sessions.
 
+## On-demand power snapshot
+
+Build the development companion with the current `cputop` from
+`userland/src/cputop.c`. After the pinned HDB client authenticates,
+save a snapshot from the desktop or lock-screen boundary.
+
+```sh
+python3 tools/hdb.py --host PHONE_LAN_IP shell /redwood/bin/cputop --snapshot > power-start.txt
+# Take the end snapshot after the quiet measurement interval.
+python3 tools/hdb.py --host PHONE_LAN_IP shell /redwood/bin/cputop --snapshot > power-end.txt
+```
+
+The versioned `power_snapshot` row records the beginning and end
+of the local measurement in Mach absolute nanoseconds. Compare
+delays and deltas within the same boot. Each `cpu_ticks` row
+contains the processor index in Mach's list followed by cumulative
+32-bit user, system, idle, and nice ticks. Compute per-state
+unsigned deltas between snapshots with the same CPU list. The idle
+fraction is idle ticks divided by the sum of the state deltas.
+These are scheduler-accounted CPU states. Deep-idle residency and
+metered input power have separate evidence.
+
+The `sysctl` rows preserve raw read-only values and report
+unavailable metrics explicitly. The hottest chip reading is in
+tenths of a degree Celsius. Battery temperature is in whole
+degrees, with -273 indicating an unknown reading. A missing
+TSENS result is -32768. GPU frequency is in MHz. Battery current
+is the net battery current. Read the full `kern.hakios.thermal`
+table once at each boundary when named zone readings are needed.
+Use the process sampler separately to investigate the busiest
+tasks. See [the measurement plan](power-validation.md#steady-state-investigation).
+
 ## Windows-native OpenSSH
 
 Generate a separate client key with Windows OpenSSH in your Windows

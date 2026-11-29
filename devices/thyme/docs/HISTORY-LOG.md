@@ -1,5 +1,25 @@
 ## Chronological Verification Logs & Evidence
 
+## Steady-state power investigation reset on thyme (2026-11-30)
+
+- A scheduled-execution scene substituted an ad-hoc waiting helper
+  for three platform job executables. Launchd rejected the
+  helper for locationd and stopped with a userspace panic.
+  This attempt supplies launch validation evidence. Android boot
+  and the logdump digest comparison passed. Console
+  `logs/soak.op178Vln/kernel.log`, SHA-256
+  `2127d1a86c596e48e94d13ae516b12c9db7f9782d4ab6378615efbd3a57ec704`.
+- The already-started stock-priority control returned at the
+  sustained-rise guard. The tripping CPU sensor read 56.4 °C
+  while the highest chip sensor read 57.2 °C. Android and the
+  logdump digest comparison passed. The priority variant was
+  shelved. Console `logs/soak.kjQYYxN4/kernel.log`, SHA-256
+  `171753b52a52be7fa30d33decced03003625897fc7cd9e25e47bf5695a5c88a0`.
+- The power plan now separates startup, settled desktop, locked
+  standby, and long-duration acceptance. The on-demand HDB
+  snapshot built for arm64. Live use needs a successful guarded
+  desktop window.
+
 ## Console log mirror batching on thyme (2026-11-29)
 
 - Kernel `43f73c473889` mirrored each terminal output block with
