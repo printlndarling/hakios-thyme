@@ -1,5 +1,12 @@
 ## Chronological Verification Logs & Evidence
 
+## Installed Edition on native UFS in QEMU (2026-12-01)
+
+The same virtual UFS disk supplied the APFS root, both cryptexes and
+HFSX data. After a forced stop, the second boot replayed the journal,
+verified the persisted files and started SpringBoard.
+See the [storage record](storage-layout.md#installed-edition-on-native-ufs).
+
 ## Staged EPSS startup release on Mi 10S (2026-11-30)
 
 With the same RAM archive scene, the 60 s ceiling released one

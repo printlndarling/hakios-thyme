@@ -98,3 +98,14 @@ guest refused a write into the system prefix, committed one 4 KiB native
 write, and read it back after a forced VM stop. The virtual disk delta
 was exactly LBA 2107909. The writer and recovery console hashes begin
 `4c1c9bea7e53` and `72313bea79e2`. Physical native writes remain pending.
+
+## Installed Edition on native UFS
+
+Two QEMU boots used one virtual UFS LUN. The APFS root and both cryptexes
+came from `darwin`. The normal init mounted journaled HFSX on
+`/private/var` from `/dev/ufs_darwin_data`. After `F_FULLFSYNC` and
+SIGKILL, the second boot replayed the journal, matched 1 MiB of file data,
+owner, mode, xattr and SQLite database/WAL bytes, then started SpringBoard.
+Host SQLite integrity and WAL recovery checks passed. All 14 modified
+virtual disk extents were within the HFSX range. Console hash
+prefixes are `cfd7e1e7a67b` and `85d6816cfda3`.
