@@ -1355,7 +1355,7 @@ ufshc_probe(const struct ufshc_loader *loader, bool only)
 		    uefi_upiu[25]);
 	}
 	if (no != NULL) {
-		hc_say("ufs: native: not used: %s; the storage is read through the loader\n", no);
+		hc_say("ufs: native: not used: %s\n", no);
 		return false;
 	}
 	if (only) {

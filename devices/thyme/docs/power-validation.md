@@ -2331,4 +2331,13 @@ vectors. QEMU returned the ESR and entry address for an injected undefined
 instruction (`d11db00dfa53`). Eight-core direct and seven-core watched
 boots both returned on their timers in QEMU. `xl` now requires a valid
 fastboot product reply before attempting automatic recovery. The fixed
-checkpoint and final CPU0 handoff still need verification on thyme.
+checkpoint 10 returned on thyme with the original RAM loader
+(`6c7c6d51e74e`). Android started again and logdump matched.
+
+A later full RAM probe with a first version of native-only UFS still lost
+USB. Android recovered after a manual restart with the same logdump hash.
+QEMU verified all eight processors with the [native UFS handoff](storage-layout.md#native-ufs-without-a-loader-watcher).
+The complete direct path remains experimental on thyme.
+The seven-core regression returned on schedule after 45 s with 220 native
+reads and zero errors. Android booted and logdump matched
+(`9ba13c9645b8`).

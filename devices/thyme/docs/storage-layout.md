@@ -80,3 +80,21 @@ remain pending. See the [installation verification record](../../../docs/install
 
 - **RAM Edition**: `/private/var` is `ramfs` (zero UFS writes); with `var_store=1`, `init` restores `/redwood/share/var.store` if present, and `var_store save FILE` exports live state. The export replaces an existing archive after the new file is synced.
 - **Installed Edition**: `/private/var` uses the `darwin` UFS partition (journaled HFS+ at block `2042368` or `var_store` slots at block `2097152` with `ufs_write=1`), preserving all user-data directories.
+
+## Native UFS without a loader watcher
+
+When XNU runs on the loader's CPU, the loader takes a GPT header snapshot
+for each UFS unit just before handoff. XNU matches those headers to its
+own reads before using the native transfer list. Missing snapshots or
+native I/O errors fail without queuing requests to an unserviced mailbox.
+Writes still require both matching GPT copies and the verified `darwin`
+data range.
+
+On QEMU's PCI UFS model, the isolated U-Boot fixture disabled the block
+cache and placed its command descriptor in the same page as the request
+list, matching the handoff guard. Eight cores came online. XNU mapped
+LUN 0 and restored the firmware transfer list at timed return. A separate
+guest refused a write into the system prefix, committed one 4 KiB native
+write, and read it back after a forced VM stop. The virtual disk delta
+was exactly LBA 2107909. The writer and recovery console hashes begin
+`4c1c9bea7e53` and `72313bea79e2`. Physical native writes remain pending.

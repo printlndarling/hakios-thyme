@@ -74,6 +74,7 @@ extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);   /* osfmk/arm
 #define BLOCK_OP_WRITE_FAST 2u                         /* written only: the data volume's (the loader, BLOCK_OP_WRITE_FAST) */
 #define BLOCK_OP_FLUSH     3u
 #define BLOCK_CAN_FAST     1u
+#define BLOCK_NO_MAILBOX   1u                          /* kernel runs on the loader's CPU */
 
 /*
  * Where a write may go, and nowhere else: darwin, the port's own 20 GiB at the end of logical
@@ -112,6 +113,8 @@ struct loader_block {
 	uint32_t write_part_plus_one;
 	uint32_t write_caps;                   /* BLOCK_CAN_FAST; zero from a loader that has only BLOCK_OP_WRITE */
 	uint64_t write_first;
+	uint32_t flags;
+	uint32_t unit_gpt_mask;            /* GPT blocks captured in the buffer, indexed by unit */
 	struct {
 		volatile uint32_t request;
 		uint32_t part;
@@ -154,7 +157,7 @@ static uint8_t *ufs_buffer;             /* the loader's data buffer: filled by i
 static uint32_t ufs_buffer_size, ufs_parts, ufs_seq;
 static uint32_t ufs_bsize[BLOCK_MAX_PARTS];   /* the block size each device is counted in (spec_open sets 512) */
 static int ufs_bmajor = -1, ufs_cmajor = -1;
-static bool ufs_ready, ufs_dead;
+static bool ufs_ready, ufs_dead, ufs_native_only;
 static uint64_t ufs_requests, ufs_errors, ufs_bytes, ufs_wait_us;
 static uint64_t ufs_copy_us;                    /* copying out of the loader's buffer */
 static uint64_t ufs_small, ufs_medium, ufs_large; /* requests of <= 4 KB, <= 64 KB, more */
@@ -329,6 +332,9 @@ ufs_request(uint32_t op, uint32_t part, uint64_t lba, uint64_t count, uint8_t *d
 	uint32_t seq = ++ufs_seq;
 	int64_t status;
 
+	if (ufs_native_only) {
+		return ENXIO;
+	}
 	if (ufs_dead) {
 		return EIO;
 	}
@@ -479,6 +485,9 @@ ufs_read_mailbox(uint32_t part, uint64_t offset, uint8_t *dst, uint64_t len)
 	static uint8_t *bounce;
 	int error = 0;
 
+	if (ufs_native_only) {
+		return ENXIO;
+	}
 	lck_mtx_lock(&ufs_lock);
 	/*
 	 * Allocated under the lock: two first readers at once would both allocate (one 4 MB leak),
@@ -578,8 +587,8 @@ ufs_read(uint32_t part, uint64_t offset, uint8_t *dst, uint64_t len)
 	if (ufs_native_on && ufs_lun[part] != 0xff) {
 		int error = ufs_read_native(part, offset, dst, len);
 
-		if (error == 0 || ufs_native_write_active) {
-			/* Native-write boots keep controller ownership until shutdown. */
+		if (error == 0 || ufs_native_write_active || ufs_native_only) {
+			/* Native-only and native-write boots keep ownership until shutdown. */
 			return error;
 		}
 		if (ufs_write_busy) {
@@ -1361,12 +1370,32 @@ hakios_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint6
 	return ufs_read(part, offset, dst, len);
 }
 
+static int
+ufs_read_gpt_reference(uint32_t part, uint8_t *header)
+{
+	uint16_t unit = ufs_page->part[part].unit;
+
+	if (ufs_page->part[part].block_size != UFS_GPT_BLOCK_SIZE) {
+		return EINVAL;
+	}
+	if (!ufs_native_only) {
+		return ufs_read_mailbox(part, UFS_GPT_BLOCK_SIZE, header, UFS_GPT_BLOCK_SIZE);
+	}
+	if (unit >= BLOCK_MAX_UNITS || (ufs_page->unit_gpt_mask & (1u << unit)) == 0 ||
+	    (unit + 1) * UFS_GPT_BLOCK_SIZE > ufs_buffer_size) {
+		return ENXIO;
+	}
+	memcpy(header, ufs_buffer + unit * UFS_GPT_BLOCK_SIZE, UFS_GPT_BLOCK_SIZE);
+	return 0;
+}
+
 /*
  * Which logical unit each unit the loader lists is (their device paths do not say): unit k is
  * taken to be LUN k (ordinary logical units only: never a well-known one), and it is so only if
  * block 1 (the GPT header, with the unit's own GUID in it) read through the loader
- * is the same as block 1 of that LUN read here; no other LUN is read. The loader's reads are made
- * first, with UEFI's list in; then this kernel's list goes in (with its proof) and stays in.
+ * is the same as block 1 of that LUN read here; no other LUN is read. When the loader yields its
+ * CPU, its GPT snapshots are already in the shared buffer. This kernel puts in its own list only
+ * after it has gathered the headers for all selected units.
  */
 static bool
 ufs_native_map(bool all_units)
@@ -1385,8 +1414,9 @@ ufs_native_map(bool all_units)
 		if (!all_units && (darwin == BLOCK_MAX_PARTS || ufs_page->part[darwin].unit != e->unit)) {
 			continue;
 		}
-		if (e->block_size != 4096 || ufs_read_mailbox(i, 4096, theirs + n * 4096, 4096) != 0 ||
-		    memcmp(theirs + n * 4096, "EFI PART", 8) != 0) {
+		uint8_t *header = theirs + n * UFS_GPT_BLOCK_SIZE;
+
+		if (ufs_read_gpt_reference(i, header) != 0 || memcmp(header, "EFI PART", 8) != 0) {
 			printf("ufs: native: %s: no GPT header to know it by (block size %u)\n", e->name, e->block_size);
 			good = false;
 			break;
@@ -1400,7 +1430,7 @@ ufs_native_map(bool all_units)
 		good = false;
 	}
 	ufshc_set_luns(mask);
-	if (good && ufs_native_in(true) != 0) {
+	if (good && (n == 0 || ufs_native_in(true) != 0)) {
 		good = false;
 	}
 	for (uint32_t k = 0; good && k < n; k++) {
@@ -1789,8 +1819,8 @@ ufs_sysctl_native(__unused struct sysctl_oid *oidp, __unused void *arg1, __unuse
 	if (error != 0 || !changed) {
 		return error;
 	}
-	if (ufs_native_write_active) {
-		return value != 0 ? 0 : EBUSY;
+	if (ufs_native_write_active || ufs_native_only) {
+		return (value != 0) == ufs_native_on ? 0 : EBUSY;
 	}
 	if (value != 0) {
 		if (!(ufs_native_mapped && ufshc_available()) || ufs_native_in(true) != 0) {
@@ -1929,9 +1959,14 @@ hakios_ufs_init(void)
 	ufs_buffer = (const uint8_t *)(ml_io_map_unmappable((vm_offset_t)(buffer_pa & ~(UFS_PAGE - 1)),
 	    ((buffer_pa & (UFS_PAGE - 1)) + ufs_buffer_size + UFS_PAGE - 1) & ~(UFS_PAGE - 1), VM_WIMG_DEFAULT) +
 	    (buffer_pa & (UFS_PAGE - 1)));
-	ufs_seq = ufs_page->answer.answered;      /* a loader that served an earlier kernel counts on from there */
-	ufs_page->ask.wake_flags = BLOCK_WAKE_SEV;
-	__asm__ volatile ("dsb sy\n\tsev" ::: "memory");
+	ufs_native_only = (ufs_page->flags & BLOCK_NO_MAILBOX) != 0;
+	if (ufs_native_only) {
+		printf("ufs: using preboot GPT snapshots (mask %#x)\n", ufs_page->unit_gpt_mask);
+	} else {
+		ufs_seq = ufs_page->answer.answered;
+		ufs_page->ask.wake_flags = BLOCK_WAKE_SEV;
+		__asm__ volatile ("dsb sy\n\tsev" ::: "memory");
+	}
 
 	ufs_bmajor = bdevsw_add(-1, &ufs_bdevsw);
 	ufs_cmajor = ufs_bmajor < 0 ? -1 : cdevsw_add_with_bdev(-1, &ufs_cdevsw, ufs_bmajor);
@@ -1957,7 +1992,7 @@ hakios_ufs_init(void)
 	}
 	ufs_ready = true;
 	printf("ufs: %u partitions of the phone's storage as /dev/ufs_NAME and /dev/rufs_NAME, read only, "
-	    "through the loader's page at %llx and its %u KB buffer\n", made, pa, ufs_buffer_size >> 10);
+	    "%s\n", made, ufs_native_only ? "native driver required" : "loader mailbox available");
 	{
 		uint32_t on = 0;
 		uint64_t deadline;
@@ -2035,11 +2070,12 @@ hakios_ufs_init(void)
 			.cnr_at_switch = &ufs_page->kernel_native.cnr_at_switch,
 		};
 		uint32_t mode = check, compare = 0;
+		const char *fallback = ufs_native_only ? "storage unavailable" : "using the loader mailbox";
 
 		PE_parse_boot_argn("ufs_native_check", &compare, sizeof(compare));
 		if (!ufshc_probe(&offer, mode == 2)) {
 			if (mode != 2) {
-				printf("ufs: this kernel's own UFS driver is not used: through the loader\n");
+				printf("ufs: native driver unavailable (%s)\n", fallback);
 			}
 		} else if (mode == 3) {
 			printf("ufs: native: dry run: this kernel's list in and out, no command\n");
@@ -2052,7 +2088,9 @@ hakios_ufs_init(void)
 			}
 		} else if (ufs_native_map(true)) {
 			ufs_native_mapped = true;
-			if (compare != 0) {
+			if (compare != 0 && ufs_native_only) {
+				printf("ufs: ufs_native_check requires a running loader mailbox\n");
+			} else if (compare != 0) {
 				/* right here, in bsd_init's thread, and then back to the loader */
 				ufs_native_check();
 				hakios_ufs_report("after the check");
@@ -2074,12 +2112,15 @@ hakios_ufs_init(void)
 			printf("ufs: the partitions (LUN 0-%u) are read by this kernel's own UFS driver, its list in the "
 			    "controller (kern.hakios.ufs_native=0: through the loader)\n", ufs_native_luns - 1);
 		} else {
-			printf("ufs: this kernel's own UFS driver is not used: through the loader\n");
+			printf("ufs: native driver unavailable (%s)\n", fallback);
 		}
 	}
 
 	if (native_write != 0 && !ufs_native_write_active) {
 		printf("ufs: requested native write backend unavailable; darwin stays read only\n");
+		ufs_write_part = -1;
+	}
+	if (ufs_native_only && !ufs_native_write_active) {
 		ufs_write_part = -1;
 	}
 	if (ufs_write_part >= 0) {

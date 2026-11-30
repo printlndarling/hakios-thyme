@@ -9607,3 +9607,11 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
   pre-initialization fault in XNU checkpoint 10 and verified the fix in
   QEMU. The loader now captures pre-XNU exceptions on CPU0. Host recovery
   requires a fastboot reply before sending a reboot.
+
+### Native UFS without a loader watcher
+
+- Fixed checkpoint 10 returned on thyme. The full direct RAM probe still
+  lost USB, and manual recovery returned to Android with logdump unchanged.
+- Preboot GPT snapshots removed the native driver's bootstrap requests to
+  CPU0. QEMU verified eight cores, native transfer, and a guarded 4 KiB
+  write that survived a forced VM stop.

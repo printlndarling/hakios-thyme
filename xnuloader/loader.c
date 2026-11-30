@@ -1626,6 +1626,8 @@ ufs_survey(void)
 #define BLOCK_OP_WRITE_FAST 2u
 #define BLOCK_OP_FLUSH     3u                          /* the write partition's cache to the flash; one block in bounds */
 #define BLOCK_CAN_FAST     1u
+#define BLOCK_NO_MAILBOX   1u                         /* kernel runs on the loader's CPU */
+#define BLOCK_GPT_SIZE     4096u
 
 /*
  * The one partition a write may reach, and from which of its blocks. darwin is the port's own
@@ -1676,6 +1678,8 @@ struct loader_block {
 	uint32_t write_part_plus_one;
 	uint32_t write_caps;                   /* BLOCK_CAN_FAST; zero from a loader before it, which a kernel reads as none */
 	uint64_t write_first;
+	uint32_t flags;
+	uint32_t unit_gpt_mask;            /* GPT blocks captured in the buffer, indexed by unit */
 	/* written by the kernel: what it wants, then request is advanced */
 	struct {
 		volatile uint32_t request;
@@ -2013,7 +2017,7 @@ block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const s
 }
 
 static void
-block_start(void)
+block_start(int native_only)
 {
 	static const efi_guid part_guid = EFI_PARTITION_INFO_GUID;
 	static const efi_guid blk_guid = EFI_BLOCK_IO_GUID;
@@ -2127,6 +2131,9 @@ block_start(void)
 	} else if (hc_requested) {
 		print("ufs: the kernel's own transfer list is not offered: the controller is not as UEFI keeps it\n");
 	}
+	if (native_only) {
+		block_shared.flags = BLOCK_NO_MAILBOX;
+	}
 	hc_refused_reads = 0;
 #ifndef LOADER_THYME
 	hc_log_skips = 0;
@@ -2149,6 +2156,36 @@ block_start(void)
 	print("ufs: block service: %d partitions and %d units, page %x, buffer %x of %d KB\n",
 	    (uint64_t)block_shared.parts - nunits, nunits, (uint64_t)(uintptr_t)&block_shared, block_shared.buffer_pa,
 	    (uint64_t)(BLOCK_BUFFER_SIZE >> 10));
+}
+
+
+/* Snapshot the UFS identities after the last firmware query before handoff. */
+static void
+block_snapshot_gpt(void)
+{
+	if (block_shared.native.hc_pa == 0 || !hc_list_is_uefis()) {
+		return;
+	}
+	for (uint32_t i = 0; i < block_shared.parts; i++) {
+		const struct loader_block_part *part = &block_shared.part[i];
+		efi_block_io *bio = block_bios[i];
+		uint32_t unit = part->unit;
+		uint8_t *header;
+
+		if (!(part->flags & BLOCK_PART_UNIT) || unit >= BLOCK_MAX_UNITS ||
+		    bio->media->block_size != BLOCK_GPT_SIZE || bio->media->last_block == 0 ||
+		    bio->media->io_align > BLOCK_GPT_SIZE) {
+			continue;
+		}
+		header = block_buffer + unit * BLOCK_GPT_SIZE;
+		if (!EFI_ERROR(bio->read_blocks(bio, bio->media->media_id, 1, BLOCK_GPT_SIZE, header))) {
+			block_shared.unit_gpt_mask |= 1u << unit;
+		}
+	}
+	clean_dcache((uint64_t)(uintptr_t)block_buffer,
+	    (uint64_t)(uintptr_t)block_buffer + BLOCK_MAX_UNITS * BLOCK_GPT_SIZE);
+	clean_dcache((uint64_t)(uintptr_t)&block_shared, (uint64_t)(uintptr_t)&block_shared + 128);
+	print("ufs: native-only handoff, GPT snapshot mask %x\n", (uint64_t)block_shared.unit_gpt_mask);
 }
 
 /*
@@ -3246,11 +3283,11 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	if (ufs_requested >= 1) {
 		ufs_survey();
 	}
-	if (ufs_requested >= 2) {
-		block_start();
-	}
 	if (checkpoint == CHECKPOINT_SELFTEST) {
 		kernel_mpidr = this_mpidr;
+	}
+	if (ufs_requested >= 2) {
+		block_start(kernel_mpidr == this_mpidr);
 	}
 
 	/* where the kernel will show its signs of life, and how long it has said it will run */
@@ -3737,7 +3774,11 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 		 * every allocated region in the memory map, then this stack again.
 		 */
 		map_size = sizeof(map_buf);
-		if (!EFI_ERROR(BS->get_memory_map(&map_size, map_buf, &map_key, &desc_size, &desc_ver))) {
+		efi_status map_status = BS->get_memory_map(&map_size, map_buf, &map_key, &desc_size, &desc_ver);
+		if (block_enabled && (block_shared.flags & BLOCK_NO_MAILBOX)) {
+			block_snapshot_gpt();
+		}
+		if (!EFI_ERROR(map_status)) {
 			for (uint64_t off = 0; off < map_size; off += desc_size) {
 				efi_memory_descriptor *d = (efi_memory_descriptor *)(map_buf + off);
 				/* loader/boot-services/runtime code and data, ACPI tables; XNU's own window is handled below */
