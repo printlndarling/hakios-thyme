@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Guarded startup without the touch-latency observer (2026-11-30)
+
+- `SOAK_TOUCH_TRACE=0` disabled SpringBoard's 10 ms diagnostic
+  polling and the touch-latency log stream. All 27 host soak tests
+  passed. The staged run reused the previous kernel and companion.
+- Native Windows HDB collected 16 complete task intervals over
+  32.082 s. LaunchServices and the container manager accounted
+  for about 31.24 of 54.61 sampled core-s.
+- The rise guard fired at 61.5 °C, 4.434 s after the EPSS startup
+  ceiling expired. Handoff took 1.648 s. SpringBoard checked in.
+  A usable desktop was unverified. Android boot and the `logdump`
+  digest checks passed.
+- `logs/soak.7YuVuAIF/kernel.log`, SHA-256
+  `11a110e849110dc5e4375ffaa53f07b880e3b95f03ab932433da480dd4a2fa56`.
+
 ## System-volume APFS timing during guarded startup (2026-11-30)
 
 - Windows-native HDB captured two system-volume APFS endpoints and

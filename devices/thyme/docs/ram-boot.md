@@ -94,6 +94,12 @@ per-core busy-counter logs. `SOAK_THERMAL_STOP_C` can lower the existing
 thermal guard for that run. Use short guarded intervals and see the
 [matched-condition power procedure](power-validation.md).
 
+Set `SOAK_TOUCH_TRACE=0` for a quiet startup or idle measurement.
+This turns off the touch-latency instrumentation, including
+SpringBoard's 10 ms diagnostic polling and per-frame trace messages.
+Touch input, GPU rendering and display output use the same drivers.
+The default `1` keeps the trace used for latency investigation.
+
 For a staged startup measurement, `SOAK_POWER_PROFILE=startup-ramp`
 keeps the daily hardware settings and requests at most 1200 MHz for
 the first 60 seconds of EPSS initialization. The effective cap is

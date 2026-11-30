@@ -51,6 +51,7 @@ class SoakTest(unittest.TestCase):
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
             SOAK_RADIO_PROFILE="daily", TEST_WLAN="1", TEST_BLUETOOTH="1",
+            SOAK_TOUCH_TRACE="1", TEST_TOUCH_TRACE="1",
             SOAK_TURNSTILE_BATCH="0", TEST_TURNSTILE_BATCH="0",
             SOAK_ADSP_DELAY_S="0", TEST_ADSP_DELAY_S="0",
             SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
@@ -95,6 +96,11 @@ case "$1" in
         done
         case " $XL_CMDLINE " in
             *" wifi=0 "*" wifi=1 "*|*" wifi=1 "*" wifi=0 "*|*" bt=0 "*" bt=1 "*|*" bt=1 "*" bt=0 "*) exit 32 ;;
+        esac
+        case " $XL_CMDLINE " in
+            *" touch_lat=0 "*" touch_lat=1 "*|*" touch_lat=1 "*" touch_lat=0 "*) exit 34 ;;
+            *" touch_lat=$TEST_TOUCH_TRACE "*) ;;
+            *) exit 33 ;;
         esac
         case " $XL_CMDLINE :$TEST_TURNSTILE_BATCH" in
             *" turnstile_batch=1 "*:1) ;;
@@ -225,6 +231,17 @@ esac
     def test_startup_ramp_keeps_daily_hardware_and_guards(self):
         result = self.soak(SOAK_POWER_PROFILE="startup-ramp", TEST_POWER_PROFILE="startup-ramp")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_quiet_touch_trace_keeps_startup_ramp_and_guards(self):
+        result = self.soak(SOAK_TOUCH_TRACE="0", TEST_TOUCH_TRACE="0",
+                           SOAK_POWER_PROFILE="startup-ramp", TEST_POWER_PROFILE="startup-ramp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_touch_trace_fails_before_upload(self):
+        result = self.soak(SOAK_TOUCH_TRACE="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SOAK_TOUCH_TRACE", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
 
     def test_startup_syscalls_are_opt_in(self):
         result = self.soak(SOAK_STARTUP_SYSCALLS="1", TEST_STARTUP_SYSCALLS="1")

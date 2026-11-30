@@ -596,6 +596,53 @@ Native output
 SHA-256
 `72b3cae7a1b63f56d40b1215b9eab6821ab42fc87ff7cbd1b84008430f0027f7`.
 
+### Guarded startup without the touch-latency observer
+
+The daily RAM arguments had `touch_lat=1` enabled during previous
+power measurements. It starts a SpringBoard diagnostic worker that
+wakes every 10 ms after the main loop starts. The same flag enables
+trace messages on the display, GPU and input paths. Use
+`SOAK_TOUCH_TRACE=0` for subsequent power measurements and record
+any observer deliberately enabled for a comparison.
+
+Kernel `4e3d697d9641`, companion `49d2476ed3f4` and loader
+`4e08e6434faf` reused the staged hardware profile with a 150 s
+ceiling on run time. The thermal, charge and watchdog protections
+were active, with startup EPSS capping for 60 s. Android Dozing
+started at 31.1 °C CPU/GPU maximum and 28.5 °C battery.
+
+| Observation | Value |
+|---|---:|
+| Touch-latency log rows | 0, versus 9 in the previous 55 s run with the same kernel and companion |
+| Collected native HDB task profile | 16 complete intervals over 32.082 s |
+| Total sampled task CPU | 54.609 core-s |
+| Sampled LaunchServices and container-manager CPU | About 20.29 and 10.95 core-s |
+| User-space sampler CPU within those intervals | 12.904 ms |
+| Data Migration ready to SpringBoard check-in | 45.778 s |
+| EPSS ceiling expiry to rise-guard trip | 4.434 s |
+| Rise-guard sensor, hottest zone, battery at trip | 61.5 °C, 61.9 °C, 29.0 °C |
+| Rise-guard trip to loader handoff | 1.648 s |
+
+SpringBoard checked in shortly before the guard stopped the run.
+No HDB framebuffer was captured before return. Desktop readiness
+was not established. Android completed boot and the
+`logdump` digest matched. Windows HDB timed out after the
+protected return with 16 complete intervals saved.
+
+The observer-off run removes measurement activity and shows that
+rapid startup heating still occurs. Duration and workload mix differ
+from the shorter trace-enabled run. There is no paired electrical
+or idle-residency estimate of the observer's cost, and no evidence
+here for a steady-state temperature reduction. Carry the quiet
+setup forward while pursuing a change in startup work.
+
+Console `logs/soak.7YuVuAIF/kernel.log`, SHA-256
+`11a110e849110dc5e4375ffaa53f07b880e3b95f03ab932433da480dd4a2fa56`.
+Native output
+`out/thyme-boot/quiet-touch-startup.iApdAglg/native-cpu-profile.txt`,
+SHA-256
+`32ea3846a2e5a824f3ec551c98c063600df0bc0bb506470db79ce3afd3514fb5`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

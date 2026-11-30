@@ -33,6 +33,11 @@ if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
 	fi
 	ARGS=$(sed -E "s/\bthermal_stop=[0-9]+\b/thermal_stop=$SOAK_THERMAL_STOP_C/" <<<"$ARGS")
 fi
+case "${SOAK_TOUCH_TRACE:-1}" in
+0) ARGS=$(sed -E 's/(^| )touch_lat=1($| )/\1touch_lat=0\2/' <<<"$ARGS") ;;
+1) ;;
+*) echo "soak: SOAK_TOUCH_TRACE must be 0 or 1" >&2; exit 1 ;;
+esac
 case "${SOAK_POWER_TRACE:-0}" in
 0) ;;
 1) ARGS="$ARGS power_trace=1"
@@ -125,6 +130,11 @@ case "${SOAK_HDB_SCREEN:-0}" in
 0) ;;
 1) XL_CMDLINE="$XL_CMDLINE hdb_screen=1" ;;
 *) echo "soak: SOAK_HDB_SCREEN must be 0 or 1" >&2; exit 1 ;;
+esac
+case "${SOAK_HDB_USB_LOG:-0}" in
+0) ;;
+1) XL_CMDLINE="$XL_CMDLINE hdb_usb_log=1" ;;
+*) echo "soak: SOAK_HDB_USB_LOG must be 0 or 1" >&2; exit 1 ;;
 esac
 case "${SOAK_UIM_READONLY:-0}" in
 0) ;;
