@@ -132,6 +132,20 @@ class Carve(unittest.TestCase):
                 self.assertNotEqual(self.run_plan(size, name).returncode, 0)
                 self.assert_no_gpt()
 
+    def test_restore_reverts_carved_gpt_to_original_table(self):
+        orig_head = (self.directory / "gpt-head.bin").read_bytes()
+        orig_tail = (self.directory / "gpt-tail.bin").read_bytes()
+        superblock(self.directory / "sb-after.bin", FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS)
+        carve_res = self.run_plan()
+        self.assertEqual(carve_res.returncode, 0, carve_res.stderr)
+        shutil.copyfile(self.directory / "gpt-head.new", self.directory / "gpt-head.bin")
+        shutil.copyfile(self.directory / "gpt-tail.new", self.directory / "gpt-tail.bin")
+        restore_res = subprocess.run([sys.executable, str(PLANNER), "--restore", str(self.directory)],
+                                     capture_output=True, text=True, check=False)
+        self.assertEqual(restore_res.returncode, 0, restore_res.stderr)
+        self.assertEqual((self.directory / "gpt-head.restore").read_bytes(), orig_head)
+        self.assertEqual((self.directory / "gpt-tail.restore").read_bytes(), orig_tail)
+
 
 class DataVolumeGeometry(unittest.TestCase):
     def test_planned_geometry_and_mismatched_gpt_copies(self):

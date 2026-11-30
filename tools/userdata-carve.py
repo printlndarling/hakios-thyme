@@ -3,6 +3,7 @@
 
 usage: userdata-carve.py DIR GIB [NAME]
        userdata-carve.py --wipe DIR GIB [NAME]
+       userdata-carve.py --restore DIR [NAME]
 
 --wipe: Android's data is to be erased and userdata made again (fastboot -w), so no f2fs is shrunk and none is read:
 userdata ends where NAME begins, NAME being the last GIB of the unit (from a 2 MB boundary). Only gpt-head.bin and
@@ -49,6 +50,11 @@ from gpt import APFS_CONTAINER, BS, check, entries_of, read_pair, seal
 
 def main():
     args = sys.argv[1:]
+    if '--restore' in args:
+        args.remove('--restore')
+        if len(args) not in (1, 2):
+            sys.exit(__doc__)
+        return restore_table(args[0], args[1] if len(args) > 1 else 'darwin')
     wipe = '--wipe' in args
     if wipe:
         args.remove('--wipe')
@@ -213,6 +219,54 @@ def make_table(d, head, tail, disk, ph, bh, entries, u, slot, name, new_first, n
           f'count={changed_tail[-1] - changed_tail[0] + 1} conv=notrunc,fsync')
     if wipe:
         print('  2. adb reboot bootloader; fastboot -w   (userdata and metadata made again: Android starts as new)')
+    return 0
+
+
+def restore_table(d, name='darwin'):
+    if not name or '\0' in name or len(name.encode('utf-16le')) > 72:
+        sys.exit('userdata-carve.py: invalid GPT partition name')
+    head, tail, disk = read_pair(f'{d}/gpt-head.bin', f'{d}/gpt-tail.bin')
+    ok, ph, bh, entries = check('the table now', head, tail, disk)
+    if not ok:
+        sys.exit('userdata-carve.py: the table on the phone does not check out; nothing made')
+
+    used = [i for i, e in enumerate(entries) if e['type'].int != 0]
+    ud = [i for i in used if entries[i]['name'] == 'userdata']
+    dw = [i for i in used if entries[i]['name'] == name]
+    if len(ud) != 1 or len(dw) != 1:
+        sys.exit(f'userdata-carve.py: expected one userdata and one {name} partition')
+    u, slot = ud[0], dw[0]
+    if slot <= u or slot != max(used):
+        sys.exit(f'userdata-carve.py: {name} is not the final partition entry after userdata')
+    if entries[slot]['type'] != APFS_CONTAINER or entries[slot]['last'] != ph['last_usable']:
+        sys.exit(f'userdata-carve.py: {name} is not the trailing APFS container reaching last_usable')
+    if entries[u]['last'] >= entries[slot]['first'] or entries[slot]['first'] - entries[u]['last'] > 512:
+        sys.exit(f'userdata-carve.py: userdata and {name} boundaries do not match a carved layout')
+
+    praw, _, pat = entries_of(head, ph, 0)
+    table = bytearray(praw)
+    es = ph['entry_size']
+    struct.pack_into('<Q', table, u * es + 40, ph['last_usable'])
+    table[slot * es:(slot + 1) * es] = bytes(es)
+    table = bytes(table)
+
+    new_head = bytearray(head)
+    new_head[pat:pat + len(table)] = table
+    new_head[BS:2 * BS] = seal(head[BS:2 * BS], table)
+    _, _, bat = entries_of(tail, bh, disk - 8)
+    new_tail = bytearray(tail)
+    new_tail[bat:bat + len(table)] = table
+    new_tail[7 * BS:8 * BS] = seal(tail[7 * BS:8 * BS], table)
+    new_head, new_tail = bytes(new_head), bytes(new_tail)
+
+    ok, _, _, new_entries = check('the restored table', new_head, new_tail, disk)
+    changed = [i for i in range(len(entries)) if entries[i] != new_entries[i]]
+    if not ok or changed != [u, slot] or new_entries[slot]['type'].int != 0 or new_entries[u]['last'] != ph['last_usable']:
+        sys.exit('userdata-carve.py: the restored table is not what it should be; nothing made')
+    open(f'{d}/gpt-head.restore', 'wb').write(new_head)
+    open(f'{d}/gpt-tail.restore', 'wb').write(new_tail)
+    print(f'restored userdata: lba {entries[u]["first"]}..{ph["last_usable"]}, removed {name} (entry {slot})')
+    print(f'made {d}/gpt-head.restore and {d}/gpt-tail.restore')
     return 0
 
 

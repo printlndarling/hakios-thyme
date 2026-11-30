@@ -2242,6 +2242,27 @@ verified all five P0 regression checks under ordinary DVFS:
    `header right`. Clean return to Android with `logdump` SHA-256
    unchanged.
 
+## `CPU0` UEFI decoupling and SM8250 `PSCI_CPU_SUSPEND` LPM requirements
+
+- **Native UFS read decoupling (`ufs_native=1`)**: With `hakios.ufshc.c`
+  serving all LUN 0..5 reads via XNU's 32-slot DMA list (`logs/soak.ZfyP0VMy/kernel.log`,
+  `492` reads, `75.3 MB`, `0` errors, `100%` SHA-256 match vs. `BlockIo`,
+  `40.1 °C` second-minute temperature), `CPU0` is no longer in the read
+  path. Remaining `CPU0` UEFI responsibilities are (1) guarded `darwin`
+  block writes, (2) 5 s `QCOM_CHARGER` PM8150B fuel-gauge/JEITA polling,
+  (3) 5 s Haven virtual watchdog pets, and (4) `loader_return` handoff.
+- **SM8250 `qcom,lpm-levels` hardware survey**: Stock thyme devicetree
+  (`/sys/firmware/devicetree/base/soc/qcom,lpm-levels`) defines two core
+  levels (`wfi`: `qcom,psci-cpu-mode=1`, latency `43 us`; `rail-pc`:
+  `qcom,psci-cpu-mode=4`, entry/exit `360/531 us` Silver, `702/1061 us`
+  Gold/Prime) and two cluster levels (`l3-wfi`: `qcom,psci-mode=1`;
+  `llcc-off`: `qcom,psci-mode=0x240c`, `qcom,notify-rpm`). Because
+  `rail-pc` and `llcc-off` assert `qcom,is-reset` and
+  `qcom,use-broadcast-timer`, entering `PSCI_CPU_SUSPEND` mode `4`
+  requires programming the SoC broadcast timer (`qcom,clstr-tmr-add`)
+  and full EL1 context save/restore before enabling rail collapse.
+
+
 
 
 

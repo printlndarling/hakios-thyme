@@ -9464,7 +9464,15 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 | File | SHA-256 |
 |---|---|
 | `logs/soak.ZfyP0VMy/kernel.log` (135 s `ufs_native=1` verification) | `6671d5fb25c155e955f3655dba5b4e41a3173118afcab484509a068d4ceb0b99` |
-| `out/thyme-boot/p0-ufs-native.fzK2Gwsx/native-ufs-test.txt` | `8489c3b8d9a4db2f756a2c7c8d6a9b6fb2e7a8a316dc46fa2815d6d937e8965d` |
+| `out/thyme-boot/p0-ufs-native.fzK2Gwsx/native-ufs-test.txt` | `27fa8172aac440bd52a9e373e4d1f4b8a5364490aaa972c4c65a0b176d4664aa` |
+
+### GPT Uninstall/Rollback Planner (`userdata-carve.py --restore`) & SM8250 LPM Survey (2026-11-30)
+
+- **GPT Rollback Planner (`PASS`)** (`tools/userdata-carve.py`, `tools/userdata-carve-test.py`):
+  - Added `userdata-carve.py --restore DIR [NAME]` to validate a carved GPT pair, remove the trailing `darwin` APFS entry, extend `userdata` back to `last_usable`, re-seal primary and backup GPT headers/tables, and verify byte-for-byte identity against the pre-carve GPT (8/8 unit tests pass).
+- **SM8250 `qcom,lpm-levels` Hardware Survey (`PASS`)** (`devices/thyme/docs/power-validation.md`):
+  - Extracted thyme's hardware LPM table (`wfi` `mode=1`, `rail-pc` `mode=4` with `qcom,is-reset` and `qcom,use-broadcast-timer`, `l3-wfi` `mode=1`, `llcc-off` `mode=0x240c` with `qcom,notify-rpm`) and documented the broadcast-timer prerequisite for `PSCI_CPU_SUSPEND` rail collapse.
+
 
 
 
