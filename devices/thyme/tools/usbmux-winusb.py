@@ -36,7 +36,8 @@ DIAGNOSTICS_PORT = 62080
 AFC_PORT = 62081
 INSTALLATION_PORT = 62082
 SCREENSHOT_PORT = 62083
-SERVICE_PORTS = (DIAGNOSTICS_PORT, AFC_PORT, INSTALLATION_PORT, SCREENSHOT_PORT)
+SYSLOG_PORT = 62084
+SERVICE_PORTS = (DIAGNOSTICS_PORT, AFC_PORT, INSTALLATION_PORT, SCREENSHOT_PORT, SYSLOG_PORT)
 TLS_HEADER = struct.Struct(">BBBH")
 TLS_PAYLOAD_MAX = 18432
 MORE_PREFIX = b"more "
@@ -237,6 +238,12 @@ class WinUSBSession:
 
     def exchange_chunks(self, request):
         line = self.transport.transact(self.bus, self.command(b"D") + b" " + base64.b64encode(request))
+        yield from self.read_chunks(line)
+
+    def poll_log(self):
+        yield from self.read_chunks(self.transport.transact(self.bus, self.command(b"L")))
+
+    def read_chunks(self, line):
         if line == b"empty":
             return
         total = 0
@@ -337,9 +344,14 @@ class Client(socketserver.StreamRequestHandler):
                     except (ValueError, OverflowError, ExpatError):
                         reply = result(BAD_COMMAND)
                     else:
-                        if isinstance(request, dict) and request.get("MessageType") == "Connect":
-                            self.connect(request, tag)
-                            return
+                        if isinstance(request, dict):
+                            command = request.get("MessageType")
+                            if command == "Connect":
+                                self.connect(request, tag)
+                                return
+                            if command == "Listen":
+                                self.listen(tag)
+                                return
                         reply = self.dispatch(request)
                 self.reply(reply, tag)
         except (OSError, TimeoutError):
@@ -364,13 +376,31 @@ class Client(socketserver.StreamRequestHandler):
             return {"PairRecordData": pair[0]} if pair else result(errno.ENOENT)
         if command != "ListDevices":
             return result(BAD_COMMAND)
+        location = self.device_location()
+        return {"DeviceList": [attached(location)] if location else []}
+
+    def device_location(self):
         try:
-            self.server.location = self.server.transport.probe()
+            location = self.server.transport.probe()
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print("WinUSB probe failed (" + type(error).__name__ + ")", file=sys.stderr)
-            self.server.location = None
-        location = self.server.location
-        return {"DeviceList": [attached(location)] if location else []}
+            location = None
+        self.server.location = location
+        return location
+
+    def listen(self, tag):
+        self.reply(result(0), tag)
+        previous = None
+        while True:
+            location = self.device_location()
+            if location != previous:
+                if previous:
+                    self.reply({"MessageType": "Detached", "DeviceID": attached(previous)["DeviceID"]}, 0)
+                if location:
+                    self.reply(attached(location), 0)
+                previous = location
+            if select.select([self.connection], [], [], 0.5)[0]:
+                return  # A Listen connection sends no further commands.
 
     def connect(self, request, tag):
         raw_port = request.get("PortNumber")
@@ -396,7 +426,9 @@ class Client(socketserver.StreamRequestHandler):
                 connected = True
                 self.connection.settimeout(None)
                 self.reply(result(0), tag)
-                if port in SERVICE_PORTS:
+                if port == SYSLOG_PORT:
+                    self.relay_syslog(session)
+                elif port in SERVICE_PORTS:
                     self.relay_tls(session)
                 else:
                     self.relay_lockdown(session)
@@ -431,7 +463,7 @@ class Client(socketserver.StreamRequestHandler):
                     return
             self.wfile.write(reply)
 
-    def relay_tls(self, session):
+    def tls_records(self):
         while True:
             header = self.rfile.read(TLS_HEADER.size)
             if len(header) != TLS_HEADER.size:
@@ -442,8 +474,55 @@ class Client(socketserver.StreamRequestHandler):
             payload = self.rfile.read(size)
             if len(payload) != size:
                 return
-            for reply in session.exchange_chunks(header + payload):
+            yield header + payload
+
+    def relay_tls(self, session):
+        for record in self.tls_records():
+            for reply in session.exchange_chunks(record):
                 self.wfile.write(reply)
+
+    def relay_syslog(self, session):
+        incoming = queue.Queue(maxsize=4)
+        reader_done = threading.Event()
+        shutdown = threading.Event()
+
+        def receive():
+            try:
+                for record in self.tls_records():
+                    if shutdown.is_set():
+                        return
+                    incoming.put(record, timeout=1)
+            except (OSError, queue.Full):
+                pass
+            finally:
+                reader_done.set()
+
+        reader = threading.Thread(target=receive)
+        reader.start()
+        started = False
+        interval = 0.25
+        try:
+            while not reader_done.is_set() or not incoming.empty():
+                try:
+                    record = incoming.get(timeout=interval)
+                except queue.Empty:
+                    interval = 0.25
+                    if started and not reader_done.is_set():
+                        for reply in session.poll_log():
+                            self.wfile.write(reply)
+                            interval = 0
+                    continue
+                started = True
+                interval = 0.25
+                for reply in session.exchange_chunks(record):
+                    self.wfile.write(reply)
+        finally:
+            shutdown.set()
+            try:
+                self.connection.shutdown(socket.SHUT_RD)
+            except OSError:
+                pass
+            reader.join()
 
 
 def ssh_address(transport):

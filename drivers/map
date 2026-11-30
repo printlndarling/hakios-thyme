@@ -72,3 +72,4 @@ power   bsd/dev/hakios.battguard.c
 bluetooth bsd/dev/hakios.bt.c
 
 core     bsd/dev/hakios.thyme_usbmux.h
+core     bsd/dev/hakios.kmsg.h

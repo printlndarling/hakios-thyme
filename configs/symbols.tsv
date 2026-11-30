@@ -19,6 +19,7 @@ ADSP_LISTEN	arg	adsp_listen	Audio and battery	k	hakios.adsp.c,hakios.thyme_adsp.
 ADSP_NEW	arg	adsp_new	Audio and battery	k	hakios.adsp.c,hakios.thyme_adsp.c	
 ADSP_PAUSE	arg	adsp_pause	Audio and battery	k	hakios.adsp.c,hakios.thyme_adsp.c	
 ADSP_RETURN	arg	adsp_return	Audio and battery	k	hakios.adsp.c,hakios.thyme_adsp.c	
+ADSP_START_DELAY	arg	adsp_start_delay	Audio and battery	k	hakios.thyme_adsp.c	
 ADSP_STEP	arg	adsp_step	Audio and battery	k	hakios.adsp.c,hakios.thyme_adsp.c	
 ADSP_UMI	arg	adsp_umi	Audio and battery	k	hakios.thyme_adsp.c,hakios.thyme_sound.c	
 ADSP_WAIT	arg	adsp_wait	Audio and battery	k	hakios.adsp.c,hakios.thyme_adsp.c	
@@ -94,6 +95,7 @@ CAM_VBLANK	arg	cam_vblank	Cameras	k	hakios.camera.c,hakios.thyme_camera.c
 CC_FADE	arg	cc_fade	User space	u	inject_sb.c	
 CDSP	arg	cdsp	Touch and buttons	k	hakios.thyme_keys.c	
 CPUFREQ_DVFS	arg	cpufreq_dvfs	Chip, thermal and PMIC	k	hakios.thyme_cpufreq.c	
+CPUFREQ_STARTUP	arg	cpufreq_startup	Chip, thermal and PMIC	k	hakios.thyme_cpufreq.c	
 CPULOAD	arg	cpuload	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture)
 CPUMASK	arg	cpumask	Loader	l	loader.c	
 DDR	arg	ddr	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read
@@ -207,6 +209,7 @@ HAPTIC_F0_PROBE	arg	haptic_f0_probe	Haptics and torch	k	hakios.thyme_haptic.c	me
 HAPTIC_F0_TRACE	arg	haptic_f0_trace	Haptics and torch	k	hakios.thyme_haptic.c	print 50 ms f0/BEMF register samples during the continuous-mode probe
 HAPTIC_GAIN	arg	haptic_gain	Haptics and torch	k	hakios.thyme_haptic.c	diagnostic AW8697 waveform gain, capped at 0x40
 HDB_SCREEN	arg	hdb_screen	GPU and display	k	MiniIOMobileFramebuffer.cpp	expose a root-only snapshot of the composited frame
+HDB_USB_LOG	arg	hdb_usb_log	CPU, memory and boot	k	(patch)	
 M2V_UTRACE	arg	m2v_utrace	User space	u	HakiosMetalCA.m	Turnip's GPU trace of every render pass (u_trace) into a file, printed during the run
 MACHINE_NAME	arg	machine_name	CPU, memory and boot	k	GenericARMPE.cpp	
 MDM_DUMP	arg	mdm_dump	Storage and APFS	k	hakios.ufs.c	
@@ -330,6 +333,7 @@ PMIC_CHARGER	arg	pmic_charger	Chip, thermal and PMIC	k	hakios.pmic.c	also dump t
 PMIC_LIST	arg	pmic_list	Chip, thermal and PMIC	k	hakios.pmic.c	only the clock, not the inventory of every block
 PMIC_MODEM_PON	arg	pmic_modem_pon	Chip, thermal and PMIC	k	hakios.pmic.c	
 PMIC_MODEM_PON_SID	arg	pmic_modem_pon_sid	Chip, thermal and PMIC	k	hakios.pmic.c	
+POWER_TRACE	arg	power_trace	Chip, thermal and PMIC	k	hakios.thyme_thermal.c	
 PRESS_POWER	arg	press_power	Touch and buttons	k	hakios.buttons.c,hakios.thyme_keys.c	a short press of the power key that many seconds after boot, and another ten seconds later, given to Darwin as the key's own are (hakios_touch_post):
 PRESS_POWER_GAP	arg	press_power_gap	Touch and buttons	k	hakios.thyme_keys.c	
 PRESS_POWER_MS	arg	press_power_ms	Touch and buttons	k	hakios.buttons.c,hakios.thyme_keys.c	
@@ -348,6 +352,7 @@ RETURN_CPU	arg	return_cpu	CPU, memory and boot	k	loader_return.c
 RETURN_PANIC	arg	return_panic	CPU, memory and boot	k	loader_return.c	
 ROOT_APFS	arg	root_apfs	User space	u	init.c	the root is to be the Darwin root volume on /dev/DEV -- the phone's flash, read only
 SBX	arg	sbx	Security stand-ins	k	kern_minimac.c	
+SCHED_EQUAL_QUANTUM	arg	sched_equal_quantum	CPU, memory and boot	k	(patch)	
 SERIAL	arg	serial	Loader	l	loader.c	
 SERVREG	arg	servreg	User space	k	hakios.thyme_slpi.c	
 SLPI	arg	slpi	User space	k	hakios.thyme_slpi.c	
@@ -406,6 +411,7 @@ SOUND_GUARD_AS	arg	sound_guard_as	Audio and battery	k	hakios.sound.c,hakios.thym
 SOUND_PAUSE	arg	sound_pause	Audio and battery	k	hakios.sound.c,hakios.thyme_sound.c	
 SOUND_SECS	arg	sound_secs	Audio and battery	k	hakios.sound.c,hakios.thyme_sound.c	
 SPEAKER_PROBE	arg	speaker_probe	Audio and battery	k	hakios.speaker.c,hakios.thyme_speaker.c	reads registers and nothing else: the pins, the power names (below)
+STARTUP_SYSCALLS	arg	startup_syscalls	CPU, memory and boot	k	(patch)	
 SURF_CLEAR	arg	surf_clear	GPU and display	k	MiniIOSurface.cpp	kept memory is given out as it is (to see what the clearing costs; a surface is then not all zeroes)
 SURF_WRAP	arg	surf_wrap	GPU and display	k	MiniIOSurface.cpp	surfaces around the client's pictures refused, as before methodWrapClientImage (for comparing)
 SURFTRACE	arg	surftrace	GPU and display	k	MiniIOSurface.cpp	log the first N surfaces created (default 24)
@@ -414,7 +420,9 @@ SWITCHER_WALLPAPER	arg	switcher_wallpaper	User space	u	inject_sb.c
 SYSSLEEP	arg	syssleep	CPU, memory and boot	k	(patch)	
 SYSTRACE	arg	systrace	CPU, memory and boot	k	(patch),user_exception_trace.c	
 SYSTRACE_NAME	arg	systrace_name	CPU, memory and boot	k	(patch)	
+THERMAL_BATTERY_STOP	arg	thermal_battery_stop	Chip, thermal and PMIC	k	hakios.thyme_thermal.c	
 THERMAL_LOG	arg	thermal_log	Chip, thermal and PMIC	k	hakios.thermal.c	a summary line this often (0: only on a rise; 60)
+THERMAL_RISE_STOP	arg	thermal_rise_stop	Chip, thermal and PMIC	k	hakios.thyme_thermal.c	
 THERMAL_TM0	arg	thermal_tm0	Chip, thermal and PMIC	k	hakios.thermal.c	
 THERMAL_TM1	arg	thermal_tm1	Chip, thermal and PMIC	k	hakios.thermal.c	
 TORCH	arg	torch	Haptics and torch	kl	hakios.thyme_torch.c,hakios.torch.c,loader.c	a look, reading only: the arbiter's channel for the module and who may write through it, the module's type, its registers, the PMIC's temperature
@@ -426,6 +434,7 @@ TOUCH_POLL_US	arg	touch_poll_us	Touch and buttons	k	hakios.goodix.c
 TOUCH_RATE	arg	touch_rate	Touch and buttons	k	hakios.goodix.c	the chip reports twice as often (Xiaomi's game mode; 240 otherwise)
 TOUCH_SPI_HZ	arg	touch_spi_hz	Touch and buttons	k	hakios.goodix.c	the bus at N Hz (Android's device tree gives the chip 5 MHz)
 TU_DEBUG	arg	tu_debug	User space	u	HakiosMetalCA.m	Turnip's TU_DEBUG in the window server (sysmem, gmem, forcebin, ...)
+TURNSTILE_BATCH	arg	turnstile_batch	CPU, memory and boot	k	(patch)	
 UFS_BENCH	arg	ufs_bench	Storage and APFS	k	hakios.ufs.c	what one request through the loader costs, by size
 UFS_CHECK	arg	ufs_check	Storage and APFS	k	hakios.ufs.c	
 UFS_NATIVE	arg	ufs_native	Storage and APFS	kl	hakios.ufs.c,loader.c	through this kernel's own driver instead, its own transfer list in the controller for the run, if all is as expected; 2: only look; 3: a dry run --

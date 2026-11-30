@@ -23,6 +23,7 @@ using Microsoft.Win32.SafeHandles;
 public static class ThymeUsbLoopback
 {
     private const int LockdownMessageMax = 32768;
+    private const int SyslogPort = 62084;
     private static Guid InterfaceGuid = new Guid("A4083620-32F7-5F01-8504-C2BEFA7DF2A7");
 
     [StructLayout(LayoutKind.Sequential)]
@@ -323,14 +324,14 @@ public static class ThymeUsbLoopback
                  Read32(reply, 12) != stream.Ack || Read32(reply, 16) != stream.Seq))
                 throw new IOException("Unexpected acknowledgement of the Lockdown request");
         }
-        if (stream.Tls && reply.Length == 28 && reply[21] == 0x10 &&
-            Read32(reply, 12) == stream.Ack && Read32(reply, 16) == stream.Seq)
-            return "empty";
         return ReadResponse(handle, packet, stream, reply);
     }
 
     private static string ReadResponse(IntPtr handle, int packet, TcpStream stream, byte[] reply)
     {
+        if (stream.Tls && !stream.Reading && reply.Length == 28 && reply[21] == 0x10 &&
+            Read32(reply, 12) == stream.Ack && Read32(reply, 16) == stream.Seq)
+            return "empty";
         using (var response = new MemoryStream())
         {
             while (true)
@@ -381,7 +382,7 @@ public static class ThymeUsbLoopback
                 if (fields[0] == "O" && fields.Length == 2)
                 {
                     do { next = next == 65535 ? 0xc000 : next + 1; } while (streams.ContainsKey(next));
-                    var stream = new TcpStream { Source = next, Port = number, Tls = number == 62080 || number == 62081 || number == 62082 || number == 62083 };
+                    var stream = new TcpStream { Source = next, Port = number, Tls = number == 62080 || number == 62081 || number == 62082 || number == 62083 || number == SyslogPort };
                     SendTcp(handle, stream, 2);
                     stream.Seq++;
                     byte[] reply = ReceiveTcp(handle, packet, stream);
@@ -421,7 +422,9 @@ public static class ThymeUsbLoopback
                     if (result == "reset") streams.Remove(number);
                     Console.WriteLine(result);
                 }
-                else if (fields[0] == "R" && fields.Length == 2 && selected != null && selected.Reading)
+                else if (fields.Length == 2 && selected != null &&
+                    ((fields[0] == "R" && selected.Reading) ||
+                    (fields[0] == "L" && selected.Port == SyslogPort && !selected.Reading)))
                 {
                     SendTcp(handle, selected, 0x10);
                     string result = ReadResponse(handle, packet, selected, ReceiveTcp(handle, packet, selected));

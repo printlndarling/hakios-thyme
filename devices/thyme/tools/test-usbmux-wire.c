@@ -256,6 +256,8 @@ service_admission(uint8_t *reply, uint16_t port, uint32_t service_flag, uint32_t
 	assert(tcp(THYME_LOCKDOWN_PORT, 4, NULL, 0, sizeof(plist) + sizeof(record), 0, reply) == 0);
 	assert(tcp(other, 2, NULL, 0, UINT32_MAX, 0, reply) == 28 && reply[21] == 0x14);
 	assert(tcp(port, 2, NULL, 0, UINT32_MAX, 0, reply) == 28 && reply[21] == 0x12);
+	assert(tcp(port, 0x10, NULL, 0, 0, 1, reply) == 0);
+	assert(!thyme_usbmux_pending());
 	assert(tcp(port, 0x18, record, sizeof(record), 0, 1, reply) == 0);
 	assert(read_request(&message, sizeof(message.data)) == sizeof(record));
 	const uint32_t flags = service_flag | THYME_LOCKDOWN_TLS_RECORD;
@@ -263,6 +265,14 @@ service_admission(uint8_t *reply, uint16_t port, uint32_t service_flag, uint32_t
 	assert(thyme_usbmux_submit(&message, 0));
 	assert(thyme_usbmux_complete(reply, false) == 28 && reply[21] == 0x10);
 
+	if (port == THYME_SYSLOG_PORT) {
+		assert(tcp(port, 0x10, NULL, 0, sizeof(record), 1, reply) == 0);
+		assert(thyme_usbmux_request(&message, 0) == THYME_LOCKDOWN_HEADER_SIZE);
+		assert((message.transaction & (flags | THYME_LOCKDOWN_CONTINUE)) == (flags | THYME_LOCKDOWN_CONTINUE));
+		assert(thyme_usbmux_submit(&message, 0));
+		assert(thyme_usbmux_complete(reply, false) == 28 && reply[21] == 0x10);
+		assert(!thyme_usbmux_pending());
+	}
 	assert(tcp(port, 0x18, record, sizeof(record), sizeof(record), 1, reply) == 0);
 	assert(read_request(&message, sizeof(message.data)) == sizeof(record));
 	assert((message.transaction & (flags | THYME_LOCKDOWN_NEW_SERVICE)) == flags);
@@ -477,6 +487,7 @@ main(void)
 	service_admission(reply, THYME_AFC_PORT, THYME_LOCKDOWN_AFC, THYME_LOCKDOWN_OFFER_AFC);
 	service_admission(reply, THYME_INSTALLATION_PORT, THYME_LOCKDOWN_INSTALLATION, THYME_LOCKDOWN_OFFER_INSTALLATION);
 	service_admission(reply, THYME_SCREENSHOT_PORT, THYME_LOCKDOWN_SCREENSHOT, THYME_LOCKDOWN_OFFER_SCREENSHOT);
+	service_admission(reply, THYME_SYSLOG_PORT, THYME_LOCKDOWN_SYSLOG, THYME_LOCKDOWN_OFFER_SYSLOG);
 	concurrent_connections(reply);
 	parallel_service_offers(reply);
 	streamed_tls_response(reply);

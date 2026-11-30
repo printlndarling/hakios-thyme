@@ -17,6 +17,7 @@
 #include "afc-ram.h"
 #include "installation-inventory.h"
 #include "screenshot-link.h"
+#include "syslog-kmsg.h"
 
 static SecKeyRef
 create_device_key(void)
@@ -139,7 +140,7 @@ struct service_offer {
 	time_t deadline;
 };
 
-enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SCREENSHOT_OFFER, SERVICE_OFFERS };
+enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SCREENSHOT_OFFER, SYSLOG_OFFER, SERVICE_OFFERS };
 
 static unsigned
 service_index(int port)
@@ -148,6 +149,7 @@ service_index(int port)
 	case THYME_AFC_PORT: return AFC_OFFER;
 	case THYME_INSTALLATION_PORT: return INSTALLATION_OFFER;
 	case THYME_SCREENSHOT_PORT: return SCREENSHOT_OFFER;
+	case THYME_SYSLOG_PORT: return SYSLOG_OFFER;
 	default: return DIAGNOSTICS_OFFER;
 	}
 }
@@ -157,6 +159,7 @@ struct daemon_stream {
 	struct lockdown_tls tls;
 	struct afc_ram afc;
 	enum screenshot_phase screenshot;
+	struct syslog_kmsg log;
 };
 
 static void
@@ -165,6 +168,7 @@ clear_session(struct daemon_stream *stream)
 	lockdown_tls_clear(&stream->tls);
 	afc_ram_close(&stream->afc);
 	stream->screenshot = SCREENSHOT_NEW;
+	OPENSSL_cleanse(&stream->log, sizeof(stream->log));
 }
 
 static void
@@ -294,10 +298,12 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 		const int port = service && CFEqual(service, CFSTR("com.apple.mobile.diagnostics_relay")) ? THYME_DIAGNOSTICS_PORT :
 		    service && CFEqual(service, CFSTR("com.apple.afc")) ? THYME_AFC_PORT :
 		    service && CFEqual(service, CFSTR("com.apple.mobile.installation_proxy")) ? THYME_INSTALLATION_PORT :
-		    service && CFEqual(service, CFSTR("com.apple.mobile.screenshotr")) ? THYME_SCREENSHOT_PORT : 0;
+		    service && CFEqual(service, CFSTR("com.apple.mobile.screenshotr")) ? THYME_SCREENSHOT_PORT :
+		    service && CFEqual(service, CFSTR("com.apple.syslog_relay")) ? THYME_SYSLOG_PORT : 0;
 		if (!encrypted) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("SessionInactive"));
-		} else if (!port || (port == THYME_SCREENSHOT_PORT && !screenshot_enabled())) {
+		} else if (!port || (port == THYME_SCREENSHOT_PORT && !screenshot_enabled()) ||
+		    (port == THYME_SYSLOG_PORT && !syslog_kmsg_available())) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("InvalidService"));
 		} else {
 			CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
@@ -388,7 +394,8 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		if (encrypted && number && CFNumberGetValue(number, kCFNumberIntType, &port)) {
 			*offered = port == THYME_AFC_PORT ? THYME_LOCKDOWN_OFFER_AFC :
 			    port == THYME_INSTALLATION_PORT ? THYME_LOCKDOWN_OFFER_INSTALLATION :
-			    port == THYME_SCREENSHOT_PORT ? THYME_LOCKDOWN_OFFER_SCREENSHOT : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
+			    port == THYME_SCREENSHOT_PORT ? THYME_LOCKDOWN_OFFER_SCREENSHOT :
+			    port == THYME_SYSLOG_PORT ? THYME_LOCKDOWN_OFFER_SYSLOG : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
 		}
 	}
 	if (list) CFRelease(list);
@@ -430,8 +437,9 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 	struct afc_ram *afc = &stream->afc;
 	bool file_service = (message->transaction & THYME_LOCKDOWN_AFC) != 0;
 	bool screen_service = (message->transaction & THYME_LOCKDOWN_SCREENSHOT) != 0;
+	bool log_service = (message->transaction & THYME_LOCKDOWN_SYSLOG) != 0;
 	int port = file_service ? THYME_AFC_PORT : screen_service ? THYME_SCREENSHOT_PORT :
-	    message->transaction & THYME_LOCKDOWN_DIAGNOSTICS ? THYME_DIAGNOSTICS_PORT :
+	    log_service ? THYME_SYSLOG_PORT : message->transaction & THYME_LOCKDOWN_DIAGNOSTICS ? THYME_DIAGNOSTICS_PORT :
 	    message->transaction & THYME_LOCKDOWN_INSTALLATION ? THYME_INSTALLATION_PORT : THYME_LOCKDOWN_PORT;
 	if ((message->transaction & THYME_LOCKDOWN_NEW_SERVICE) && !open_service(&offers[service_index(port)], pairing, tls, key, afc, port)) {
 		message->transaction |= THYME_LOCKDOWN_ABORT;
@@ -439,7 +447,8 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 	}
 	uint32_t publish_offers = 0;
 	bool continuing = (message->transaction & THYME_LOCKDOWN_CONTINUE) != 0;
-	bool keep = continuing ? length == 0 && tls->connection && SSL_is_init_finished(tls->connection) :
+	bool keep = continuing ? length == 0 && tls->connection &&
+	    (log_service || SSL_is_init_finished(tls->connection)) :
 	    lockdown_tls_receive(tls, message->data, length);
 	bool deferred = false;
 	if (keep && SSL_is_init_finished(tls->connection)) {
@@ -450,10 +459,22 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 		if (keep && screen_service && stream->screenshot == SCREENSHOT_NEW) {
 			keep = screenshot_enabled() && write_tls_plist(tls, screenshot_announce(&stream->screenshot));
 		}
+		if (keep && log_service) {
+			keep = tls->plaintext_length == 0;
+			if (keep && !stream->log.active) {
+				keep = syslog_kmsg_begin(&stream->log);
+			} else if (keep && continuing) {
+				int count = syslog_kmsg_read(&stream->log, message->data, sizeof(message->data));
+				size_t written = 0;
+				keep = count >= 0 && (!count ||
+				    (SSL_write_ex(tls->connection, message->data, (size_t)count, &written) &&
+				    written == (size_t)count));
+			}
+		}
 		if (!keep) SSL_shutdown(tls->connection);
 	}
 	size_t header = file_service ? AFC_HEADER_SIZE : sizeof(uint32_t);
-	while (keep && tls->plaintext_length >= header) {
+	while (keep && !log_service && tls->plaintext_length >= header) {
 		size_t frame_size = 0;
 		if (file_service) {
 			frame_size = afc_request_size(tls->plaintext);
@@ -513,7 +534,8 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 		output = lockdown_tls_output(tls, message->data, sizeof(message->data));
 	}
 	bool more = keep && (deferred || lockdown_tls_pending(tls));
-	if (output < 0 || (!keep && !output) || (continuing && (!keep || !output)) || (more && publish_offers)) {
+	if (output < 0 || (!keep && !output) || (continuing && (!keep || (!log_service && !output))) ||
+	    (more && publish_offers)) {
 		message->transaction |= THYME_LOCKDOWN_ABORT;
 		output = 0;
 		keep = false;

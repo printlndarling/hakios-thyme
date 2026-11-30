@@ -44,6 +44,9 @@ class Transport:
         if reply:
             yield reply
 
+    def poll_log(self):
+        return ()
+
 
 class ReplyStreamTest(unittest.TestCase):
     def test_drains_chunks_lazily_and_preserves_base64_plus(self):
@@ -109,6 +112,23 @@ class BridgeTest(unittest.TestCase):
     def request_payload(self, payload, version=1):
         with self.exchange(payload, version) as (reply, _, _):
             return reply
+
+    def test_listen_reports_initial_attach_then_detach_and_reattach(self):
+        def event(stream):
+            length, version, message, tag = HEADER.unpack(stream.read(HEADER.size))
+            self.assertEqual((version, message, tag), (1, 8, 0))
+            return plistlib.loads(stream.read(length - HEADER.size))
+
+        command = plistlib.dumps({"MessageType": "Listen"})
+        with self.exchange(command) as (reply, _, stream):
+            self.assertEqual(reply["Number"], 0)
+            device = event(stream)
+            self.assertEqual(device["MessageType"], "Attached")
+            self.server.transport.present = False
+            detached = event(stream)
+            self.assertEqual(detached, {"MessageType": "Detached", "DeviceID": device["DeviceID"]})
+            self.server.transport.present = True
+            self.assertEqual(event(stream), device)
 
     def test_discovery_and_refused_port(self):
         entries = self.request(MessageType="ListDevices")["DeviceList"]

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **534 arguments**: 458 read by the kernel, 17 by the loader, 73 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **543 arguments**: 467 read by the kernel, 17 by the loader, 73 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -218,7 +218,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `soc_pas_mpss` | K | `hakios.mpss.c` | `CONFIG_SOC_PAS_MPSS` |  |
 | `soc_smem` | K | `hakios.mpss.c`, `hakios.socinfo.c` | `CONFIG_SOC_SMEM` |  |
 
-## Audio and battery (47)
+## Audio and battery (48)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -230,6 +230,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `adsp_new` | K | `hakios.adsp.c`, `hakios.thyme_adsp.c` | `CONFIG_ADSP_NEW` |  |
 | `adsp_pause` | K | `hakios.adsp.c`, `hakios.thyme_adsp.c` | `CONFIG_ADSP_PAUSE` |  |
 | `adsp_return` | K | `hakios.adsp.c`, `hakios.thyme_adsp.c` | `CONFIG_ADSP_RETURN` |  |
+| `adsp_start_delay` | K | `hakios.thyme_adsp.c` | `CONFIG_ADSP_START_DELAY` |  |
 | `adsp_step` | K | `hakios.adsp.c`, `hakios.thyme_adsp.c` | `CONFIG_ADSP_STEP` |  |
 | `adsp_umi` | K | `hakios.thyme_adsp.c`, `hakios.thyme_sound.c` | `CONFIG_ADSP_UMI` |  |
 | `adsp_wait` | K | `hakios.adsp.c`, `hakios.thyme_adsp.c` | `CONFIG_ADSP_WAIT` |  |
@@ -383,12 +384,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `torch_secs` | K | `hakios.thyme_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 | `umi_haptic` | K | `hakios.thyme_haptic.c` | `CONFIG_UMI_HAPTIC` |  |
 
-## Chip, thermal and PMIC (21)
+## Chip, thermal and PMIC (25)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `cpufreq` | K | `hakios.cpufreq.c`, `hakios.thyme_cpufreq.c` | `CONFIG_CPUFREQ` |  |
 | `cpufreq_dvfs` | K | `hakios.thyme_cpufreq.c` | `CONFIG_CPUFREQ_DVFS` |  |
+| `cpufreq_startup` | K | `hakios.thyme_cpufreq.c` | `CONFIG_CPUFREQ_STARTUP` |  |
 | `cpuload` | K | `hakios.cpufreq.c`, `hakios.thyme_cpufreq.c` | `CONFIG_CPULOAD` |  |
 | `ddr` | K | `hakios.cpufreq.c`, `hakios.thyme_cpufreq.c` | `CONFIG_DDR` |  |
 | `ddr_rest` | K | `hakios.cpufreq.c`, `hakios.thyme_cpufreq.c` | `CONFIG_DDR_REST` |  |
@@ -400,22 +402,26 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `pmic_list` | K | `hakios.pmic.c` | `CONFIG_PMIC_LIST` |  |
 | `pmic_modem_pon` | K | `hakios.pmic.c` | `CONFIG_PMIC_MODEM_PON` |  |
 | `pmic_modem_pon_sid` | K | `hakios.pmic.c` | `CONFIG_PMIC_MODEM_PON_SID` |  |
+| `power_trace` | K | `hakios.thyme_thermal.c` | `CONFIG_POWER_TRACE` |  |
 | `soc_smem_size` | K | `hakios.socinfo.c` | `CONFIG_SOC_SMEM_SIZE` |  |
 | `socinfo` | K | `hakios.socinfo.c` | `CONFIG_SOCINFO` |  |
 | `thermal` | K | `hakios.thermal.c`, `hakios.thyme_thermal.c` | `CONFIG_THERMAL` |  |
+| `thermal_battery_stop` | K | `hakios.thyme_thermal.c` | `CONFIG_THERMAL_BATTERY_STOP` |  |
 | `thermal_log` | K | `hakios.thermal.c` | `CONFIG_THERMAL_LOG` |  |
 | `thermal_poll` | K | `hakios.thermal.c` | `CONFIG_THERMAL_POLL` |  |
+| `thermal_rise_stop` | K | `hakios.thyme_thermal.c` | `CONFIG_THERMAL_RISE_STOP` |  |
 | `thermal_stop` | K | `hakios.thermal.c`, `hakios.thyme_thermal.c` | `CONFIG_THERMAL_STOP` |  |
 | `thermal_tm0` | K | `hakios.thermal.c` | `CONFIG_THERMAL_TM0` |  |
 | `thermal_tm1` | K | `hakios.thermal.c` | `CONFIG_THERMAL_TM1` |  |
 
-## CPU, memory and boot (16)
+## CPU, memory and boot (20)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `applog` | K | `(patch)` | `CONFIG_APPLOG` |  |
 | `applog_name` | K | `(patch)` | `CONFIG_APPLOG_NAME` |  |
 | `bootcpu` | KL | `loader.c`, `loader_return.c` | `CONFIG_BOOTCPU` |  |
+| `hdb_usb_log` | K | `(patch)` | `CONFIG_HDB_USB_LOG` |  |
 | `hv_wdt_pet` | K | `loader_return.c` |  | the loader, when it has armed the watchdog (the runner also passes it) |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `machine_name` | K | `GenericARMPE.cpp` | `CONFIG_MACHINE_NAME` |  |
@@ -423,11 +429,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
 | `return_cpu` | K | `loader_return.c` | `CONFIG_RETURN_CPU` |  |
 | `return_panic` | K | `loader_return.c` | `CONFIG_RETURN_PANIC` |  |
+| `sched_equal_quantum` | K | `(patch)` | `CONFIG_SCHED_EQUAL_QUANTUM` |  |
 | `small_cores` | K | `(patch)` | `CONFIG_SMALL_CORES` |  |
 | `small_cores_after` | K | `GenericARMPE.cpp` | `CONFIG_SMALL_CORES_AFTER` |  |
+| `startup_syscalls` | K | `(patch)` | `CONFIG_STARTUP_SYSCALLS` |  |
 | `syssleep` | K | `(patch)` | `CONFIG_SYSSLEEP` |  |
 | `systrace` | K | `(patch)`, `user_exception_trace.c` | `CONFIG_SYSTRACE` |  |
 | `systrace_name` | K | `(patch)` | `CONFIG_SYSTRACE_NAME` |  |
+| `turnstile_batch` | K | `(patch)` | `CONFIG_TURNSTILE_BATCH` |  |
 | `xpcproxy_idversion` | K | `(patch)` | `CONFIG_XPCPROXY_IDVERSION` |  |
 
 ## Debugging (6)

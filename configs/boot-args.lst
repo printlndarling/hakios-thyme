@@ -20,6 +20,7 @@ adsp_listen	k
 adsp_new	k
 adsp_pause	k
 adsp_return	k
+adsp_start_delay	k
 adsp_step	k
 adsp_umi	k
 adsp_wait	k
@@ -101,6 +102,7 @@ cc_fade	u
 cdsp	k
 cpufreq	k
 cpufreq_dvfs	k
+cpufreq_startup	k
 cpuload	k
 cpumask	l
 cpus	l
@@ -219,6 +221,7 @@ haptic_f0_probe	k
 haptic_f0_trace	k
 haptic_gain	k
 hdb_screen	k
+hdb_usb_log	k
 hv_wdt_pet	k
 loader_return_after	kl
 m2v_utrace	u
@@ -351,6 +354,7 @@ pmic_charger	k
 pmic_list	k
 pmic_modem_pon	k
 pmic_modem_pon_sid	k
+power_trace	k
 press_power	k
 press_power_gap	k
 press_power_ms	k
@@ -370,6 +374,7 @@ return_panic	k
 root_apfs	u
 sb_delay	u
 sbx	k
+sched_equal_quantum	k
 serial	l
 servreg	k
 slpi	k
@@ -430,6 +435,7 @@ sound_guard_as	k
 sound_pause	k
 sound_secs	k
 speaker_probe	k
+startup_syscalls	k
 surf_clear	k
 surf_wrap	k
 surftrace	k
@@ -439,8 +445,10 @@ syssleep	k
 systrace	k
 systrace_name	k
 thermal	k
+thermal_battery_stop	k
 thermal_log	k
 thermal_poll	k
+thermal_rise_stop	k
 thermal_stop	k
 thermal_tm0	k
 thermal_tm1	k
@@ -454,6 +462,7 @@ touch_rate	k
 touch_spi_hz	k
 touchscreen	k
 tu_debug	u
+turnstile_batch	k
 ufs	l
 ufs_bench	k
 ufs_check	k

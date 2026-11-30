@@ -396,7 +396,7 @@ xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
   -o out/thyme-boot/lockdown-usb devices/thyme/tools/lockdown-usb.c \
   devices/thyme/tools/lockdown-pairing.c devices/thyme/tools/lockdown-tls.c \
   devices/thyme/tools/afc-ram.c devices/thyme/tools/screenshot-link.c \
-  out/thyme-boot/installation-inventory.o
+  devices/thyme/tools/syslog-kmsg.c out/thyme-boot/installation-inventory.o
 python3 tools/hdb.py --host PHONE_LAN_IP push out/thyme-boot/lockdown-usb /private/var/tmp/lockdown-usb
 python3 tools/hdb.py --host PHONE_LAN_IP shell chmod 700 /private/var/tmp/lockdown-usb
 python3 tools/hdb.py --host PHONE_LAN_IP shell /private/var/tmp/lockdown-usb

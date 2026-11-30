@@ -10,6 +10,7 @@
 #define THYME_AFC_PORT 62081u
 #define THYME_INSTALLATION_PORT 62082u
 #define THYME_SCREENSHOT_PORT 62083u
+#define THYME_SYSLOG_PORT 62084u
 #define THYME_USBMUX_STREAMS 6u
 #define THYME_USBMUX_SLOT_MASK 0xffu
 #define THYME_LOCKDOWN_MESSAGE_MAX 32768u
@@ -30,6 +31,8 @@
 #define THYME_LOCKDOWN_CONTINUE 0x00080000u
 #define THYME_LOCKDOWN_SCREENSHOT 0x00040000u
 #define THYME_LOCKDOWN_OFFER_SCREENSHOT 0x00020000u
+#define THYME_LOCKDOWN_SYSLOG 0x00010000u
+#define THYME_LOCKDOWN_OFFER_SYSLOG 0x00008000u
 
 /* The native-endian transaction ID precedes a framed plist or, when
  * TLS_RECORD is set, one TLS record. Echo the ID on write. A TLS write
@@ -40,6 +43,7 @@
  * service after this TLS reply. ABORT resets the current stream.
  * MORE keeps a TLS response open. After the host acknowledges the
  * chunk, CONTINUE is a header-only request with a new transaction ID.
+ * The log service also uses CONTINUE for idle polls, which may return no data.
  * Echo the connection ID on write. CLOSED is a header-only event. */
 struct thyme_lockdown_message {
 	uint32_t transaction;

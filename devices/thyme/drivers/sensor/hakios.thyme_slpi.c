@@ -6768,7 +6768,7 @@ fastrpc_decode(uint32_t sc, const uint8_t *blob, uint32_t length, struct fastrpc
 	for (uint32_t i = 0; i < count; i++) {
 		uint32_t size, skip;
 
-		if (at + 4 > length) {
+		if (length - at < 4) {
 			return -1;
 		}
 		memcpy(&size, blob + at, 4);
@@ -6780,11 +6780,11 @@ fastrpc_decode(uint32_t sc, const uint8_t *blob, uint32_t length, struct fastrpc
 			continue;
 		}
 		skip = align ? 8 - align : 0;
-		at += skip;
-		align = (align + skip) & 7;
-		if (at + size > length) {
+		if (skip > length - at || size > length - at - skip) {
 			return -1;
 		}
+		at += skip;
+		align = (align + skip) & 7;
 		io[i].size = size;
 		io[i].data = __DECONST(uint8_t *, blob + at);
 		at += size;
@@ -6860,7 +6860,7 @@ fastrpc_out_lens(uint32_t sc, const uint8_t *blob, uint32_t length, uint32_t *le
 	for (uint32_t i = 0; i < count; i++) {
 		uint32_t size, skip;
 
-		if (at + 4 > length) {
+		if (length - at < 4) {
 			return -1;
 		}
 		memcpy(&size, blob + at, 4);
@@ -6870,11 +6870,11 @@ fastrpc_out_lens(uint32_t sc, const uint8_t *blob, uint32_t length, uint32_t *le
 			continue;
 		}
 		skip = align ? 8 - align : 0;
-		at += skip;
-		align = (align + skip) & 7;
-		if (at + size > length) {
+		if (skip > length - at || size > length - at - skip) {
 			return -1;
 		}
+		at += skip;
+		align = (align + skip) & 7;
 		at += size;
 		align = (align + size) & 7;
 	}
@@ -6884,7 +6884,7 @@ fastrpc_out_lens(uint32_t sc, const uint8_t *blob, uint32_t length, uint32_t *le
 	for (uint32_t i = 0; i < outs; i++) {
 		uint32_t len = 0;
 
-		if (at + 4 <= length) {
+		if (length - at >= 4) {
 			memcpy(&len, blob + at, 4);
 			at += 4;
 		}
@@ -9102,14 +9102,38 @@ cdsp_dma_attach(uint64_t root_pa)
 	return actual == match && (route & 0x300ff) == bank;
 }
 
+/* The DSP can use either advertised receive intent for a reply. The
+ * FastRPC context selects the call; the GLINK intent selects the credit.
+ */
+struct cdsp_rpc_pending {
+	uint64_t ctx;
+	uint32_t tx_intent;
+	int32_t result;
+	bool sent, answered;
+};
+
+struct cdsp_rpc_queue {
+	struct cdsp_rpc_pending call[2];
+	uint32_t receive[2];
+};
+
+static bool
+cdsp_rpc_complete(const struct cdsp_rpc_pending *call)
+{
+	return call->sent && call->answered;
+}
+
 static int
-cdsp_rpc_reply(uint32_t tx_intent, uint32_t rx_intent, uint64_t expected_ctx, int32_t *result, bool *tx_done)
+cdsp_rpc_poll(struct cdsp_rpc_queue *queue)
 {
 	uint32_t descriptor = cdsp_glink.descriptor;
 	uint32_t head = smem_word(descriptor + GLINK_THEIR_HEAD);
 	uint32_t tail = smem_word(descriptor + GLINK_THEIR_TAIL);
 	if (!cdsp_glink_index_ok(head) || !cdsp_glink_index_ok(tail)) {
-		return -1;
+		return EPROTO;
+	}
+	if (rd(cdsp_dma.cb + 0x58) & CDSP_RPC_FSR) {
+		return EFAULT;
 	}
 	unsigned span = (head + CDSP_GLINK_QUEUE_SIZE - tail) % CDSP_GLINK_QUEUE_SIZE;
 	if (span == 0) {
@@ -9117,12 +9141,18 @@ cdsp_rpc_reply(uint32_t tx_intent, uint32_t rx_intent, uint64_t expected_ctx, in
 	}
 	settle();
 	struct glink_message msg;
-	if (!smem_peek(cdsp_glink.rx + tail, &msg, sizeof(msg))) {
-		return -1;
+	if (!smem_peek(cdsp_glink.rx + tail, &msg, sizeof(msg)) ||
+	    msg.param1 != cdsp_glink.fastrpc_remote_id) {
+		return EPROTO;
 	}
-	int used = sizeof(msg), reply = 0;
-	if (msg.command == GLINK_DATA && msg.param1 == cdsp_glink.fastrpc_remote_id &&
-	    rx_intent != 0 && msg.param2 == rx_intent) {
+	int used = sizeof(msg);
+	switch (msg.command) {
+	case GLINK_DATA: {
+		uint32_t *credit = queue->receive[0] == msg.param2 ? &queue->receive[0] :
+		    queue->receive[1] == msg.param2 ? &queue->receive[1] : NULL;
+		if (!msg.param2 || credit == NULL) {
+			return EPROTO;
+		}
 		uint32_t sizes[2];
 		if (span < used + sizeof(sizes)) {
 			return 0;
@@ -9130,7 +9160,7 @@ cdsp_rpc_reply(uint32_t tx_intent, uint32_t rx_intent, uint64_t expected_ctx, in
 		uint32_t at = (tail + used) % CDSP_GLINK_QUEUE_SIZE;
 		if (!smem_peek(cdsp_glink.rx + at, sizes, sizeof(sizes)) || sizes[1] != 0 ||
 		    sizes[0] < 12 || sizes[0] > CDSP_FASTRPC_INTENT_SIZE) {
-			return -1;
+			return EPROTO;
 		}
 		used += sizeof(sizes);
 		unsigned padded = (sizes[0] + 7) & ~7u;
@@ -9144,66 +9174,137 @@ cdsp_rpc_reply(uint32_t tx_intent, uint32_t rx_intent, uint64_t expected_ctx, in
 		}
 		used += padded;
 		uint64_t ctx = words[0] | ((uint64_t)words[1] << 32);
-		*result = (int32_t)words[2];
-		printf("UMI cdsp: FastRPC response ctx=%#llx retval=%d bytes=%u\n", (unsigned long long)ctx, *result, sizes[0]);
-		if (!cdsp_glink_send((struct glink_message){ GLINK_DONE, CDSP_FASTRPC_LOCAL_ID, rx_intent }, NULL, 0)) {
-			return -1;
+		struct cdsp_rpc_pending *call = queue->call[0].ctx == ctx ? &queue->call[0] :
+		    queue->call[1].ctx == ctx ? &queue->call[1] : NULL;
+		printf("UMI cdsp: FastRPC response ctx=%#llx retval=%d bytes=%u\n",
+		    (unsigned long long)ctx, (int32_t)words[2], sizes[0]);
+		if (!ctx || call == NULL || call->answered) {
+			return EPROTO;
 		}
-		reply = ctx == expected_ctx ? 1 : -1;
-	} else if (msg.param1 == cdsp_glink.fastrpc_remote_id && msg.command == GLINK_INTENT) {
-		used = cdsp_glink_intents(msg, tail, span);
-	} else if (msg.param1 == cdsp_glink.fastrpc_remote_id &&
-	    (msg.command == GLINK_DONE || msg.command == GLINK_DONE_REUSE) &&
-	    msg.param2 == tx_intent) {
-		/* Some firmware sends DONE_REUSE even with reuse negotiated off.
-		 * A subsequent call still asks for a fresh intent advertisement.
-		 */
-		*tx_done = true;
-	} else if (msg.param1 != cdsp_glink.fastrpc_remote_id ||
-	    (msg.command != GLINK_INTENT_REQUEST_ACK && msg.command != GLINK_SIGNALS)) {
-		printf("UMI cdsp: FastRPC unexpected GLINK cmd=%u channel=%u arg=%#x\n", msg.command, msg.param1, msg.param2);
-		return -1;
+		if (!cdsp_glink_send((struct glink_message){ GLINK_DONE, CDSP_FASTRPC_LOCAL_ID, msg.param2 }, NULL, 0)) {
+			return EIO;
+		}
+		*credit = 0;
+		call->result = (int32_t)words[2];
+		call->answered = true;
+		break;
 	}
-	if (used <= 0) {
-		return used;
+	case GLINK_INTENT:
+		used = cdsp_glink_intents(msg, tail, span);
+		if (used <= 0) {
+			return used < 0 ? EPROTO : 0;
+		}
+		break;
+	case GLINK_DONE:
+	case GLINK_DONE_REUSE: {
+		/* Reuse is negotiated off, even if firmware sends DONE_REUSE. */
+		bool known = false;
+		for (unsigned i = 0; i < 2; i++) {
+			struct cdsp_rpc_pending *call = &queue->call[i];
+			if (call->ctx && call->tx_intent == msg.param2 && !call->sent) {
+				call->sent = true;
+				known = true;
+				break;
+			}
+		}
+		if (!known && msg.param2 != cdsp_glink.remote_intent_id) {
+			return EPROTO;
+		}
+		break;
+	}
+	case GLINK_INTENT_REQUEST_ACK:
+		if (!msg.param2) {
+			return EIO;
+		}
+		break;
+	case GLINK_SIGNALS:
+		break;
+	default:
+		printf("UMI cdsp: FastRPC unexpected GLINK cmd=%u channel=%u arg=%#x\n",
+		    msg.command, msg.param1, msg.param2);
+		return EPROTO;
 	}
 	settle();
 	smem_poke(descriptor + GLINK_THEIR_TAIL, (tail + used) % CDSP_GLINK_QUEUE_SIZE);
-	return reply;
+	return 0;
 }
 
-/* Each synchronous invocation owns the page until the transmit completion
- * and the matching FastRPC reply have both arrived.
- */
 static int
-cdsp_rpc_call(uint32_t client, uint32_t handle, uint32_t scalars, uint64_t ctx, uint32_t rx_intent,
-    uint32_t bytes, unsigned timeout_ms)
+cdsp_rpc_send(struct cdsp_rpc_queue *queue, unsigned slot, uint32_t client, uint32_t tid,
+    uint32_t handle, uint32_t scalars, uint64_t ctx, uint32_t offset, uint32_t bytes)
 {
+	struct cdsp_rpc_pending *call = &queue->call[slot];
+	if ((call->ctx && !cdsp_rpc_complete(call)) || !cdsp_glink_intents_ready()) {
+		return EBUSY;
+	}
+	uint32_t tx_intent = cdsp_glink.remote_intent_id;
+	const struct cdsp_rpc_pending *other = &queue->call[1 - slot];
+	if (other->ctx && !other->sent && other->tx_intent == tx_intent) {
+		return EPROTO;
+	}
 	struct {
 		uint32_t bytes, left;
 		struct fastrpc_msg msg;
-	} packet = { sizeof(struct fastrpc_msg), 0, { (int32_t)client, 1, ctx, handle, scalars,
-	    CDSP_RPC_REMOTE_ADDR, bytes } };
-	uint32_t tx_intent = cdsp_glink.remote_intent_id;
+	} packet = { sizeof(struct fastrpc_msg), 0, { (int32_t)client, (int32_t)tid, ctx, handle, scalars,
+	    CDSP_RPC_REMOTE_ADDR + offset, bytes } };
 	if (!cdsp_glink_send((struct glink_message){ GLINK_DATA, CDSP_FASTRPC_LOCAL_ID, tx_intent },
 	    (const char *)&packet, sizeof(packet))) {
 		return EIO;
 	}
-	printf("UMI cdsp: sent FastRPC client=%u handle=%u scalars=%#x ctx=%#llx intent=%u\n",
-	    client, handle, scalars, (unsigned long long)ctx, tx_intent);
-	int32_t result = 0;
-	bool sent = false, answered = false;
+	cdsp_glink.remote_intent_size = 0;
+	*call = (struct cdsp_rpc_pending){ .ctx = ctx, .tx_intent = tx_intent };
+	printf("UMI cdsp: sent FastRPC client=%u tid=%u handle=%u scalars=%#x ctx=%#llx intent=%u\n",
+	    client, tid, handle, scalars, (unsigned long long)ctx, tx_intent);
+	return 0;
+}
+
+/* A page stays owned by the DSP until both completions arrive. */
+static int
+cdsp_rpc_call(uint32_t client, uint32_t handle, uint32_t scalars, uint64_t ctx, uint32_t rx_intent,
+    uint32_t bytes, unsigned timeout_ms)
+{
+	struct cdsp_rpc_queue queue = { .receive = { rx_intent } };
+	int error = cdsp_rpc_send(&queue, 0, client, 1, handle, scalars, ctx, 0, bytes);
+	if (error) {
+		return error;
+	}
 	for (unsigned i = 0; i < timeout_ms; i++) {
-		int reply = cdsp_rpc_reply(tx_intent, rx_intent, ctx, &result, &sent);
-		if (reply < 0) {
-			return EPROTO;
+		error = cdsp_rpc_poll(&queue);
+		if (error) {
+			return error;
 		}
-		answered |= reply == 1;
-		if (rd(cdsp_dma.cb + 0x58) & CDSP_RPC_FSR) {
-			return EFAULT;
+		if (cdsp_rpc_complete(&queue.call[0])) {
+			return queue.call[0].result == 0 ? 0 : EIO;
 		}
-		if (answered && sent) {
-			return result == 0 ? 0 : EIO;
+		sleep_ms(1);
+	}
+	return ETIMEDOUT;
+}
+
+static int
+cdsp_rpc_reserve(struct cdsp_rpc_queue *queue, uint32_t rx_intent)
+{
+	uint32_t *credit = queue->receive[0] == 0 ? &queue->receive[0] :
+	    queue->receive[1] == 0 ? &queue->receive[1] : NULL;
+	if (credit == NULL || !rx_intent || queue->receive[0] == rx_intent || queue->receive[1] == rx_intent) {
+		return EBUSY;
+	}
+	*credit = rx_intent;
+	const uint32_t pair[] = { CDSP_FASTRPC_INTENT_SIZE, rx_intent };
+	cdsp_glink.remote_intent_size = 0;
+	if (!cdsp_glink_send((struct glink_message){ GLINK_INTENT, CDSP_FASTRPC_LOCAL_ID, 1 },
+	    (const char *)pair, sizeof(pair)) ||
+	    !cdsp_glink_send((struct glink_message){ GLINK_INTENT_REQUEST, CDSP_FASTRPC_LOCAL_ID,
+	    CDSP_FASTRPC_INTENT_SIZE }, NULL, 0)) {
+		return EIO;
+	}
+	for (unsigned i = 0; i < 500; i++) {
+		int error = cdsp_rpc_poll(queue);
+		if (error) {
+			return error;
+		}
+		if (cdsp_glink_intents_ready()) {
+			return 0;
 		}
 		sleep_ms(1);
 	}
@@ -9213,27 +9314,8 @@ cdsp_rpc_call(uint32_t client, uint32_t handle, uint32_t scalars, uint64_t ctx, 
 static int
 cdsp_rpc_new_intents(uint32_t rx_intent)
 {
-	const uint32_t pair[] = { CDSP_FASTRPC_INTENT_SIZE, rx_intent };
-	uint32_t last_tx = cdsp_glink.remote_intent_id;
-	cdsp_glink.remote_intent_size = 0;
-	if (!cdsp_glink_send((struct glink_message){ GLINK_INTENT, CDSP_FASTRPC_LOCAL_ID, 1 },
-	    (const char *)pair, sizeof(pair)) ||
-	    !cdsp_glink_send((struct glink_message){ GLINK_INTENT_REQUEST, CDSP_FASTRPC_LOCAL_ID,
-	    CDSP_FASTRPC_INTENT_SIZE }, NULL, 0)) {
-		return EIO;
-	}
-	for (unsigned i = 0; i < 500; i++) {
-		int32_t result;
-		bool done = false;
-		if (cdsp_rpc_reply(last_tx, 0, 0, &result, &done) < 0) {
-			return EPROTO;
-		}
-		if (cdsp_glink_intents_ready()) {
-			return 0;
-		}
-		sleep_ms(1);
-	}
-	return ETIMEDOUT;
+	struct cdsp_rpc_queue queue = { 0 };
+	return cdsp_rpc_reserve(&queue, rx_intent);
 }
 
 static int
@@ -9451,6 +9533,329 @@ cdsp_rpc_user_listener(uint8_t *buf, uint32_t client, uint32_t *next_intent, boo
 	return cdsp_rpc_user_close(buf, client, next_intent, page_idle, handle);
 }
 
+#define CDSP_LISTENER_OFFSET CDSP_RPC_PAGE
+#define CDSP_LISTENER_BYTES  (16u << 10)
+#define CDSP_LISTENER_INPUT  2048u
+#define CDSP_FILE_CHUNK      4096u
+
+static const char cdsp_module_name[] = "libhakios_cdsp_probe_skel.so";
+static const char cdsp_module_uri[] =
+    "file:///libhakios_cdsp_probe_skel.so?hakios_cdsp_probe_skel_invoke";
+
+struct cdsp_rpc_reverse {
+	struct cdsp_rpc_queue queue;
+	uint8_t *buf, *reply, *chunk, *input;
+	uint32_t *numbers;
+	uint32_t client, intent, context, result, reply_size, requests;
+	const uint8_t *file;
+	uint32_t file_size, pos, bytes_read;
+	bool file_open;
+};
+
+static bool
+cdsp_rpc_probe_name(const char *name)
+{
+	if (name == NULL) {
+		return false;
+	}
+	const char *base = strrchr(name, '/');
+	return strcmp(base ? base + 1 : name, cdsp_module_name) == 0;
+}
+
+/* Only the locally staged probe can be read through this listener. */
+static int32_t
+cdsp_rpc_reverse_serve(struct cdsp_rpc_reverse *listener, uint32_t handle, uint32_t sc, uint32_t length)
+{
+	struct fastrpc_io in[5] = { 0 };
+	uint32_t lens[2] = { 0 }, result[2] = { 0 }, args[3] = { 0 };
+	int count = fastrpc_decode(sc, listener->input, length, in, 5);
+	int outputs = fastrpc_out_lens(sc, listener->input, length, lens, 2);
+	if (count < 1 || outputs < 0 || in[0].size < sizeof(uint32_t) || (sc & 0xff)) {
+		return (int32_t)AEE_EBADPARM;
+	}
+	memcpy(args, in[0].data, MIN(sizeof(args), in[0].size));
+	struct fastrpc_io out[] = { { lens[0], (void *)result }, { lens[1], listener->chunk } };
+	uint32_t kind = sc >> 24;
+	if (handle == 0 && sc == 0x00020200 && lens[0] == sizeof(result) && lens[1] <= CDSP_FILE_CHUNK) {
+		const char *name = fastrpc_string(&in[1]);
+		if (name == NULL || strcmp(name, "apps_std") != 0) {
+			return ENOENT;
+		}
+		result[0] = 1;
+		memset(listener->chunk, 0, lens[1]);
+	} else if (handle == 0 && sc == 0x01010200 && args[0] == 1 &&
+	    lens[0] == sizeof(uint32_t) && lens[1] <= CDSP_FILE_CHUNK) {
+		memset(listener->chunk, 0, lens[1]);
+	} else if (handle == 1 || handle == UINT32_MAX) {
+		switch (sc) {
+		case 0x00030100: /* fopen */
+		case 0x13050100: { /* fopen_with_env */
+			unsigned name_idx = kind == 0 ? 1 : 3;
+			const char *name = fastrpc_string(&in[name_idx]);
+			const char *mode = fastrpc_string(&in[name_idx + 1]);
+			printf("UMI cdsp: reverse file open probe=%d\n", cdsp_rpc_probe_name(name));
+			if (!cdsp_rpc_probe_name(name) || !listener->file) {
+				return ENOENT;
+			}
+			if (mode == NULL || (strcmp(mode, "r") != 0 && strcmp(mode, "rb") != 0) ||
+			    lens[0] != 4 || listener->file_open) {
+				return (int32_t)AEE_EBADPARM;
+			}
+			listener->file_open = true;
+			listener->pos = 0;
+			result[0] = 1;
+			break;
+		}
+		case 0x04010200: { /* fread */
+			if (!listener->file_open || args[0] != 1 || in[0].size < 8 ||
+			    lens[0] != sizeof(result) || lens[1] != args[1] || lens[1] > CDSP_FILE_CHUNK) {
+				return (int32_t)AEE_EBADPARM;
+			}
+			uint32_t bytes = MIN(lens[1], listener->file_size - listener->pos);
+			memset(listener->chunk, 0, lens[1]);
+			memcpy(listener->chunk, listener->file + listener->pos, bytes);
+			listener->pos += bytes;
+			listener->bytes_read += bytes;
+			result[0] = bytes;
+			result[1] = listener->pos >= listener->file_size;
+			break;
+		}
+		case 0x09010000: { /* fseek */
+			if (!listener->file_open || args[0] != 1 || in[0].size < sizeof(args) || args[2] > 2) {
+				return (int32_t)AEE_EBADPARM;
+			}
+			int64_t base = args[2] == 0 ? 0 : args[2] == 1 ? listener->pos : listener->file_size;
+			int64_t pos = base + (int32_t)args[1];
+			if (pos < 0 || pos > listener->file_size) {
+				return (int32_t)AEE_EBADPARM;
+			}
+			listener->pos = (uint32_t)pos;
+			break;
+		}
+		case 0x08010100: /* ftell */
+		case 0x0a010100: /* flen */
+			if (!listener->file_open || args[0] != 1 || lens[0] != (kind == 8 ? 4 : 8)) {
+				return (int32_t)AEE_EBADPARM;
+			}
+			result[0] = kind == 8 ? listener->pos : listener->file_size;
+			break;
+		case 0x03010000: /* fclose */
+			if (!listener->file_open || args[0] != 1) {
+				return (int32_t)AEE_EBADPARM;
+			}
+			listener->file_open = false;
+			break;
+		default:
+			return (int32_t)AEE_EBADPARM;
+		}
+	} else {
+		return (int32_t)AEE_EBADPARM;
+	}
+	if (outputs) {
+		listener->reply_size = fastrpc_encode(out, outputs, listener->reply, CDSP_FILE_CHUNK + 64);
+		if (!listener->reply_size) {
+			return (int32_t)AEE_EBADPARM;
+		}
+	}
+	return 0;
+}
+
+static int
+cdsp_rpc_next2(struct cdsp_rpc_reverse *listener)
+{
+	const struct cdsp_rpc_pending *call = &listener->queue.call[1];
+	if (call->ctx && !cdsp_rpc_complete(call)) {
+		return EBUSY;
+	}
+	uint8_t *buf = listener->buf + CDSP_LISTENER_OFFSET;
+	const uint64_t base = CDSP_RPC_IOVA + CDSP_LISTENER_OFFSET;
+	const uint64_t physical = CDSP_RPC_REMOTE_ADDR + CDSP_LISTENER_OFFSET;
+	uint32_t control[] = { listener->context, listener->result, listener->reply_size, CDSP_LISTENER_INPUT };
+	const uint32_t lengths[] = { sizeof(control), listener->reply_size, 4 * sizeof(uint32_t), CDSP_LISTENER_INPUT };
+	const void *sources[] = { control, listener->reply, NULL, NULL };
+
+	memset(buf, 0, CDSP_LISTENER_BYTES);
+	uint32_t bytes = fastrpc_build(buf, base, physical, 4, lengths, sources);
+	const struct fastrpc_remote_buf *args = (const void *)buf;
+	listener->numbers = (void *)(buf + args[2].pv - base);
+	listener->input = buf + args[3].pv - base;
+	cdsp_dma_flush((vm_offset_t)buf, bytes);
+	uint32_t intent = listener->intent++;
+	int error = cdsp_rpc_reserve(&listener->queue, intent);
+	if (!error) {
+		error = cdsp_rpc_send(&listener->queue, 1, listener->client, 2, 3, 0x04020200,
+		    ((uint64_t)intent << 8) | 1, CDSP_LISTENER_OFFSET, bytes);
+	}
+	return error;
+}
+
+static int
+cdsp_rpc_external_exchange(struct cdsp_rpc_reverse *listener, uint32_t client, uint32_t handle,
+    uint32_t scalars, uint32_t size, bool release)
+{
+	uint32_t intent = listener->intent++;
+	struct cdsp_rpc_queue *queue = &listener->queue;
+	cdsp_dma_flush((vm_offset_t)listener->buf, size);
+	int error = cdsp_rpc_reserve(queue, intent);
+	if (!error) {
+		error = cdsp_rpc_send(queue, 0, client, 1, handle, scalars, ((uint64_t)intent << 8) | 1, 0, size);
+	}
+	if (error) {
+		return error;
+	}
+	uint64_t deadline = now_us() + 5000000;
+	do {
+		error = cdsp_rpc_poll(queue);
+		if (error) {
+			return error;
+		}
+		if (cdsp_rpc_complete(&queue->call[0])) {
+			cdsp_dma_flush((vm_offset_t)listener->buf, size);
+			return queue->call[0].result == 0 ? 0 : EIO;
+		}
+		if (!release && cdsp_rpc_complete(&queue->call[1])) {
+			uint32_t retval = (uint32_t)queue->call[1].result;
+			listener->reply_size = 0;
+			if (retval == 0) {
+				cdsp_dma_flush((vm_offset_t)listener->buf + CDSP_LISTENER_OFFSET, CDSP_LISTENER_BYTES);
+				const uint32_t *numbers = listener->numbers;
+				printf("UMI cdsp: reverse ctx=%#x handle=%#x sc=%#x bytes=%u\n",
+				    numbers[0], numbers[1], numbers[2], numbers[3]);
+				if (!numbers[0] || numbers[3] > CDSP_LISTENER_INPUT || ++listener->requests > 48) {
+					return EPROTO;
+				}
+				listener->context = numbers[0];
+				listener->result = (uint32_t)cdsp_rpc_reverse_serve(listener, numbers[1], numbers[2], numbers[3]);
+				printf("UMI cdsp: reverse sc=%#x result=%#x reply=%u\n",
+				    numbers[2], listener->result, listener->reply_size);
+			} else if (retval == 0x80000434u) {
+				listener->context = 0;
+				listener->result = UINT32_MAX;
+				sleep_ms(10);
+			} else {
+				return EIO;
+			}
+			error = cdsp_rpc_next2(listener);
+			if (error) {
+				return error;
+			}
+		}
+		sleep_ms(1);
+	} while (now_us() < deadline);
+	return ETIMEDOUT;
+}
+
+static int
+cdsp_rpc_external_run(struct cdsp_rpc_reverse *listener)
+{
+	uint8_t *buf = listener->buf;
+	const uint32_t why_len = 128;
+	const uint32_t open[] = { sizeof(cdsp_module_uri), why_len };
+	const uint32_t open_lengths[] = { sizeof(open), sizeof(cdsp_module_uri), 2 * sizeof(uint32_t), why_len };
+	const void *open_sources[] = { open, cdsp_module_uri, NULL, NULL };
+	const struct fastrpc_remote_buf *args = (const void *)buf;
+
+	int error = cdsp_rpc_next2(listener);
+	if (error) {
+		return error;
+	}
+	memset(buf, 0, CDSP_RPC_PAGE);
+	uint32_t size = fastrpc_build(buf, CDSP_RPC_IOVA, CDSP_RPC_REMOTE_ADDR, 4, open_lengths, open_sources);
+	uint32_t *open_result = (void *)(buf + args[2].pv - CDSP_RPC_IOVA);
+	open_result[1] = UINT32_MAX;
+	error = cdsp_rpc_external_exchange(listener, listener->client, 0, 0x00020200, size, false);
+	if (error) {
+		return error;
+	}
+	uint32_t handle = open_result[0];
+	printf("UMI cdsp: external open handle=%#x dlret=%#x callbacks=%u bytes read=%u\n",
+	    handle, open_result[1], listener->requests, listener->bytes_read);
+	if (open_result[1] || !handle || handle == UINT32_MAX || !listener->bytes_read) {
+		return ENOENT;
+	}
+
+	uint8_t left[128], right[128];
+	for (unsigned i = 0; i < sizeof(left); ++i) {
+		left[i] = (uint8_t)(i * 17 + 23);
+		right[i] = (uint8_t)(i * 11 + 129);
+	}
+	const uint32_t lengths[] = { sizeof(left), sizeof(right), sizeof(left) };
+	const void *sources[] = { left, right, NULL };
+	memset(buf, 0, CDSP_RPC_PAGE);
+	size = fastrpc_build(buf, CDSP_RPC_IOVA, CDSP_RPC_REMOTE_ADDR, 3, lengths, sources);
+	uint8_t *sum = buf + args[2].pv - CDSP_RPC_IOVA;
+	memset(sum, 0xa5, sizeof(left));
+	error = cdsp_rpc_external_exchange(listener, listener->client, handle, 0x00020100, size, false);
+	if (error) {
+		return error;
+	}
+	unsigned correct = 0;
+	for (unsigned i = 0; i < sizeof(left); ++i) {
+		correct += sum[i] == (uint8_t)(left[i] + right[i]);
+	}
+	printf("UMI cdsp: external module vector sum matched %u/%zu bytes\n", correct, sizeof(left));
+
+	memset(buf, 0, CDSP_RPC_PAGE);
+	const uint32_t close[] = { handle, why_len };
+	const uint32_t close_lengths[] = { sizeof(close), sizeof(uint32_t), why_len };
+	const void *close_sources[] = { close, NULL, NULL };
+	size = fastrpc_build(buf, CDSP_RPC_IOVA, CDSP_RPC_REMOTE_ADDR, 3, close_lengths, close_sources);
+	uint32_t *close_result = (void *)(buf + args[1].pv - CDSP_RPC_IOVA);
+	*close_result = UINT32_MAX;
+	error = cdsp_rpc_external_exchange(listener, listener->client, 0, 0x01010200, size, false);
+	if (error) {
+		return error;
+	}
+	printf("UMI cdsp: external close handle=%#x dlret=%#x\n", handle, *close_result);
+	return correct == sizeof(left) && *close_result == 0 ? 0 : EIO;
+}
+
+static int
+cdsp_rpc_user_external(uint8_t *buf, uint32_t client, uint32_t intent)
+{
+	uint64_t image_size = 0;
+	const uint8_t *file = hakios_image_file("share/cdsp-probe", cdsp_module_name, &image_size, NULL);
+	/* ELF32, little-endian, ET_DYN, EM_HEXAGON. */
+	static const uint8_t kind[] = { 3, 0, 164, 0 };
+	bool valid = file && image_size >= 52 && image_size <= 65536 &&
+	    memcmp(file, "\177ELF\001\001", 6) == 0 && memcmp(file + 16, kind, sizeof(kind)) == 0;
+	printf("UMI cdsp: staged external module bytes=%u\n", valid ? (uint32_t)image_size : 0);
+
+	struct cdsp_rpc_reverse listener = { .buf = buf, .client = client, .intent = intent, .result = UINT32_MAX };
+	int error = ENOENT;
+	if (file && !valid) {
+		error = ENOEXEC;
+	} else if (valid) {
+		const uint32_t scratch_size = 2 * CDSP_FILE_CHUNK + 64;
+		uint8_t *scratch = kalloc_data(scratch_size, Z_WAITOK | Z_ZERO);
+		error = ENOMEM;
+		if (scratch != NULL) {
+			listener.reply = scratch;
+			listener.chunk = scratch + CDSP_FILE_CHUNK + 64;
+			listener.file = file;
+			listener.file_size = (uint32_t)image_size;
+			error = cdsp_rpc_external_run(&listener);
+			kfree_data(scratch, scratch_size);
+		}
+	}
+	/* Release requires ownership of the control page. Any pending listener
+	 * output has its own DMA pages, which stay mapped through PAS shutdown.
+	 */
+	const struct cdsp_rpc_pending *control = &listener.queue.call[0];
+	if (!control->ctx || cdsp_rpc_complete(control)) {
+		memset(buf, 0, CDSP_RPC_PAGE);
+		const uint32_t length = sizeof(client);
+		const void *source = &client;
+		uint32_t size = fastrpc_build(buf, CDSP_RPC_IOVA, CDSP_RPC_REMOTE_ADDR, 1, &length, &source);
+		int release = cdsp_rpc_external_exchange(&listener, 0, 1, 0x01010000, size, true);
+		printf("UMI cdsp: external process INIT_RELEASE result=%d\n", release);
+		if (!error) {
+			error = release;
+		}
+	}
+	return error;
+}
+
 static int
 cdsp_rpc_create(uint8_t *buf, uint32_t args_size, const uint8_t *image, uint32_t length, uint32_t heap_size,
     unsigned stage)
@@ -9493,6 +9898,10 @@ cdsp_rpc_create(uint8_t *buf, uint32_t args_size, const uint8_t *image, uint32_t
 		}
 	}
 
+	if (!module_error && stage >= 13) {
+		return cdsp_rpc_user_external(buf, client, next_intent);
+	}
+
 	memset(buf, 0, CDSP_RPC_PAGE);
 	const uint32_t release_length = sizeof(client);
 	const void *release_arg = &client;
@@ -9526,6 +9935,9 @@ hakios_thyme_cdsp_capability_probe(unsigned stage)
 			return error;
 		}
 		args_size = (image_size + 2 * CDSP_RPC_PAGE - 1) & ~(CDSP_RPC_PAGE - 1);
+		if (stage >= 13) {
+			args_size = MAX(args_size, CDSP_LISTENER_OFFSET + CDSP_LISTENER_BYTES);
+		}
 		const uint32_t mib = 1024 * 1024;
 		heap_size = (MAX(3u * mib, 4u * image_size) + mib - 1) & ~(mib - 1);
 	}
