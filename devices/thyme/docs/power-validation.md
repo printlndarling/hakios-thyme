@@ -2144,4 +2144,45 @@ meter. The run completed all 160 s under ordinary DVFS without
 triggering any thermal guard, returned to Android cleanly, and kept the
 `logdump` SHA-256 unchanged.
 
+## UEFI loader `CPU0` `WFE` clock-gating and XNU `WFI` residency audit
+
+In the `bootcpu=7 cpus=7` architecture, physical Silver Core 0 (`CPU0` /
+`cpu-0-0`) remains in `xnuloader`'s `run_on_other_cpu()` watch loop to
+service UEFI `BlockIo` requests (`block_poll()`), 5 s Qualcomm PMIC
+battery updates (`charger_poll()`), 5 s Haven virtual watchdog pets
+(`wdt_pet()`), and kernel return handoff. Previously, `run_on_other_cpu()`
+spun in a 100% duty-cycle busy loop (`for (volatile int i = 0; i < 300; i++) {}`),
+keeping `cpu-0-0` continuously active and making `cpu-0-0` the hottest
+on-die sensor (`41.3 °C`) after the seven XNU cores went idle.
+
+`xnuloader/loader.c` now enables the ARMv8 architectural virtual-counter
+event stream on `CPU0` (`CNTKCTL_EL1.EVNTEN=1, EVNTI=10`, firing an event
+every `1024` ticks / `~53.3 us` at `19.2 MHz`) when entering
+`watching_only` mode and replaces the busy-wait spin with `dsb sy; wfe`,
+while `drivers/storage/hakios.ufs.c` (`ufs_request()`) issues `dsb sy; sev`
+after publishing `ufs_page->ask.request` so `CPU0` wakes immediately on
+every UFS request.
+
+A 150 s hardware run (`SOAK_POWER_TRACE=1`, standard 60 s
+`cpufreq_startup=1` followed by 90 s of ordinary full-range DVFS)
+booted kernel `f773b05ff024`, loader `3a25dbfac8e8` (`xnu-usb.img`
+`daeb86303d58`), and companion `c43fb00c9764` from Android Dozing
+(`28.0 °C` CPU/GPU max, `25.2 °C` battery).
+
+| Metric | Observed value |
+|---|---|
+| `CPU0` (`xnuloader`) hardware `WFE` sleeps | `2,372,224` (`core 0 watch: 2372224 WFE sleeps`) |
+| Gold cluster (`CPU4..6`) `WFI` entries/s at 70–148 s (`power_trace=1`) | `0–27` WFI entries/s per core (continuous `40–1000 ms` WFI residencies) |
+| Total task CPU at 60–100 s under ordinary DVFS | `5%–15%` (median `8.0%`; `backboardd` `4%–5%`) |
+| Hottest sensor at 60 s and 100 s (`kern.hakios.thermal_hottest`) | `40.5 °C` (`405`) at both endpoints |
+| Second-minute kernel thermal report (`[250.44s]`) | `40.5 °C` (`cpu-0-1`; `cpu-0-0` no longer the hottest sensor), `slowed 0 times` |
+| Battery current at 60 s / 100 s (`kern.hakios.battery_current_ma`) | `313 mA` (`4078 mV`) / `316 mA` (`4081 mV`) |
+
+Console `logs/soak.joVqkgdf/kernel.log`. Native profile
+`out/thyme-boot/cpu0-wfe-dvfs.aUo4g3JI/native-gen2-dvfs-profile.txt`.
+Both `CPU0` (via `CNTKCTL_EL1` event-stream `WFE`) and `CPU1..7` (via
+XNU `cpu_idle()` `WFI`) now enter hardware clock-gated sleep when idle;
+deeper EL3 `PSCI_CPU_SUSPEND` power-rail collapse remains a future item.
+
+
 

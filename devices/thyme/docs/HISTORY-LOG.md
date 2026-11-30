@@ -9421,4 +9421,18 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 | `logs/soak.FJvwbuRx/kernel.log` (150 s deep settle + Gen2 capture) | `497d1b013c933bb829158d06494235e2fb302cb5f90608e90f77988620384da8` |
 | `logs/soak.Hr1H4Ku1/kernel.log` (160 s normal-DVFS steady-state validation) | `f11e5c1ef139460657e6279da7c273703c8a532c852118a2a66d9ae586801adf` |
 
+### UEFI Loader `CPU0` Event-Stream `WFE` Clock-Gating & XNU 7-Core `WFI` Residency Validation (2026-11-30)
+
+- **`CPU0` (`xnuloader`) Event-Stream `WFE` Sleep & Kernel UFS `SEV` Wake (`PASS`)** (`xnuloader/loader.c`, `drivers/storage/hakios.ufs.c`):
+  - Replaced `run_on_other_cpu()`'s 100% duty-cycle busy-wait loop on `CPU0` (`cpu-0-0`) with ARMv8 `CNTKCTL_EL1` virtual-counter event-stream wakeup (`EVNTEN=1, EVNTI=10`, `~53.3 us` at `19.2 MHz`) and `dsb sy; wfe`, restoring `CNTKCTL_EL1` on exit.
+  - Added `dsb sy; sev` in `hakios.ufs.c` (`ufs_request()`) after publishing `ufs_page->ask.request` for immediate cross-cluster `CPU0` wakeup.
+  - Verified in a 150 s hardware run (`logs/soak.joVqkgdf/kernel.log`, `power_trace=1`, standard 60 s startup ramp + 90 s ordinary DVFS): `CPU0` recorded `2,372,224` hardware `WFE` sleeps (`core 0 watch: 2372224 WFE sleeps`), Gold cores (`CPU4..6`) averaged `0–27` `WFI` entries/s at `99.85%` idle residency during 70–148 s, and second-minute peak temperature dropped further to `40.5 °C` (`cpu-0-0` no longer the hottest sensor; `slowed 0 times`). Clean return to Android with `logdump` SHA-256 unchanged.
+
+| File | SHA-256 |
+|---|---|
+| `out/thyme-boot/startup-paths.0xz6mAE4/hakios-kernel` (`ufs_request` `SEV` + BT FIFO drain) | `f773b05ff0245c06dfd46cc0248f61747cedaae6a399d0d061445508de239f89` |
+| `out/thyme-boot/wfe-loader.fUyeCxFe/loader-thyme.efi` (`CPU0` event-stream `WFE`) | `3a25dbfac8e8475db7673a9a62a8c749f70b99e020b918091852da9b2349c165` |
+| `out/thyme-boot/wfe-loader.fUyeCxFe/xnu-usb.img` | `daeb86303d5879113a3b9a7096cf52a60d102826e44d7e6b55e6a4653075ce7c` |
+
+
 

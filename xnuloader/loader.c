@@ -2400,7 +2400,7 @@ static int64_t
 run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const struct kernel_live *live, uint64_t slide,
     uint64_t budget, int usb_handoff)
 {
-	uint64_t daif = 0, group1 = 0, started, last_pet, last_battery, last_beat_at, last_beat = 0, noted = 0;
+	uint64_t daif = 0, group1 = 0, cntkctl = 0, wfe_sleeps = 0, started, last_pet, last_battery, last_beat_at, last_beat = 0, noted = 0;
 	int64_t status;
 	int arrived = 0, watching_only = 0;
 
@@ -2456,6 +2456,9 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 			__asm__ volatile ("msr daifset, #0xf");
 			group1 = READ_SYSREG(S3_0_C12_C12_7);          /* ICC_IGRPEN1_EL1 */
 			__asm__ volatile ("msr S3_0_C12_C12_7, %0\nisb" : : "r" ((uint64_t)0));
+			cntkctl = READ_SYSREG(CNTKCTL_EL1);
+			/* Enable CNTVCT_EL0 event stream at bit 10 (~53.3 us at 19.2 MHz) so WFE wakes periodically. */
+			__asm__ volatile ("msr cntkctl_el1, %0\nisb" : : "r" ((cntkctl & ~0xfcULL) | (10ULL << 4) | (1ULL << 2)));
 		}
 		/* both are written by a core with its caches off: look at memory, not at our copy */
 		flush_dcache((uint64_t)(uintptr_t)&other_cpu_done, (uint64_t)(uintptr_t)&other_cpu_done + 8);
@@ -2508,13 +2511,22 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 			/*
 			 * The pause is spent looking at the kernel's mailbox: with one look a pass, a
 			 * request waited 60-75 us on average before this core noticed it, more than a
-			 * 4 KB ReadBlocks takes (27 us). Same length of pause as below.
+			 * 4 KB ReadBlocks takes (27 us). In watching_only mode, WFE sleeps with the
+			 * CNTVCT_EL0 event stream (~53 us) and wakes immediately on the kernel's SEV.
 			 */
 			for (int k = 0; k < 64; k++) {
 				block_poll();
-				for (volatile int i = 0; i < 300; i++) {
+				if (watching_only) {
+					__asm__ volatile ("dsb sy\n\twfe" ::: "memory");
+					wfe_sleeps++;
+				} else {
+					for (volatile int i = 0; i < 300; i++) {
+					}
 				}
 			}
+		} else if (watching_only) {
+			__asm__ volatile ("dsb sy\n\twfe" ::: "memory");
+			wfe_sleeps++;
 		} else {
 			for (volatile int i = 0; i < 20000; i++) {
 			}
@@ -2524,8 +2536,10 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 	run_active = 0;
 
 	if (watching_only) {
+		__asm__ volatile ("msr cntkctl_el1, %0\nisb" : : "r" (cntkctl));
 		__asm__ volatile ("msr S3_0_C12_C12_7, %0\nisb" : : "r" (group1));
 		__asm__ volatile ("msr daif, %0" : : "r" (daif));
+		print("core 0 watch: %d WFE sleeps\n", wfe_sleeps);
 	}
 	return status;
 }

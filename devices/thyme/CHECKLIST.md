@@ -15,7 +15,7 @@ Status legend:
 | Component | Silicon / Device Tree | Priority | Status | Current Notes |
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms runtime EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz) + `thermal=1` cap |
-| CPU0 (8th Core) | Silver core 0 | P1 | ❌ | Reserved by `xnuloader` for UEFI/EL3 under RAM boot |
+| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | Retains UEFI Boot Services (`BlockIo`, PMIC charger, Haven WDT) while sleeping in `CNTKCTL_EL1` event-stream `WFE` (`2,372,224` sleeps / 150 s, woken by kernel `SEV`); moving `CPU0` into XNU SMP requires native UFS write + PMIC drivers |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |
 | Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |
@@ -56,8 +56,8 @@ Status legend:
 
 | Capability | Priority | Status | Current Notes |
 |---|---|---|---|
-| All 8 CPU Cores Online | P1 | 🚧 | 7 cores active (`bootcpu=7 cpus=7`); CPU0 reserved by UEFI loader |
-| CPU Idle / Deep Sleep | P0 | 🚧 | ARM64 `WFI`/`WFE` + display blanking working; PSCI `CPU_SUSPEND` power collapse pending |
+| All 8 CPU Cores Online | P1 | 🚧 | 7 cores in XNU (`bootcpu=7 cpus=7`); `CPU0` services UEFI `BlockIo`/PMIC/WDT in event-stream `WFE` low-power sleep (`logs/soak.joVqkgdf/kernel.log`) |
+| CPU Idle / Deep Sleep | P0 | 🚧 | All 7 XNU cores enter `WFI` (`99.86%` Gold idle residency, `0–27` WFI/s) and `CPU0` enters event-stream `WFE` (`40.5 °C` steady state); EL3 `PSCI_CPU_SUSPEND` rail collapse pending |
 | GPU Dynamic Frequency Scaling | P1 | ✅ | GMU HFI `305 / 400 / 441.6 / 525 / 587 MHz` runtime scaling verified |
 | VPU Hardware Video Decode | P0 | 🚧 | `venus=1` prepares firmware, `venus=2` cycles GCC/MVS0C power, `venus=3` verifies the reversible MVS0C XO clock path, and `venus=4` also verifies the AXI0 gate. `venus=5` surveyed the non-secure DMA stream on thyme. PAS execution, an owned SMMU mapping and HFI decode remain pending. |
 | VPU Hardware Video Encode | P0 | ❌ | Depends on `pil-venus` HFI encode pipeline |
