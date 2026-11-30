@@ -348,6 +348,47 @@ Console `logs/soak.23DlIXBj/kernel.log`, SHA-256
 Android and host evidence are under
 `out/thyme-boot/startup-ramp-run.U3TyNUgE/`.
 
+### Native HDB sampling during protected startup
+
+The initial ramp image authorized the Windows WLAN address. Windows
+default route selection for the phone preferred a tunnel interface.
+Selecting the already authorized source WLAN address resolved an
+on-link WLAN route. HDB now accepts `--bind-address` and forwards it
+to OpenSSH. The nine client tests passed on both WSL2 and Windows.
+
+The private companion `6b1b7565f7f1` used the same kernel
+`8bf0ff20f827`, loader `4e08e6434faf` and startup ramp. It included
+the latest CPU snapshot utility and the public key of the existing
+native development client. The original device host pin and peer
+restriction were verified before boot. Stock Android started at
+28.4 °C CPU/GPU maximum and 25.7 °C battery.
+
+Native Windows OpenSSH bound to the WLAN address, authenticated
+with its Ed25519 key and executed commands. Two snapshots
+10.491433 s apart reported all seven logical processors running.
+XNU's 10 ms tick gives 38.14 core-seconds of accounted active
+time and 34.58 core-seconds of scheduler idle. Active time was
+52.45% of the accounted total. The snapshot brackets were 0.330
+and 0.296 ms. Chip readings were 44.8 and 44.0 °C, and the
+battery read 26 °C at both endpoints.
+
+Both snapshots preceded release of the startup cap. The 1080×2340
+PNG captured through the native SSH connection still showed the
+boot logo, and the development unlock notification failed.
+The sustained-rise guard triggered at 56.1 °C after ordinary DVFS
+resumed. Handoff took 1.626 s, Android booted and the `logdump`
+digest matched. This is measured startup CPU activity. Desktop
+idle, standby, platform residency and input power still need
+separate windows.
+
+Console `logs/soak.mDb4SZk5/kernel.log`, SHA-256
+`79230532351c5b6f0a6667eb466b2142c00b3551579bc9a7d5968b6dc0786b69`.
+The snapshots and framebuffer are under
+`out/thyme-boot/hdb-native-ramp-run.PTQDWUyM/`. Their SHA-256
+digests are `53ee3a404d22c74eabd0797bd786cd7843f4fbe179f5c7a7acdadc876d1bac7f`,
+`94b206699fd7a2263d2fc9536f7c32f60bcce582d6efbe866f77ac43e077846c`
+and `efa56a30b5b78e50bb4be4173f67a932dc56d74fec60cf993a7a4bf048936913`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

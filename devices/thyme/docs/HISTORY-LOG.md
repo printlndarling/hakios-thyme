@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Native Windows HDB with a WLAN source address (2026-11-30)
+
+- Windows default route selection favored a tunnel interface.
+  Binding native OpenSSH to the authorized WLAN address verified
+  pinned Ed25519 authentication, shell, two power snapshots and a
+  1080×2340 framebuffer. HDB exposes the source address setting.
+  Nine HDB host tests passed on Windows and WSL2.
+- The 10.491 s startup interval had all seven cores online and
+  52.45% active CPU accounting. The hottest reported chip sensor
+  moved from 44.8 to 44.0 °C. The screen still showed the boot logo.
+  After the startup ceiling expired, the rise guard triggered at
+  56.1 °C. Android boot and `logdump` digest checks passed.
+- `logs/soak.mDb4SZk5/kernel.log`, SHA-256
+  `79230532351c5b6f0a6667eb466b2142c00b3551579bc9a7d5968b6dc0786b69`.
+
 ## Protected startup with a temporary EPSS ceiling (2026-11-30)
 
 - The opt-in startup ramp capped requests at 1200 MHz for 60 s,

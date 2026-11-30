@@ -140,6 +140,8 @@ def main():
     connection = parser.add_mutually_exclusive_group()
     connection.add_argument('--host', type=lan_ip, help='the Wi-Fi address reported by the development scene')
     connection.add_argument('--usb', action='store_true', help='query the Wi-Fi address over the development USB profile')
+    parser.add_argument('--bind-address', type=lan_ip,
+                        help='use this locally assigned LAN IPv4 address for SSH and SFTP')
     commands = parser.add_subparsers(dest='action', required=True)
     init = commands.add_parser('prepare', help='create the development keys and configure the allowed host')
     init.add_argument('peer', metavar='HOST_LAN_IP', type=lan_ip)
@@ -164,6 +166,8 @@ def main():
         if not (args.host or args.usb):
             parser.error('--host or --usb is required for a device command')
         flags = client_flags(args.state, '-P' if args.action in ('push', 'pull') else '-p')
+        if args.bind_address:
+            flags.extend(('-o', f'BindAddress={args.bind_address}'))
         device = 'root@' + (usb_host() if args.usb else args.host)
         if args.action == 'shell':
             command = args.command[1:] if args.command[:1] == ['--'] else args.command

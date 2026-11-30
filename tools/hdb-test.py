@@ -57,7 +57,8 @@ class Enrollment(unittest.TestCase):
 class USBDiscovery(unittest.TestCase):
     def test_reads_current_private_address_from_ideviceinfo(self):
         info = subprocess.CompletedProcess([], 0, stdout='192.168.10.6\r\n', stderr='')
-        with patch.object(hdb.subprocess, 'run', return_value=info) as run:
+        with patch.object(hdb.sys, 'platform', 'linux'), \
+                patch.object(hdb.subprocess, 'run', return_value=info) as run:
             self.assertEqual(hdb.usb_host(), '192.168.10.6')
         run.assert_called_once_with(hdb.USB_ADDRESS, capture_output=True, text=True, check=True, timeout=20)
 
@@ -92,6 +93,25 @@ class USBDiscovery(unittest.TestCase):
             self.assertIn('StrictHostKeyChecking=yes', command)
             self.assertIn(f'HostKeyAlias={hdb.ALIAS}', command)
             self.assertEqual(command[-2:], ['root@192.168.10.6', '/usr/bin/id -u'])
+
+
+    def test_bind_address_passes_through_to_ssh_and_sftp_with_host_pin(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / 'client_key').touch()
+            (state / 'known_hosts').touch()
+            options = ['hdb.py', '--state', directory, '--host', '192.168.10.6',
+                       '--bind-address', '192.168.10.7']
+            for action, client in ((['shell', 'id'], 'ssh'),
+                                   (['push', __file__, '/private/var/tmp/probe'], 'scp')):
+                with self.subTest(action=action), patch('sys.argv', options + action), \
+                        patch.object(hdb.subprocess, 'call', return_value=0) as call:
+                    self.assertEqual(hdb.main(), 0)
+                command = call.call_args.args[0]
+                self.assertEqual(command[0], client)
+                self.assertIn('BindAddress=192.168.10.7', command)
+                self.assertIn('StrictHostKeyChecking=yes', command)
+                self.assertIn(f'HostKeyAlias={hdb.ALIAS}', command)
 
 
 class Screenshot(unittest.TestCase):

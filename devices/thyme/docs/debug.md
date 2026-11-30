@@ -137,6 +137,24 @@ Host hakios-thyme-hdb
     IdentitiesOnly yes
 ```
 
+### Source address on multi-interface hosts
+
+When a tunnel or virtual adapter is preferred over the local WLAN,
+run HDB on the host that owns the authorized Wi-Fi address. Pass
+`--bind-address HOST_LAN_IP` before the action. This gives OpenSSH
+the source address for shell, screenshots and file transfers.
+USB discovery may still supply the destination address.
+
+```powershell
+python tools/hdb.py --host PHONE_LAN_IP --bind-address HOST_LAN_IP shell /var/jb/usr/bin/id -u
+```
+
+For Windows-native OpenSSH with the configuration above, use
+`ssh.exe -b HOST_LAN_IP hakios-thyme-hdb`, or set `BindAddress`
+in that host entry. The address must be assigned to the computer
+running the client and match the peer authorized in the development
+image. The device host key remains pinned.
+
 ## Verified LAN functions
 
 A 240-second protected RAM Boot on thyme accepted shell commands from
