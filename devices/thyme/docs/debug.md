@@ -88,8 +88,18 @@ and Mach's running flag. CPUs that join during the interval and
 rows with zero total tick delta require a new measurement window.
 Use `cpu_running unavailable` or a missing row as unknown CPU
 coverage. The two Mach queries are sequential within the bracket.
-Calculate the idle fraction as idle ticks divided by the sum of
-state deltas. These states describe scheduler accounting. Deep-idle
+Analyze two files captured during the same boot:
+
+```sh
+python3 devices/thyme/tools/power-window.py power-start.txt power-end.txt
+```
+
+The report compares online slot maps, rejects rows with no tick
+delta, and derives each slot's scheduler time fractions from
+unsigned 32-bit deltas. The aggregate weights each slot by its
+measured ticks. It also reports the temperature change between
+the two acquisition starts. Record the screen state with each
+interval. Version 1 does not carry a boot identifier. Deep-idle
 residency and metered input power have separate evidence.
 
 The `sysctl` rows preserve raw read-only values and report
