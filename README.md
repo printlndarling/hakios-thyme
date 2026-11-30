@@ -31,14 +31,14 @@
 | NFC 与视频 VPU | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬解待通 |
 | 中文界面与日常应用 | **PASS** | 开机默认简体中文界面、苹方字体及拼音输入法 |
 | Sileo 与巨魔商店 | **PASS** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
-| 存储与双模式引导 | **PARTIAL** | **RAM Edition**（`PASS`）：零分区修改 RAM 启动 + 可选 `/private/var` 归档恢复。**Installed Edition**（真机 `TODO`）：UFS `darwin` 与 Android 双系统共存（见[规范](docs/install-safe.md)） |
+| 存储与双模式引导 | **PARTIAL** | RAM 启动与归档恢复已通过真机验证；UFS 安装通过 QEMU 启动验证，真机待测。 |
 
 ## 正式交付模式
 
 统一代码仓库（共享内核、驱动、框架与 `init`/`var_store`）长期维护两种正式模式：
 
 - **RAM 临时启动版（RAM Edition）**：电脑辅助 USB 启动，默认零分区修改、重启回 Android，支持可选电脑端 `/private/var` 归档保存与恢复（`var_store=1`）。
-- **UFS 持久化安装版（Installed Edition）**：安装至独立 `darwin` 分区并保留完整用户数据，免电脑独立启动，与原 Android 双系统隔离共存、支持切换与备份回滚（[`docs/install-safe.md`](docs/install-safe.md)）。
+- **UFS 持久化安装版（Installed Edition，开发中）**：目标是在独立 `darwin` 分区上持久化数据、免电脑启动并与 Android 共存。见[安装进度](docs/install-safe.md)。
 
 ## 快速启动
 

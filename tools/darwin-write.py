@@ -8,6 +8,8 @@ Commands:
   darwin-write.py sum   BLOCK COUNT     sha256 of COUNT blocks of darwin from BLOCK                (writes nothing)
   darwin-write.py plan  IMAGE BLOCK     every check `write` makes, and the command it would run    (writes nothing)
   darwin-write.py write IMAGE BLOCK     with DARWIN_WRITE=yes: IMAGE at darwin's block BLOCK, read back and compared
+  darwin-write.py --gpt HEAD TAIL plan-system IMAGE   check a packed APFS prefix and show the write
+  darwin-write.py --gpt HEAD TAIL write-system IMAGE  with DARWIN_WRITE=yes: write and verify that prefix
   darwin-write.py zero  BLOCK COUNT     with DARWIN_WRITE=yes: zeros over COUNT blocks, read back and compared
   darwin-write.py selftest              the refusals, against this tool's own checks and a GPT read now (writes nothing)
 
@@ -15,7 +17,9 @@ Blocks are counted from darwin's start, in units of 4096 bytes.
 With --gpt, use an approved pair of GPT snapshots of UFS logical unit 0.
 Both copies must validate and match the current phone byte for byte. The
 partition node, number, name, start and size must also agree. This mode
-allows writes only from the data boundary at block 2042368.
+allows regular writes only from the data boundary at block 2042368.
+The system commands accept three packed APFS containers and always start
+at block 0, ending before the data boundary.
 Without --gpt the tool retains the legacy sda34 identity and its original
 write range, including the cryptexes from block 1374208 onward.
 
@@ -39,6 +43,7 @@ import uuid
 
 from gpt import BS, read_pair
 from mkdatavol import DATA_FIRST, darwin_entry
+from mkflashroot import inspect_prefix
 
 NAME = 'darwin'
 TYPE = '7C3457EF-0000-11AA-AA11-00306543ECAC'          # Apple APFS
@@ -296,7 +301,18 @@ def prepare(image, block, target=None):
 def cmd_plan(image, block, target=None, write=False):
     count = prepare(image, block, target)
     who = identity(target)
-    digest = sha256_file(image)
+    copy_image(image, block, count, sha256_file(image), target, who, write)
+
+
+def cmd_system(image, target, write=False):
+    if target is None:
+        raise Refused('system provisioning requires --gpt HEAD TAIL')
+    count, digest = inspect_prefix(image)
+    blocks_ok_read(0, count, target)
+    copy_image(image, 0, count, digest, target, identity(target), write)
+
+
+def copy_image(image, block, count, digest, target, who, write):
     temporary = '/data/local/tmp/darwin-write-' + uuid.uuid4().hex + '.img'
     dd = 'dd if=%s of=%s bs=%d seek=%d count=%d conv=notrunc,fsync' % (temporary, DEV, BS, block, count)
     log('%s: %s (%d blocks, sha256 %s) at darwin blocks %d..%d (bytes %d..%d); %s; would run: %s' % (
@@ -395,7 +411,7 @@ def cmd_selftest():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--gpt', nargs=2, metavar=('HEAD', 'TAIL'), help='approved paired GPT snapshots of UFS LUN 0')
-    parser.add_argument('command', choices=('check', 'sum', 'plan', 'write', 'zero', 'selftest'))
+    parser.add_argument('command', choices=('check', 'sum', 'plan', 'write', 'plan-system', 'write-system', 'zero', 'selftest'))
     parser.add_argument('args', nargs='*')
     args = parser.parse_args()
     command, a = args.command, args.args
@@ -411,6 +427,8 @@ def main():
                                                                             sha256_zeros(count * BS)))
         elif command in ('plan', 'write') and len(a) == 2:
             cmd_plan(a[0], number(a[1]), target, write=(command == 'write'))
+        elif command in ('plan-system', 'write-system') and len(a) == 1:
+            cmd_system(a[0], target, write=(command == 'write-system'))
         elif command == 'zero' and len(a) == 2:
             cmd_zero(number(a[0]), number(a[1]), target)
         elif command == 'selftest' and not a and target is None:

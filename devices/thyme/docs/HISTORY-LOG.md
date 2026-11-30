@@ -9473,8 +9473,8 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - **SM8250 `qcom,lpm-levels` Hardware Survey (`PASS`)** (`devices/thyme/docs/power-validation.md`):
   - Extracted thyme's hardware LPM table (`wfi` `mode=1`, `rail-pc` `mode=4` with `qcom,is-reset` and `qcom,use-broadcast-timer`, `l3-wfi` `mode=1`, `llcc-off` `mode=0x240c` with `qcom,notify-rpm`) and documented the broadcast-timer prerequisite for `PSCI_CPU_SUSPEND` rail collapse.
 
+### Guarded APFS system provisioning
 
-
-
-
-
+- Added `plan-system` and `write-system` for the three-container APFS prefix.
+  Offline tests passed, including validation of the 8,365,539,328-byte
+  build image. Physical provisioning remains pending.

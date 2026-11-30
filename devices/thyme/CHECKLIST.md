@@ -92,7 +92,7 @@ Status legend:
 | Layer | Status | Scope & Notes |
 |---|---|---|
 | Security & Privacy | 🚧 | TCC permission prompts work; Keychain persistence, passcode/FOD BiometricKit pending |
-| Install, Storage & Dual-Boot | 🚧 | Unified codebase supports **RAM Edition** (`✅` zero-UFS-write RAM boot + optional `/private/var` archive restore) and **Installed Edition** (`🚧` UFS `darwin` dual-boot with Android, full user-data preservation, backup/rollback; QEMU verified, device write gated by [`docs/install-safe.md`](../../docs/install-safe.md)) |
+| Install, Storage & Dual-Boot | 🚧 | RAM boot and archive restore verified on thyme. QEMU flash-root and host provisioning checks passed. Device installation and dual-boot pending. See [install status](../../docs/install-safe.md). |
 | Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; deep-sleep alarm/notifications pending |
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
 | System Interaction | 🚧 | zh-Hans UI, PingFang, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |

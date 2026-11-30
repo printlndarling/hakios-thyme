@@ -32,14 +32,14 @@ Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM
 | Localization & UI | **PASS** | Boots directly in Simplified Chinese with PingFang fonts and Pinyin keyboard |
 | Baidu Maps compatibility | **PARTIAL** | Roads and labels verified with [app-only Metal](devices/thyme/docs/ram-boot.md#app-only-metal) |
 | Sileo & TrollStore | **PASS** | Sileo (11 CN/rootless repos, no Canister nag), TrollStore (`ldid` ready), TrollApps (6 CN sources) |
-| Storage & Dual-Mode Boot | **PARTIAL** | **RAM Edition** (`PASS`): zero-UFS-write RAM boot + optional `/private/var` archive restore. **Installed Edition** (`TODO` on device): UFS `darwin` dual-boot with Android ([plan](docs/install-safe.md)) |
+| Storage & Dual-Mode Boot | **PARTIAL** | RAM boot and archive restore verified on thyme. UFS installation has booted in QEMU and awaits device testing. |
 
 ## Supported Delivery Modes
 
 Both official modes share one unified codebase (kernel, drivers, frameworks, `init`, and `var_store`):
 
 - **RAM Edition (Temporary USB Boot)**: Runs in RAM without modifying phone partitions or Android data; reboots cleanly to Android and supports optional host-archived `/private/var` save/restore (`var_store=1`).
-- **Installed Edition (UFS Persistent Dual-Boot)**: Installs HakiOS and full user data into an isolated `darwin` partition coexisting with stock Android, with dual-boot switching and verified backup/rollback ([`docs/install-safe.md`](docs/install-safe.md)).
+- **Installed Edition (in development)** targets persistent data and standalone boot from an isolated `darwin` partition alongside stock Android. See [installation status](docs/install-safe.md).
 
 ## Quick Start
 

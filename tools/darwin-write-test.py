@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
+from apfs.apfs import NX_MAGIC, fletcher64
 from gpt import APFS_CONTAINER, BS, crc, seal
 from mkdatavol import DATA_FIRST, MIN_DARWIN_BLOCKS
 
@@ -178,6 +179,69 @@ dd() {{
             self.assertTrue(guarded.startswith(writer.planned_guard(self.target)))
             self.assertIn(f'if={temporary} of={writer.DEV} bs={BS} seek={DATA_FIRST} count=1', guarded)
             self.assertEqual(shell.call_args_list[2].args[0].strip(), 'rm -f ' + temporary)
+
+
+    def system_prefix(self):
+        def container(blocks):
+            header = bytearray(BS)
+            struct.pack_into('<4sIQ', header, 32, NX_MAGIC, BS, blocks)
+            struct.pack_into('<Q', header, 0, fletcher64(header[8:]))
+            return bytes(header) + bytes((blocks - 1) * BS)
+
+        prefix = container(2) + container(1) + container(3)
+        self.image.write_bytes(prefix)
+        return prefix
+
+    def test_system_plan_requires_approved_gpt_and_explicit_write_gate(self):
+        self.system_prefix()
+        with (patch.object(writer, 'identity', return_value='mock identity') as identity,
+              patch.object(writer, 'log') as log, patch.object(writer.subprocess, 'run') as adb,
+              patch.dict(os.environ, {'DARWIN_WRITE': ''})):
+            with self.assertRaisesRegex(writer.Refused, 'requires --gpt'):
+                writer.cmd_system(str(self.image), None)
+            identity.assert_not_called()
+            writer.cmd_system(str(self.image), self.target)
+            self.assertIn('seek=0 count=6', log.call_args.args[0])
+            with self.assertRaisesRegex(writer.Refused, 'DARWIN_WRITE=yes is not set'):
+                writer.cmd_system(str(self.image), self.target, write=True)
+            adb.assert_not_called()
+
+    def test_system_prefix_must_fit_and_contain_exactly_three_valid_containers(self):
+        prefix = self.system_prefix()
+        damaged = bytearray(prefix)
+        damaged[2 * BS + 100] = 1
+        wrong = (
+            (prefix[:3 * BS], 'App cryptex'),
+            (prefix[:-BS], 'extends past the end'),
+            (prefix + bytes(BS), 'unexpected bytes'),
+            (damaged, 'superblock checksum'),
+        )
+        with patch.object(writer, 'identity') as identity:
+            for image, reason in wrong:
+                with self.subTest(reason=reason):
+                    self.image.write_bytes(image)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        writer.cmd_system(str(self.image), self.target)
+            with self.image.open('wb') as oversized:
+                oversized.truncate((DATA_FIRST + 1) * BS)
+            with self.assertRaisesRegex(ValueError, 'whole .* blocks'):
+                writer.cmd_system(str(self.image), self.target)
+            identity.assert_not_called()
+
+    def test_system_write_checks_guard_and_reads_back_the_exact_prefix(self):
+        digest = hashlib.sha256(self.system_prefix()).hexdigest()
+        with (patch.object(writer, 'identity', return_value='mock identity') as identity,
+              patch.object(writer, 'log'), patch.object(writer.subprocess, 'run') as adb,
+              patch.object(writer, 'phone', side_effect=[digest + '  staged', 'copied', '']) as shell,
+              patch.object(writer, 'phone_sum', return_value=digest) as readback,
+              patch.dict(os.environ, {'DARWIN_WRITE': 'yes'})):
+            adb.return_value = subprocess.CompletedProcess([], 0, '', '')
+            writer.cmd_system(str(self.image), self.target, write=True)
+            self.assertEqual(identity.call_count, 2)
+            guarded = shell.call_args_list[1].args[0]
+            self.assertTrue(guarded.startswith(writer.planned_guard(self.target)))
+            self.assertIn(f'of={writer.DEV} bs={BS} seek=0 count=6 conv=notrunc,fsync', guarded)
+            readback.assert_called_once_with(0, 6, self.target)
 
 
 if __name__ == '__main__':
