@@ -14,7 +14,7 @@ Status legend:
 
 | Component | Silicon / Device Tree | Priority | Status | Current Notes |
 |---|---|---|---|---|
-| CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms runtime EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz) + `thermal=1` cap |
+| CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz), thermal cap and staged startup-cap release |
 | CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | UEFI still serves BlockIo, charger and watchdog. Mailbox SEV reduced CPU0 WFE calls by 96.86% in a paired thyme RAM test. XNU SMP takeover pending. |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |

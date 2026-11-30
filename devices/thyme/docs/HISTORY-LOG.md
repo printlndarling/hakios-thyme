@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## Staged EPSS startup release on Mi 10S (2026-11-30)
+
+With the same RAM archive scene, the 60 s ceiling released one
+row per 500 ms and reached full range in 8.43 s. The 130 s run
+returned on its timer. Android booted and `logdump` matched.
+Evidence: `logs/soak.iuibWfIm/kernel.log`
+(`098caabc17c98095fee8a16da0328089e40874864bc0e2664a984e2c6cbb31b6`).
+
 ## RAM archive on Mi 10S (2026-11-30)
 
 Two RAM boots restored a v1 archive and verified a 768 KiB xattr,

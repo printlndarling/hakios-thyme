@@ -106,10 +106,10 @@ The default `1` keeps the trace used for latency investigation.
 
 For a staged startup measurement, `SOAK_POWER_PROFILE=startup-ramp`
 keeps the daily hardware settings and requests at most 1200 MHz for
-the first 60 seconds of EPSS initialization. The effective cap is
-the lower of the startup and thermal ceilings. A kernel log marker
-records expiry. Use post-expiry samples for comparison and confirm
-the screen state separately.
+the first 60 seconds of EPSS initialization, then releases one
+frequency row per 500 ms. The lower thermal limit takes precedence.
+For ordinary DVFS comparisons, sample after the `startup ceiling released`
+marker and confirm the screen state.
 `SOAK_POWER_PROFILE=isolated` selects independent CPUs, firmware
 DDR requests, and a skipped SDX55 startup. `equal-quantum` enables
 the first-quantum trial on the same profile. Use the standard

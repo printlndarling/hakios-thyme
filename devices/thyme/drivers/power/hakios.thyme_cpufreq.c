@@ -99,6 +99,7 @@ static int epss_cur_row[EPSS_DOMAINS] = { -1, -1, -1 };
 static uint32_t epss_khz[EPSS_DOMAINS][EPSS_TABLE_ROWS];
 #define STARTUP_MAX_KHZ 1200000u
 #define STARTUP_DURATION_S 60u
+#define STARTUP_RELEASE_MS 500u
 
 static int epss_startup_cap[EPSS_DOMAINS];
 static uint64_t epss_startup_deadline;
@@ -122,18 +123,28 @@ startup_row(uint32_t domain, int top)
 	return top;
 }
 
-static bool
-startup_active(uint64_t now)
+static int
+startup_released_rows(uint64_t now)
 {
-	return epss_startup_deadline != 0 && now < epss_startup_deadline;
+	uint64_t elapsed_ns;
+
+	if (now < epss_startup_deadline) {
+		return 0;
+	}
+	absolutetime_to_nanoseconds(now - epss_startup_deadline, &elapsed_ns);
+	return (int)MIN(EPSS_TABLE_ROWS, elapsed_ns / (STARTUP_RELEASE_MS * (uint64_t)NSEC_PER_MSEC));
 }
 
-/* The startup ceiling can only tighten the thermal governor's request. */
+/* Keep the thermal cap in force while the startup cap opens one row at a time. */
 static int
 effective_cap(uint32_t domain, uint64_t now)
 {
 	const int thermal_cap = epss_thermal_cap[domain];
-	return startup_active(now) ? MIN(thermal_cap, epss_startup_cap[domain]) : thermal_cap;
+
+	if (epss_startup_deadline == 0) {
+		return thermal_cap;
+	}
+	return MIN(thermal_cap, epss_startup_cap[domain] + startup_released_rows(now));
 }
 
 static void
@@ -276,7 +287,13 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 	uint32_t quiet_ticks[EPSS_DOMAINS] = { 0 };
 	uint32_t busy_ticks[EPSS_DOMAINS] = { 0 };
 	bool startup_pending = epss_startup_deadline != 0;
+	bool startup_releasing = false;
+	bool first_released_row[EPSS_DOMAINS] = { false };
+	int release_rows = 0;
 
+	for (uint32_t d = 0; d < EPSS_DOMAINS; d++) {
+		release_rows = MAX(release_rows, epss_top[d] - epss_startup_cap[d]);
+	}
 	for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
 		idle_before[i].valid = ml_cpu_idle_time((int)i, &idle_before[i].idle);
 	}
@@ -289,9 +306,19 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 		now = mach_absolute_time();
 		dt = now > then ? now - then : 1;
 		then = now;
-		if (startup_pending && !startup_active(now)) {
+		if (startup_pending && now >= epss_startup_deadline) {
 			startup_pending = false;
-			tell("cpufreq: startup ceiling expired; ordinary DVFS with thermal limits\n");
+			startup_releasing = true;
+			bzero(busy_ticks, sizeof(busy_ticks));
+			bzero(quiet_ticks, sizeof(quiet_ticks));
+			tell("cpufreq: startup ceiling releasing one row per %u ms\n", STARTUP_RELEASE_MS);
+		}
+		if (startup_releasing && startup_released_rows(now) >= release_rows) {
+			startup_releasing = false;
+			lck_mtx_lock(&epss_lock);
+			epss_startup_deadline = 0;
+			lck_mtx_unlock(&epss_lock);
+			tell("cpufreq: startup ceiling released; ordinary DVFS with thermal limits\n");
 		}
 
 		for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
@@ -351,14 +378,19 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 				target = cap;
 			}
 			bool log_transition = false;
+			bool log_release = startup_releasing && !first_released_row[d] &&
+			    target > epss_startup_cap[d];
+			if (log_release) {
+				first_released_row[d] = true;
+			}
 			if (target != epss_cur_row[d]) {
 				epss_set_row_locked(d, target);
 				log_transition = ++cpu_dvfs_switches <= 12;
 			}
 			lck_mtx_unlock(&epss_lock);
-			if (log_transition) {
-				tell("cpufreq: dvfs: group %u -> row %d (%u MHz)\n", d, target,
-				    epss_khz[d][target] / 1000);
+			if (log_transition || log_release) {
+				tell("cpufreq: %s: group %u -> row %d (%u MHz)\n",
+				    log_release ? "startup release" : "dvfs", d, target, epss_khz[d][target] / 1000);
 			}
 		}
 	}
