@@ -83,13 +83,19 @@ def check(name, head, tail, disk):
     return ok, ph, bh, pe
 
 
-def read_pair(head_path, tail_path):
-    """Return the two saved regions and the number of blocks in their disk."""
+def read_snapshots(head_path, tail_path):
+    """Read the two eight-block regions even if a GPT header is interrupted."""
     with open(head_path, 'rb') as source:
         head = source.read(8 * BS + 1)
     with open(tail_path, 'rb') as source:
         tail = source.read(8 * BS + 1)
     if len(head) != 8 * BS or len(tail) != 8 * BS:
         raise ValueError('GPT head and tail snapshots must each contain eight 4 KiB blocks')
+    return head, tail
+
+
+def read_pair(head_path, tail_path):
+    """Return the two saved regions and the number of blocks in their disk."""
+    head, tail = read_snapshots(head_path, tail_path)
     disk = header_of(tail[7 * BS:8 * BS])['my'] + 1
     return head, tail, disk

@@ -31,7 +31,7 @@ A phone is bricked by writing the wrong thing to the chain it starts from, or by
 | 3 | **Provision the system and data in `darwin`** | Writes to the approved `darwin` partition, followed by readback. | APFS and HFSX writers tested offline. QEMU verified HFSX data, metadata and SQLite WAL recovery after a forced VM stop. Phone provisioning pending. |
 | 4 | **Boot from the phone's storage, still from RAM.** `fastboot boot` the loader, and the kernel mounts its root from `darwin` (`root_apfs=`) instead of from an image uploaded to RAM | `fastboot boot` writes nothing; `ufs_write` stays 0 | QEMU booted SpringBoard from read-only virtio and native UFS disks, mounting the root and both cryptexes. Stage 5 still needs the stage 3 readback and three consecutive boots on thyme. |
 | 5 | **The boot image into the inactive slot**, `fastboot set_active` to it, once | writes the inactive slot's `boot` (and what its recipe needs); the active slot is not touched | **not done, not tried**; whether Project Silicium's boot manager behaves from a boot slot, and what `vbmeta` says to a modified boot image, are unknown |
-| 6 | **A way back**, tested before it is needed: `fastboot set_active a` (or b) from the bootloader, and `userdata-carve.py --restore DIR` to remove `darwin` and restore `userdata`'s GPT | writes the slot flag / restores GPT | slot switch is standard fastboot; `userdata-carve.py --restore` is verified in `userdata-carve-test.py` |
+| 6 | **A way back.** Return to Android's slot and restore the original GPT using the saved carve plan. | writes the slot flag / restores GPT | Offline rollback verified with a healthy or interrupted GPT pair. Physical rollback remains pending. |
 
 Stage 4 is the one that changes the project: it makes "the system lives in RAM for the length of a session" false, and it does so
 without any step that can brick. A phone that boots from `darwin` by `fastboot boot` is already "not RAM"; stage 5 only removes the cable.
@@ -71,6 +71,26 @@ candidate on `sda36` as well and found no valid blocks beyond the proposed
 segment limit at the time of the snapshot. The planner emitted the resize
 target and no GPT files. A device F2FS shrink and Android recovery remain
 unverified. Partition provisioning requires the owner's explicit authorization.
+
+## Plan a GPT rollback
+
+Keep the pre-install `gpt-*.bin` and approved `gpt-*.new` files in
+`PLAN`. Save fresh LUN 0 snapshots as `LIVE/gpt-head.bin` and
+`LIVE/gpt-tail.bin`. Back up HakiOS data before removing `darwin`.
+
+```sh
+tools/userdata-carve.py --restore LIVE --plan PLAN
+```
+
+This makes local `gpt-*.restore` files identical to the pre-install
+backup. One complete GPT copy must match the plan. Each saved block
+must match its pre-install or installed version. The printed order
+repairs an interrupted copy first. Apply only with owner authorization.
+
+Offline tests used a verified thyme backup and a synthetic disk.
+Both recovered the original GPT after interrupted writes. The
+synthetic F2FS file survived rollback and growth to the original size.
+The test matrix hash starts with `b86cda48ae8c`.
 
 ## Prepare the APFS partition prefix on the host
 

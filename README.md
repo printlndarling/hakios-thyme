@@ -31,7 +31,7 @@
 | NFC 与视频 VPU | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬解待通 |
 | 中文界面与日常应用 | **PASS** | 开机默认简体中文界面、苹方字体及拼音输入法 |
 | Sileo 与巨魔商店 | **PASS** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
-| 存储与双模式引导 | **PARTIAL** | 真机已验证 RAM 启动和归档恢复。QEMU 已从原生 UFS 启动到 SpringBoard，验证了 HFSX 日志重放与 SQLite 数据恢复。真机安装待测。 |
+| 存储与双模式引导 | **PARTIAL** | 真机已验证 RAM 启动和归档恢复。QEMU 已从原生 UFS 启动到 SpringBoard，验证了 HFSX 日志重放与 SQLite 数据恢复。离线 GPT 回滚保留了 F2FS 数据。真机安装待测。 |
 
 ## 正式交付模式
 

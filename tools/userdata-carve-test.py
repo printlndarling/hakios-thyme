@@ -10,6 +10,7 @@ import unittest
 import uuid
 import zlib
 
+from gpt import seal
 from mkdatavol import MIN_DARWIN_BLOCKS, darwin_blocks_from_gpt
 
 BS = 4096
@@ -132,19 +133,91 @@ class Carve(unittest.TestCase):
                 self.assertNotEqual(self.run_plan(size, name).returncode, 0)
                 self.assert_no_gpt()
 
-    def test_restore_reverts_carved_gpt_to_original_table(self):
-        orig_head = (self.directory / "gpt-head.bin").read_bytes()
-        orig_tail = (self.directory / "gpt-tail.bin").read_bytes()
+    def prepare_restore(self):
         superblock(self.directory / "sb-after.bin", FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS)
-        carve_res = self.run_plan()
-        self.assertEqual(carve_res.returncode, 0, carve_res.stderr)
-        shutil.copyfile(self.directory / "gpt-head.new", self.directory / "gpt-head.bin")
-        shutil.copyfile(self.directory / "gpt-tail.new", self.directory / "gpt-tail.bin")
-        restore_res = subprocess.run([sys.executable, str(PLANNER), "--restore", str(self.directory)],
-                                     capture_output=True, text=True, check=False)
-        self.assertEqual(restore_res.returncode, 0, restore_res.stderr)
-        self.assertEqual((self.directory / "gpt-head.restore").read_bytes(), orig_head)
-        self.assertEqual((self.directory / "gpt-tail.restore").read_bytes(), orig_tail)
+        result = self.run_plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        live = self.directory / "live"
+        live.mkdir()
+        for part in ("head", "tail"):
+            shutil.copyfile(self.directory / f"gpt-{part}.new", live / f"gpt-{part}.bin")
+        return live
+
+    def run_restore(self, live, with_plan=True):
+        args = ["--plan", str(self.directory)] if with_plan else []
+        return subprocess.run([sys.executable, str(PLANNER), "--restore", str(live), *args],
+                              capture_output=True, text=True, check=False)
+
+    def assert_restored_backup(self, live):
+        for part in ("head", "tail"):
+            expected = (self.directory / f"gpt-{part}.bin").read_bytes()
+            self.assertEqual((live / f"gpt-{part}.restore").read_bytes(), expected)
+
+    def test_restore_rejects_the_live_layout_without_the_original_plan(self):
+        live = self.prepare_restore()
+        result = self.run_restore(live, with_plan=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--plan", result.stderr)
+        self.assertFalse(list(live.glob("*.restore")))
+
+    def test_restore_reverts_carved_gpt_to_original_table(self):
+        live = self.prepare_restore()
+        result = self.run_restore(live)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("GPT restore order: primary then backup", result.stdout)
+        self.assert_restored_backup(live)
+
+    def test_restore_accepts_one_interrupted_copy_with_a_whole_backup(self):
+        live = self.prepare_restore()
+        head = live / "gpt-head.bin"
+        old_head = (self.directory / "gpt-head.bin").read_bytes()
+        head.write_bytes(old_head[:2*BS] + head.read_bytes()[2*BS:])
+        shutil.copyfile(self.directory / "gpt-tail.bin", live / "gpt-tail.bin")
+        result = self.run_restore(live)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("GPT restore order: primary (", result.stdout)
+        self.assert_restored_backup(live)
+
+    def test_restore_refuses_unrecognized_live_blocks(self):
+        live = self.prepare_restore()
+        head = live / "gpt-head.bin"
+        altered_head = bytearray(head.read_bytes())
+        altered_head[0] ^= 1
+        head.write_bytes(altered_head)
+        result = self.run_restore(live)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("live GPT block", result.stderr)
+        self.assertFalse(list(live.glob("*.restore")))
+
+    def test_restore_refuses_two_torn_copies(self):
+        live = self.prepare_restore()
+        head, tail = live / "gpt-head.bin", live / "gpt-tail.bin"
+        old_head = (self.directory / "gpt-head.bin").read_bytes()
+        old_tail = (self.directory / "gpt-tail.bin").read_bytes()
+        head.write_bytes(old_head[:2*BS] + head.read_bytes()[2*BS:])
+        tail.write_bytes(tail.read_bytes()[:7*BS] + old_tail[7*BS:])
+        result = self.run_restore(live)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("complete GPT copy", result.stderr)
+        self.assertFalse(list(live.glob("*.restore")))
+
+    def test_restore_refuses_a_carved_plan_that_changed_userdata_attributes(self):
+        live = self.prepare_restore()
+        head_path, tail_path = self.directory / "gpt-head.new", self.directory / "gpt-tail.new"
+        head, tail = bytearray(head_path.read_bytes()), bytearray(tail_path.read_bytes())
+        table = head[2*BS:2*BS + 512]
+        struct.pack_into("<Q", table, 48, 1)
+        head[2*BS:2*BS + 512] = tail[6*BS:6*BS + 512] = table
+        head[BS:2*BS] = seal(head[BS:2*BS], table)
+        tail[7*BS:8*BS] = seal(tail[7*BS:8*BS], table)
+        head_path.write_bytes(head)
+        tail_path.write_bytes(tail)
+        shutil.copyfile(head_path, live / "gpt-head.bin")
+        shutil.copyfile(tail_path, live / "gpt-tail.bin")
+        result = self.run_restore(live)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pre-install GPT", result.stderr)
+        self.assertFalse(list(live.glob("*.restore")))
 
 
 class DataVolumeGeometry(unittest.TestCase):

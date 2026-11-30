@@ -3,7 +3,7 @@
 
 usage: userdata-carve.py DIR GIB [NAME]
        userdata-carve.py --wipe DIR GIB [NAME]
-       userdata-carve.py --restore DIR [NAME]
+       userdata-carve.py --restore LIVE --plan PLAN [NAME]
 
 --wipe: Android's data is to be erased and userdata made again (fastboot -w), so no f2fs is shrunk and none is read:
 userdata ends where NAME begins, NAME being the last GIB of the unit (from a 2 MB boundary). Only gpt-head.bin and
@@ -39,22 +39,32 @@ Without sb-after.bin, the non-wipe plan prints the requested f2fs size only. Wit
 sb-after.bin (or in the explicit --wipe mode), it writes gpt-head.new and gpt-tail.new into DIR
 and prints the commands for those files. It refuses unless the old GPT checks out, userdata
 is last, and the proposed shrink removes no f2fs segment that holds valid blocks.
+
+--restore uses fresh GPT snapshots in LIVE and the original .bin and .new pairs in PLAN.
+It emits the pre-install snapshots only when the installed plan reverses exactly and at
+least one live copy is complete. It does not write the disk.
 """
+import argparse
 import re
 import struct
 import sys
 import uuid
 
-from gpt import APFS_CONTAINER, BS, check, entries_of, read_pair, seal
+from gpt import APFS_CONTAINER, BS, check, entries_of, read_pair, read_snapshots, seal
 
 
 def main():
     args = sys.argv[1:]
     if '--restore' in args:
         args.remove('--restore')
-        if len(args) not in (1, 2):
-            sys.exit(__doc__)
-        return restore_table(args[0], args[1] if len(args) > 1 else 'darwin')
+        parser = argparse.ArgumentParser(
+            usage='%(prog)s --restore LIVE --plan PLAN [NAME]',
+            description='Make local rollback GPTs from the original carve plan and fresh LUN 0 snapshots.')
+        parser.add_argument('live', help='directory with current gpt-head.bin and gpt-tail.bin')
+        parser.add_argument('--plan', required=True, help='original plan directory with gpt-*.bin and gpt-*.new')
+        parser.add_argument('name', nargs='?', default='darwin', metavar='NAME')
+        restore = parser.parse_intermixed_args(args)
+        return restore_table(restore.live, restore.plan, restore.name)
     wipe = '--wipe' in args
     if wipe:
         args.remove('--wipe')
@@ -222,13 +232,14 @@ def make_table(d, head, tail, disk, ph, bh, entries, u, slot, name, new_first, n
     return 0
 
 
-def restore_table(d, name='darwin'):
+def restore_table(d, plan, name):
     if not name or '\0' in name or len(name.encode('utf-16le')) > 72:
         sys.exit('userdata-carve.py: invalid GPT partition name')
-    head, tail, disk = read_pair(f'{d}/gpt-head.bin', f'{d}/gpt-tail.bin')
-    ok, ph, bh, entries = check('the table now', head, tail, disk)
-    if not ok:
-        sys.exit('userdata-carve.py: the table on the phone does not check out; nothing made')
+    original_head, original_tail, original_disk = read_pair(f'{plan}/gpt-head.bin', f'{plan}/gpt-tail.bin')
+    head, tail, disk = read_pair(f'{plan}/gpt-head.new', f'{plan}/gpt-tail.new')
+    ok, ph, bh, entries = check('the installed plan', head, tail, disk)
+    if not ok or disk != original_disk:
+        sys.exit('userdata-carve.py: the installed plan does not match the pre-install GPT disk size or checksums')
 
     used = [i for i, e in enumerate(entries) if e['type'].int != 0]
     ud = [i for i in used if entries[i]['name'] == 'userdata']
@@ -263,9 +274,35 @@ def restore_table(d, name='darwin'):
     changed = [i for i in range(len(entries)) if entries[i] != new_entries[i]]
     if not ok or changed != [u, slot] or new_entries[slot]['type'].int != 0 or new_entries[u]['last'] != ph['last_usable']:
         sys.exit('userdata-carve.py: the restored table is not what it should be; nothing made')
-    open(f'{d}/gpt-head.restore', 'wb').write(new_head)
-    open(f'{d}/gpt-tail.restore', 'wb').write(new_tail)
-    print(f'restored userdata: lba {entries[u]["first"]}..{ph["last_usable"]}, removed {name} (entry {slot})')
+    if (new_head, new_tail) != (original_head, original_tail):
+        sys.exit('userdata-carve.py: reversing the installed plan does not reproduce the pre-install GPT')
+
+    live_head, live_tail = read_snapshots(f'{d}/gpt-head.bin', f'{d}/gpt-tail.bin')
+    copies = (
+        ('primary', live_head, original_head, head, 0),
+        ('backup', live_tail, original_tail, tail, disk - 8),
+    )
+    complete = {}
+    for label, live, before, installed, base in copies:
+        for at in range(0, len(live), BS):
+            end = at + BS
+            if live[at:end] not in (before[at:end], installed[at:end]):
+                sys.exit(f'userdata-carve.py: unrecognized live GPT block at LBA {base + at // BS}')
+        complete[label] = live in (before, installed)
+    if not any(complete.values()):
+        sys.exit('userdata-carve.py: no complete GPT copy matches the pre-install or installed plan')
+
+    with open(f'{d}/gpt-head.restore', 'wb') as output:
+        output.write(original_head)
+    with open(f'{d}/gpt-tail.restore', 'wb') as output:
+        output.write(original_tail)
+    print(f'rollback plan: userdata LBA {entries[u]["first"]}..{ph["last_usable"]}, remove {name} (entry {slot})')
+    order = [label for label, live, before, _, _ in copies if live != before]
+    order.sort(key=complete.__getitem__)  # restore an incomplete copy while the other one remains usable
+    if order:
+        print(f'GPT restore order: {" then ".join(order)} (entries before header in each copy)')
+    else:
+        print('Live GPT already matches the pre-install backup.')
     print(f'made {d}/gpt-head.restore and {d}/gpt-tail.restore')
     return 0
 

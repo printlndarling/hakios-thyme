@@ -1,5 +1,12 @@
 ## Chronological Verification Logs & Evidence
 
+## GPT rollback from the saved carve plan (2026-12-01)
+
+Eight write states each on the verified thyme GPT backup and a synthetic
+disk reproduced the pre-install snapshots byte-for-byte. Linux read
+the same file after rollback and after growing the F2FS filesystem.
+See the [rollback procedure](../../../docs/install-safe.md#plan-a-gpt-rollback).
+
 ## RAM boot USB recovery diagnostics (2026-12-01)
 
 Host tests distinguished an unacknowledged start, stale USB and a failed
