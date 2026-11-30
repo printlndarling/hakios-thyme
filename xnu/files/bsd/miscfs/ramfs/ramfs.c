@@ -1485,47 +1485,70 @@ ramfs_xattr_find(struct ramfs_node *node, const char *name)
 	return NULL;
 }
 
+struct ramfs_xattr_copy {
+	void *data;
+	size_t capacity;
+};
+
+/* Allocation may wait. Callers recheck the attribute under the lock on return. */
+static int
+ramfs_xattr_copy_grow(struct ramfs_mount *rm, struct ramfs_xattr_copy *copy, size_t size)
+{
+	lck_mtx_unlock(&rm->rm_lock);
+	if (copy->data != NULL) {
+		kfree_data(copy->data, copy->capacity);
+	}
+	copy->capacity = size;
+	copy->data = kalloc_data(size, Z_WAITOK);
+	lck_mtx_lock(&rm->rm_lock);
+	return copy->data == NULL ? ENOMEM : 0;
+}
+
 static int
 ramfs_getxattr(struct vnop_getxattr_args *ap)
 {
 	struct ramfs_node *node = RAMFS_NODE(ap->a_vp);
 	struct ramfs_mount *rm = node->rn_mount;
-	struct ramfs_xattr *xa;
-	void *copy = NULL;
+	struct ramfs_xattr_copy copy = { 0 };
 	size_t size = 0;
 	int error = 0;
 
 	lck_mtx_lock(&rm->rm_lock);
-	xa = ramfs_xattr_find(node, ap->a_name);
-	if (xa == NULL) {
-		error = ENOATTR;
-	} else {
+	for (;;) {
+		struct ramfs_xattr *xa = ramfs_xattr_find(node, ap->a_name);
+
+		if (xa == NULL) {
+			error = ENOATTR;
+			break;
+		}
 		size = xa->rx_size;
-		if (ap->a_uio != NULL) {
-			if ((size_t)uio_resid(ap->a_uio) < size) {
-				error = ERANGE;
-			} else if (size != 0) {
-				/* copied out after the lock is dropped: the attribute may be replaced meanwhile */
-				copy = kalloc_data(size, Z_NOWAIT);
-				if (copy == NULL) {
-					error = ENOMEM;
-				} else {
-					memcpy(copy, xa->rx_data, size);
-				}
-			}
+		if (ap->a_uio == NULL) {
+			*ap->a_size = size;
+			break;
+		}
+		if (size > (size_t)uio_resid(ap->a_uio)) {
+			error = ERANGE;
+			break;
+		}
+		if (size == 0) {
+			break;
+		}
+		if (copy.capacity >= size) {
+			memcpy(copy.data, xa->rx_data, size);
+			break;
+		}
+		error = ramfs_xattr_copy_grow(rm, &copy, size);
+		if (error != 0) {
+			break;
 		}
 	}
 	lck_mtx_unlock(&rm->rm_lock);
 
-	if (!error) {
-		if (ap->a_uio == NULL) {
-			*ap->a_size = size;
-		} else if (copy != NULL) {
-			error = uiomove(copy, (int)size, ap->a_uio);
-		}
+	if (!error && ap->a_uio != NULL && size != 0) {
+		error = uiomove(copy.data, (int)size, ap->a_uio);
 	}
-	if (copy != NULL) {
-		kfree_data(copy, size);
+	if (copy.data != NULL) {
+		kfree_data(copy.data, copy.capacity);
 	}
 	return error;
 }
@@ -1616,38 +1639,50 @@ ramfs_listxattr(struct vnop_listxattr_args *ap)
 {
 	struct ramfs_node *node = RAMFS_NODE(ap->a_vp);
 	struct ramfs_mount *rm = node->rn_mount;
-	struct ramfs_xattr *xa;
-	char *copy = NULL;
-	size_t total = 0, at = 0;
+	struct ramfs_xattr_copy copy = { 0 };
+	size_t total;
 	int error = 0;
 
 	lck_mtx_lock(&rm->rm_lock);
-	TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
-		total += xa->rx_namelen + 1;
-	}
-	if (ap->a_uio != NULL && total != 0) {
-		if ((size_t)uio_resid(ap->a_uio) < total) {
+	for (;;) {
+		struct ramfs_xattr *xa;
+
+		total = 0;
+		TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
+			total += xa->rx_namelen + 1;
+		}
+		if (ap->a_uio == NULL) {
+			*ap->a_size = total;
+			break;
+		}
+		if (total > (size_t)uio_resid(ap->a_uio)) {
 			error = ERANGE;
-		} else if ((copy = kalloc_data(total, Z_NOWAIT)) == NULL) {
-			error = ENOMEM;
-		} else {
+			break;
+		}
+		if (total == 0) {
+			break;
+		}
+		if (copy.capacity >= total) {
+			size_t at = 0;
+
 			TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
-				memcpy(copy + at, xa->rx_name, xa->rx_namelen + 1);
+				memcpy((char *)copy.data + at, xa->rx_name, xa->rx_namelen + 1);
 				at += xa->rx_namelen + 1;
 			}
+			break;
+		}
+		error = ramfs_xattr_copy_grow(rm, &copy, total);
+		if (error != 0) {
+			break;
 		}
 	}
 	lck_mtx_unlock(&rm->rm_lock);
 
-	if (!error) {
-		if (ap->a_uio == NULL) {
-			*ap->a_size = total;
-		} else if (copy != NULL) {
-			error = uiomove(copy, (int)total, ap->a_uio);
-		}
+	if (!error && ap->a_uio != NULL && total != 0) {
+		error = uiomove(copy.data, (int)total, ap->a_uio);
 	}
-	if (copy != NULL) {
-		kfree_data(copy, total);
+	if (copy.data != NULL) {
+		kfree_data(copy.data, copy.capacity);
 	}
 	return error;
 }

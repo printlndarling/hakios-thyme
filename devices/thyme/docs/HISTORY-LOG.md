@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## RAMFS archive extended attributes (2026-11-30)
+
+`qemu/run-var-store-test.sh` verified 165 xattrs across save and load,
+including 768 KiB and 512 KiB values, a name list over 16 KiB and a
+symlink attribute. A read-only restore reported attribute failures.
+The archive still uses version 1. Evidence:
+`out/thyme-boot/var-store-xattr.aaj6opcb/`.
+
 ## HFSX recovery after a forced VM stop (2026-11-30)
 
 QEMU received SIGKILL after the guest completed `F_FULLFSYNC`.

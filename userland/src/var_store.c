@@ -55,8 +55,10 @@
 #define ROOT            "/private/var"
 #define MAX_PATH        1024
 #define MAX_DEPTH       32
-#define MAX_XATTR       (256u << 10)            /* one attribute's value; Darwin keeps small ones */
-#define XPACK           (512u << 10)            /* all the attributes of one file, packed */
+#define MAX_XATTR       (16u << 20)             /* ramfs's limit on one attribute value */
+#define XATTR_NAME_MAX  127                     /* Darwin's XATTR_MAXNAMELEN */
+#define XATTR_COUNT_MAX 4096                    /* existing version-1 reader limit */
+#define ENOTSUP_DARWIN  45
 #define LINKS           8192                    /* names remembered for hard links */
 #define LINK_PATH       256
 /*
@@ -407,17 +409,7 @@ in(void *data, uint64_t n)
 static int
 in_skip(uint64_t n)
 {
-	uint8_t waste[512];
-
-	while (n > 0) {
-		uint64_t piece = n > sizeof(waste) ? sizeof(waste) : n;
-
-		if (!in(waste, piece)) {
-			return 0;
-		}
-		n -= piece;
-	}
-	return 1;
+	return in(NULL, n);
 }
 
 static int
@@ -492,7 +484,7 @@ static uint64_t last_saved_at, changed_entries, changed_bytes;
 
 static char path[MAX_PATH];               /* the whole path, under ROOT */
 static struct { uint64_t ino; char path[LINK_PATH]; } *links;
-static uint64_t skipped_kinds, skipped_big;
+static uint64_t skipped_kinds;
 
 static int
 is_skipped(const char *relative)
@@ -526,45 +518,105 @@ link_name(uint64_t ino, const char *relative)
 	return NULL;                    /* the table is full: this one is written out whole */
 }
 
-/*
- * The extended attributes of path -- Darwin keeps container metadata and much else in them -- packed
- * into a buffer of their own, because the entry's head says how many there are and has to go out
- * before them. One that does not fit is left out and counted.
- */
-static uint8_t xpack[XPACK];
+/* Buffers are reused for each entry and grow only when an attribute needs them. */
+struct xattr_buffer {
+	uint8_t *data;
+	size_t capacity;
+};
+static struct xattr_buffer xattr_names, xpack;
 
-static uint64_t
-pack_xattrs(uint32_t *count)
+static int
+xattr_reserve(struct xattr_buffer *buffer, size_t needed, size_t keep)
 {
-	static char names[16384];
-	static uint8_t value[MAX_XATTR];
-	ssize_t n = listxattr(path, names, sizeof(names), XATTR_NOFOLLOW);
-	uint64_t used = 0;
+	size_t capacity = buffer->capacity ? buffer->capacity : BLOCK;
+	void *data;
 
-	*count = 0;
-	if (n <= 0) {
+	if (needed <= buffer->capacity) {
+		return 1;
+	}
+	while (capacity < needed) {
+		capacity *= 2;
+	}
+	data = mmap(NULL, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	if (data == MAP_FAILED) {
+		printf("var_store: %s: no memory for %llu bytes of extended attributes\n", path,
+		    (unsigned long long)needed);
 		return 0;
 	}
-	for (ssize_t i = 0; i < n && i < (ssize_t)sizeof(names); i += (ssize_t)strlen(names + i) + 1) {
-		uint32_t namelen = (uint32_t)strlen(names + i), vlen;
-		ssize_t size = getxattr(path, names + i, value, sizeof(value), 0, XATTR_NOFOLLOW);
+	if (keep != 0) {
+		memcpy(data, buffer->data, keep);
+	}
+	if (buffer->data != NULL) {
+		munmap(buffer->data, buffer->capacity);
+	}
+	buffer->data = data;
+	buffer->capacity = capacity;
+	return 1;
+}
 
-		if (size < 0) {
-			continue;
+/* One version-1 xattr: two lengths, the name without NUL, then the binary value. */
+struct xattr_head {
+	uint32_t name_length, value_length;
+};
+
+static int
+pack_xattrs(uint32_t *count, size_t *bytes)
+{
+	ssize_t n = listxattr(path, NULL, 0, XATTR_NOFOLLOW);
+	size_t used = 0;
+
+	*count = 0;
+	*bytes = 0;
+	if (n == 0 || (n < 0 && errno == ENOTSUP_DARWIN)) {
+		return 1;
+	}
+	if (n < 0 || n > (XATTR_NAME_MAX + 1) * XATTR_COUNT_MAX) {
+		printf("var_store: %s: attribute list unavailable or too large\n", path);
+		return 0;
+	}
+	if (!xattr_reserve(&xattr_names, (size_t)n, 0)) {
+		return 0;
+	}
+	n = listxattr(path, (char *)xattr_names.data, xattr_names.capacity, XATTR_NOFOLLOW);
+	if (n < 0 || (size_t)n > xattr_names.capacity) {
+		printf("var_store: %s: could not read attribute names: %s\n", path, strerror(errno));
+		return 0;
+	}
+	for (size_t pos = 0; pos < (size_t)n;) {
+		const char *name = (const char *)xattr_names.data + pos;
+		size_t length = 0;
+
+		while (pos + length < (size_t)n && name[length] != 0) {
+			length++;
 		}
-		vlen = (uint32_t)size;
-		if (used + 8 + namelen + vlen > XPACK) {
-			skipped_big++;
-			continue;
+		if (length == 0 || length > XATTR_NAME_MAX || pos + length == (size_t)n || *count >= XATTR_COUNT_MAX) {
+			printf("var_store: %s: invalid or too many attribute names\n", path);
+			return 0;
 		}
-		memcpy(xpack + used, &namelen, sizeof(namelen));
-		memcpy(xpack + used + 4, &vlen, sizeof(vlen));
-		memcpy(xpack + used + 8, names + i, namelen);
-		memcpy(xpack + used + 8 + namelen, value, vlen);
-		used += 8 + namelen + vlen;
+		ssize_t size = getxattr(path, name, NULL, 0, 0, XATTR_NOFOLLOW);
+		size_t value_offset = used + sizeof(struct xattr_head) + length;
+		if (size < 0 || size > MAX_XATTR || value_offset + (size_t)size > (uint64_t)SLOT_BYTES - BLOCK) {
+			printf("var_store: %s: attribute %s unavailable or too large\n", path, name);
+			return 0;
+		}
+		if (!xattr_reserve(&xpack, value_offset + (size_t)size, used)) {
+			return 0;
+		}
+		ssize_t got = getxattr(path, name, xpack.data + value_offset, (size_t)size, 0, XATTR_NOFOLLOW);
+		if (got < 0 || got > size) {
+			printf("var_store: %s: could not read attribute %s: %s\n", path, name, strerror(errno));
+			return 0;
+		}
+		struct xattr_head head = { .name_length = (uint32_t)length, .value_length = (uint32_t)got };
+
+		memcpy(xpack.data + used, &head, sizeof(head));
+		memcpy(xpack.data + used + sizeof(head), name, length);
+		used = value_offset + (size_t)got;
+		pos += length + 1;
 		(*count)++;
 	}
-	return used;
+	*bytes = used;
+	return 1;
 }
 
 /* One entry: its head, its name, its extended attributes, its contents. */
@@ -631,9 +683,10 @@ pack_one(const char *relative, const struct stat *st)
 		changed_bytes += size;
 	}
 	{
-		uint64_t xlen = pack_xattrs(&e.nxattr);
+		size_t xlen;
 
-		if (!out(&e, sizeof(e)) || !out(relative, e.pathlen) || !out(xpack, xlen)) {
+		if (!pack_xattrs(&e.nxattr, &xlen) || !out(&e, sizeof(e)) ||
+		    !out(relative, e.pathlen) || !out(xpack.data, xlen)) {
 			if (in_fd >= 0) {
 				close(in_fd);
 			}
@@ -846,7 +899,7 @@ save(void)
 	arena_used = names_used = unsorted_dirs = 0;
 	/* a watcher saves more than once: nothing of the save before is carried into this one */
 	memset(links, 0, LINKS * sizeof(*links));
-	skipped_kinds = skipped_big = 0;
+	skipped_kinds = 0;
 	strcpy(path, ROOT);
 	if (!pack_tree("") || !out_flush(1)) {
 		return 0;
@@ -876,10 +929,9 @@ save(void)
 	if (!device_write(slot_at(slot), block, BLOCK)) {
 		return 0;
 	}
-	printf("var_store: slot %d: generation %llu, %llu entries, %llu bytes, crc %08x%s%s\n", slot,
+	printf("var_store: slot %d: generation %llu, %llu entries, %llu bytes, crc %08x%s\n", slot,
 	    (unsigned long long)h.generation, (unsigned long long)h.entries, (unsigned long long)h.bytes,
-	    h.crc, skipped_kinds ? " (sockets and the like left out)" : "",
-	    skipped_big ? " (something too big left out)" : "");
+	    h.crc, skipped_kinds ? " (sockets and the like left out)" : "");
 	if (last_saved_at != 0) {
 		printf("var_store: %llu entries and %llu bytes of it were written since the last save "
 		    "(%llu seconds ago)\n", (unsigned long long)changed_entries,
@@ -894,6 +946,7 @@ save(void)
 /* ---- unpacking ---- */
 
 static uint64_t made_dirs, made_files, made_links, made_bytes, short_files, lost_bytes;
+static uint64_t failed_xattrs;
 /*
  * A belt, after the braces: the memory filesystem no longer answers ENOSPC for want of a page
  * (bsd/miscfs/ramfs, ramfs_grow_slots now takes an array found without the mount lock), so a short
@@ -935,6 +988,63 @@ set_times(const struct entry *e)
 	utimes(path, times);
 }
 
+static int
+read_xattrs(uint32_t count, int keep)
+{
+	size_t used = 0;
+
+	for (uint32_t i = 0; i < count; i++) {
+		struct xattr_head head;
+		char name[XATTR_NAME_MAX + 1];
+
+		if (!in(&head, sizeof(head)) || head.name_length == 0 || head.name_length > XATTR_NAME_MAX ||
+		    head.value_length > MAX_XATTR || !in(name, head.name_length)) {
+			return 0;
+		}
+		name[head.name_length] = 0;
+		if (strlen(name) != head.name_length || head.value_length > stream_left) {
+			return 0;
+		}
+		if (!keep) {
+			if (!in_skip(head.value_length)) {
+				return 0;
+			}
+			continue;
+		}
+		size_t value_offset = used + sizeof(head) + head.name_length;
+		if (!xattr_reserve(&xpack, value_offset + head.value_length, used) ||
+		    !in(xpack.data + value_offset, head.value_length)) {
+			return 0;
+		}
+		memcpy(xpack.data + used, &head, sizeof(head));
+		memcpy(xpack.data + used + sizeof(head), name, head.name_length);
+		used = value_offset + head.value_length;
+	}
+	return 1;
+}
+
+static void
+restore_xattrs(uint32_t count)
+{
+	const uint8_t *next = xpack.data;
+
+	for (uint32_t i = 0; i < count; i++) {
+		struct xattr_head head;
+		char name[XATTR_NAME_MAX + 1];
+
+		memcpy(&head, next, sizeof(head));
+		next += sizeof(head);
+		memcpy(name, next, head.name_length);
+		name[head.name_length] = 0;
+		next += head.name_length;
+		if (setxattr(path, name, next, head.value_length, 0, XATTR_NOFOLLOW) != 0) {
+			printf("var_store: %s: could not restore attribute %s: %s\n", path, name, strerror(errno));
+			failed_xattrs++;
+		}
+		next += head.value_length;
+	}
+}
+
 /*
  * One entry out of the archive and into /private/var. make: with 0, the entry is only read past
  * (the first pass, which proves the archive's checksum before anything is made).
@@ -944,14 +1054,12 @@ unpack_one(int make)
 {
 	struct entry e;
 	static char relative[MAX_PATH];
-	static uint8_t value[MAX_XATTR];
-	static char name[1024];
-	int out_fd = -1, ok = 1;
+	int out_fd = -1, ok = 1, node_ready = 0;
 
 	if (!in(&e, sizeof(e))) {
 		return 0;
 	}
-	if (e.pathlen >= MAX_PATH || e.nxattr > 4096) {
+	if (e.pathlen >= MAX_PATH || e.nxattr > XATTR_COUNT_MAX) {
 		printf("var_store: an entry this program cannot read (kind %u, path %u bytes)\n", e.kind,
 		    e.pathlen);
 		return 0;
@@ -965,46 +1073,32 @@ unpack_one(int make)
 	}
 	if (make) {
 		switch (e.kind) {
-		case ENT_DIR:
+		case ENT_DIR: {
+			struct stat st;
+
 			if (mkdir(path, (int)e.mode) == 0) {
 				made_dirs++;
+				node_ready = 1;
+			} else if (lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR) {
+				node_ready = 1;
 			}
 			break;
+		}
 		case ENT_FILE:
 			out_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, (int)e.mode);
 			if (out_fd < 0) {
 				printf("var_store: %s cannot be made: %s\n", path, strerror(errno));
 			} else {
 				made_files++;
+				node_ready = 1;
 			}
 			break;
 		default:
 			break;
 		}
 	}
-	/* the attributes, before the contents, as they were packed */
-	for (uint32_t i = 0; i < e.nxattr; i++) {
-		uint32_t namelen, vlen;
-
-		if (!in(&namelen, sizeof(namelen)) || !in(&vlen, sizeof(vlen))) {
-			ok = 0;
-			break;
-		}
-		if (namelen >= sizeof(name) || vlen > sizeof(value)) {
-			ok = in_skip(namelen) && in_skip(vlen);
-			skipped_big++;
-			continue;
-		}
-		if (!in(name, namelen) || !in(value, vlen)) {
-			ok = 0;
-			break;
-		}
-		name[namelen] = 0;
-		if (make && e.kind != ENT_HARDLINK) {
-			setxattr(path, name, value, vlen, 0, XATTR_NOFOLLOW);
-		}
-	}
-	if (!ok) {
+	/* Attributes precede the body on disk. Apply them once the node exists. */
+	if (!read_xattrs(e.nxattr, make && e.kind != ENT_HARDLINK)) {
 		if (out_fd >= 0) {
 			close(out_fd);
 		}
@@ -1069,6 +1163,7 @@ unpack_one(int make)
 				unlink(path);
 				if (symlink(target, path) == 0) {
 					made_links++;
+					node_ready = 1;
 				}
 			} else if (make) {
 				static char from[MAX_PATH];
@@ -1096,6 +1191,14 @@ unpack_one(int make)
 	}
 	if (!make) {
 		return 1;
+	}
+	if (e.kind != ENT_HARDLINK && e.nxattr != 0) {
+		if (node_ready) {
+			restore_xattrs(e.nxattr);
+		} else {
+			printf("var_store: %s: missing node for %u extended attributes\n", path, e.nxattr);
+			failed_xattrs += e.nxattr;
+		}
 	}
 	/*
 	 * Owner, then permissions, then the times (writing moved them), and the flags last of all:
@@ -1197,6 +1300,10 @@ load(void)
 	if (short_files != 0) {
 		printf("var_store: %llu files did not fit: %llu bytes of them are not there\n",
 		    (unsigned long long)short_files, (unsigned long long)lost_bytes);
+	}
+	if (failed_xattrs != 0) {
+		printf("var_store: %llu extended attributes could not be restored\n", (unsigned long long)failed_xattrs);
+		return 0;
 	}
 	return 1;
 }
