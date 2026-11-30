@@ -153,6 +153,11 @@ case "${SOAK_VAR_STORE:-0}" in
 1) XL_CMDLINE="$XL_CMDLINE var_store=1" ;;
 *) echo "soak: SOAK_VAR_STORE must be 0 or 1" >&2; exit 1 ;;
 esac
+case "${SOAK_UFS_NATIVE:-0}" in
+0) ;;
+1|2|3) XL_CMDLINE="$XL_CMDLINE ufs_native=$SOAK_UFS_NATIVE" ;;
+*) echo "soak: SOAK_UFS_NATIVE must be 0, 1, 2 or 3" >&2; exit 1 ;;
+esac
 python3 devices/thyme/ram-boot.py --check-loader "$XL_BOOT_IMAGE"
 ./xl check-payload
 

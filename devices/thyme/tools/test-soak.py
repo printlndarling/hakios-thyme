@@ -402,6 +402,7 @@ esac
             {"SOAK_DISABLE_AUTO_UNLOCK": "no"},
             {"TEST_FASTBOOT": "OTHER fastboot"}, {"SOAK_STEP": "00"}, {"SOAK_USB_HANDOFF": "all"}, {"TEST_PAYLOAD_EXIT": "1"}, {"SOAK_METAL_APPS": "all"},
             {"SOAK_METAL_APPS": "1", "TEST_METAL_BUNDLE": "0"},
+            {"SOAK_UFS_NATIVE": "4"},
         ):
             with self.subTest(overrides=overrides):
                 result = self.soak(**overrides)

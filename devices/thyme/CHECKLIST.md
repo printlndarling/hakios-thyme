@@ -47,7 +47,7 @@ Status legend:
 | Real-device debug bridge | Wi-Fi / OpenSSH, then USB | P0 | 🚧 | Key-only LAN shell and SFTP verified from native Windows and WSL2. Kernel logs and a deployed arm64 command verified from WSL2. See the [debug checklist](docs/debug.md). |
 | USB Data Gadget (PC Connect) | `dwc3@a600000` (`snps,dwc3` `id=0x33313130`) | P0 | 🚧 | Windows native WinUSB enumeration, bulk transfers, and usbmux v1 verified in the explicit development profile. See the USB acceptance table below. |
 | USB OTG Host Mode | `dwc3@a600000` / `a800000` | P1 | ❌ | External USB drives / HID / USB-C audio host unsupported |
-| UFS Internal Storage | `ufshc@1d84000` (`hakios.ufs.c`) | P0 | 🚧 | Read-only partition & `modem_a` VFAT LFN reader working; guarded writable RW persistence pending |
+| UFS Internal Storage | `ufshc@1d84000` (`hakios.ufshc.c` / `hakios.ufs.c`) | P0 | ✅ | Native UFSHCD 32-slot DMA reader (`ufs_native=1`, 492 reads / 75.3 MB, 0 errors, 210 MB/s HW wait rate, 100% SHA-256 match vs. UEFI `BlockIo` across LUNs, clean UTRLBA handback in `logs/soak.ZfyP0VMy/kernel.log`); guarded RW `darwin` persistence gated on provisioning |
 | Real-Time Clock (RTC) | `qcom,pm8150_rtc` (`SPMI PPID 0x60`) | P1 | ✅ | SPMI RTC tick + `epoch=` Unix sync (`kern.hakios.umi_rtc_unix_time`) |
 
 ---

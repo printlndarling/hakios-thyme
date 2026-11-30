@@ -9451,6 +9451,22 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 | `out/thyme-boot/p0-power-regression.I9gP35JD/native-p0-regression.txt` | `7a5e6f120dcf8923da1d4da32ab6cfc3a8d2fd090d4fd955d79ad79a3503355d` |
 | `out/thyme-boot/p0-power-regression.I9gP35JD/desktop-screen.png` (1080×2340 unlocked home screen) | `3de34d11634634aef19137a07a02ada8756fe13ea2596a90701eefe859ecc144` |
 
+### Native UFSHCD Controller Driver (`ufs_native=1` @ `0x1d84000`) Hardware Verification (2026-11-30)
+
+- **Native UFSHCD 32-Slot DMA Takeover, Cross-Path SHA-256 Audit & Handback (`PASS`)** (`drivers/storage/hakios.ufshc.c`, `drivers/storage/hakios.ufs.c`, `devices/thyme/soak.sh`):
+  - Added `SOAK_UFS_NATIVE=0|1|2|3` to `devices/thyme/soak.sh` and `devices/thyme/tools/test-soak.py`.
+  - Verified `ufs_native=1` on physical Xiaomi Mi 10S (`logs/soak.ZfyP0VMy/kernel.log`, SHA-256 `6671d5fb25c155e955f3655dba5b4e41a3173118afcab484509a068d4ceb0b99`):
+    - Passed 35-command SCSI/UPIU read-only whitelist self-test and switched `ufshc@1d84000` (`VER 0x300`, `CAP 0x1587031f`) from UEFI's list (`0x9a427000`) to XNU's 32-slot list (`0x99b02000`), proving ownership via Slot 0 `TEST UNIT READY` (`OCS 0`).
+    - Served all 220 boot-time UFS partition reads (`7,180,288` B, including SDX55M Sahara reads across LUN 0..5) directly in XNU with `ufs_native_errors: 0` and `ufs_native_fallbacks: 0`.
+    - Cross-checked 256 KiB SHA-256 digests of `/dev/rufs_persist`, `/dev/rufs_modem_a`, `/dev/rufs_boot_a`, and `/dev/rufs_tz_a` between `kern.hakios.ufs_native=1` (native UFSHCD DMA) and `kern.hakios.ufs_native=0` (UEFI `BlockIo`) (`CROSS_PATH_SHA256_MATCH=PASS`).
+    - Read 64 MiB (`256 × 256 KiB`) from `/dev/rufs_super` in `0.701 s` (`95.7 MB/s` end-to-end; `319.355 ms` hardware wait = `210.1 MB/s` controller rate), and cleanly restored UEFI's transfer list (`0x9a427000`) on return (`492 reads, 0 errors, 75,337,728 bytes`; peak temperatures `44.0 °C` -> `40.1 °C`).
+
+| File | SHA-256 |
+|---|---|
+| `logs/soak.ZfyP0VMy/kernel.log` (135 s `ufs_native=1` verification) | `6671d5fb25c155e955f3655dba5b4e41a3173118afcab484509a068d4ceb0b99` |
+| `out/thyme-boot/p0-ufs-native.fzK2Gwsx/native-ufs-test.txt` | `8489c3b8d9a4db2f756a2c7c8d6a9b6fb2e7a8a316dc46fa2815d6d937e8965d` |
+
+
 
 
 
