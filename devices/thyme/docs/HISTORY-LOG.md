@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## PM8150B native gauge sampling (2026-11-30)
+
+A 110 s RAM run with `pmic_fg=1` captured 22 complete sample records
+with zero reported read failures. One sample matched the UEFI voltage
+and current at 4054 mV and +522 mA. The timed return restored Android
+with the `logdump` SHA-256 unchanged. Evidence: `logs/soak.amXd1wMv/kernel.log`
+(`de970a869a4931ad10e8d11671f96b073f0e10c5132252a932e5240af649a509`).
+
 ## Guarded startup without the touch-latency observer (2026-11-30)
 
 - `SOAK_TOUCH_TRACE=0` disabled SpringBoard's 10 ms diagnostic

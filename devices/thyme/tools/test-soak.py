@@ -102,6 +102,13 @@ case "$1" in
             *" touch_lat=$TEST_TOUCH_TRACE "*) ;;
             *) exit 33 ;;
         esac
+        case " $XL_CMDLINE :${TEST_PMIC_FG:-0}" in
+            *" pmic_charge="*) exit 35 ;;
+            *" pmic_fg=1 "*:1) ;;
+            *" pmic_fg="*) exit 36 ;;
+            *:0) ;;
+            *) exit 36 ;;
+        esac
         case " $XL_CMDLINE :$TEST_TURNSTILE_BATCH" in
             *" turnstile_batch=1 "*:1) ;;
             *" turnstile_batch="*) exit 29 ;;
@@ -252,6 +259,15 @@ esac
         result = self.soak(SOAK_TOUCH_TRACE="2")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SOAK_TOUCH_TRACE", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
+
+    def test_pmic_fg_is_opt_in_and_read_only(self):
+        result = self.soak(SOAK_PMIC_FG="1", TEST_PMIC_FG="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.root / "uploaded").unlink()
+        result = self.soak(SOAK_PMIC_FG="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SOAK_PMIC_FG", result.stderr)
         self.assertFalse((self.root / "uploaded").exists())
 
     def test_startup_syscalls_are_opt_in(self):

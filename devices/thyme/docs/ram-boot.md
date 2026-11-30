@@ -92,7 +92,9 @@ return. Rebuild the loader image before using the fix.
 For power diagnosis, `SOAK_POWER_TRACE=1` enables early temperature and
 per-core busy-counter logs. `SOAK_THERMAL_STOP_C` can lower the existing
 thermal guard for that run. Use short guarded intervals and see the
-[matched-condition power procedure](power-validation.md).
+[matched-condition power procedure](power-validation.md). Set
+`SOAK_PMIC_FG=1` to log read-only PM8150B gauge and charger samples
+every five seconds alongside the UEFI battery monitor.
 
 Set `SOAK_TOUCH_TRACE=0` for a quiet startup or idle measurement.
 This turns off the touch-latency instrumentation, including

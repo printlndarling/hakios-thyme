@@ -2260,6 +2260,11 @@ verified all five P0 regression checks under ordinary DVFS:
   path. Remaining `CPU0` UEFI responsibilities are (1) guarded `darwin`
   block writes, (2) 5 s `QCOM_CHARGER` PM8150B fuel-gauge/JEITA polling,
   (3) 5 s Haven virtual watchdog pets, and (4) `loader_return` handoff.
+- **Native PM8150B sampling (`pmic_fg=1`)**: XNU reads FG Gen4 via SPMI.
+  With USB attached, the run logged 3899–4397 mV, −118 to +1124 mA
+  (positive on discharge), and RRADC 28–29 °C. Raw SOC held at 100%
+  while the UEFI monitor logged 99%. The active charger phase persisted during
+  net discharge. The safety monitors still use the UEFI battery cache.
 - **SM8250 `qcom,lpm-levels` hardware survey**: Stock thyme devicetree
   (`/sys/firmware/devicetree/base/soc/qcom,lpm-levels`) defines two core
   levels (`wfi`: `qcom,psci-cpu-mode=1`, latency `43 us`; `rail-pc`:

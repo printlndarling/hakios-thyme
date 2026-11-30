@@ -41,6 +41,7 @@
  *   pmic_list=0       only the clock, not the inventory of every block
  *   pmic_charger=1    also dump the charger block's registers (slave 2, 0x1000..0x10ff), read only;
  *                     works without pmic=1
+ *   pmic_fg=1        sample PM8150B gauge and charger state, read only
  *   pmic_charge=1     the same dump, and then set the USB input current limit from the APSD result
  *                     as the vendor driver does (SDP 500 mA, CDP 1.5 A, DCP 1.6 A), and when it
  *                     writes, pet the watchdog once; no float voltage, no fast-charge current
@@ -423,6 +424,8 @@ hakios_pmic_pon_report(void)
 static bool list_all = true;
 static bool charger_dump_enabled;
 static bool charge_apply_enabled;
+static bool fg_enabled;
+static bool inventory_enabled;
 
 /*
  * The charger block, read only.  Slave 2 of the arbiter is the PM8150B (the charger, the fuel
@@ -472,6 +475,114 @@ peripheral_channel(uint16_t ppid)
 		}
 	}
 	return ARB_MAX_CHANNELS;
+}
+
+/*
+ * Thyme's PM8150B has FG Gen4 on slave 2 (MiCode alioth-r-oss: fg-reg.h,
+ * fg-util.c). Voltage/current and SOC have shadow copies to detect updates
+ * during a transfer. The RRADC temperature is read separately; Xiaomi's
+ * Android driver gets temperature via SRAM, so retain both raw RRADC bytes
+ * for comparison against that path. These reads use only the observer.
+ */
+#define FG_SOC_REG              0x4009
+#define FG_SOC_RT_REG           0x4010
+#define FG_VOLT_CURRENT_REG     0x41a0
+#define FG_VOLT_CURRENT_COPY    0x41a6
+#define FG_RRADC_TEMP_REG       0x4288
+#define SMB5_PHASE_REG          0x1006
+#define SMB5_BATIF_RT_REG       0x1210
+#define SMB5_USBIN_RT_REG       0x1310
+#define SMB5_DCIN_RT_REG        0x1410
+
+struct pmic_fg_channels {
+	uint32_t soc, info, rradc, charger, batif, usbin, dcin;
+};
+
+static bool
+pmic_fg_channels(struct pmic_fg_channels *ch)
+{
+	uint8_t type[2];
+
+	ch->soc = peripheral_channel(0x240);
+	ch->info = peripheral_channel(0x241);
+	ch->rradc = peripheral_channel(0x242);
+	ch->charger = peripheral_channel(0x210);
+	ch->batif = peripheral_channel(0x212);
+	ch->usbin = peripheral_channel(0x213);
+	ch->dcin = peripheral_channel(0x214);
+	if (ch->soc == ARB_MAX_CHANNELS || ch->info == ARB_MAX_CHANNELS ||
+	    ch->rradc == ARB_MAX_CHANNELS || ch->charger == ARB_MAX_CHANNELS ||
+	    ch->batif == ARB_MAX_CHANNELS || ch->usbin == ARB_MAX_CHANNELS ||
+	    ch->dcin == ARB_MAX_CHANNELS) {
+		return false;
+	}
+	return spmi_read(ch->soc, REG_TYPE, type, 2) == NULL && type[0] == 0x0d && type[1] == 0x10 &&
+	       spmi_read(ch->info, REG_TYPE, type, 2) == NULL && type[0] == 0x0d && type[1] == 0x11 &&
+	       spmi_read(ch->rradc, REG_TYPE, type, 2) == NULL && type[0] == 0x0d && type[1] == 0x13 &&
+	       spmi_read(ch->charger, REG_TYPE, type, 2) == NULL && type[0] == CHARGER_TYPE && type[1] == CHARGER_SUBTYPE;
+}
+
+struct pmic_fg_sample {
+	int soc, voltage_mv, current_ma;
+	uint8_t temperature[2], soc_rt, phase, batif, usbin, dcin;
+};
+
+static const char *
+pmic_fg_read(const struct pmic_fg_channels *ch, struct pmic_fg_sample *sample)
+{
+	uint8_t soc[2], vi[4], copy[4];
+	const char *error;
+
+	for (unsigned attempt = 0; attempt < 3; attempt++) {
+		if ((error = spmi_read(ch->soc, FG_SOC_REG, soc, sizeof(soc))) != NULL ||
+		    (error = spmi_read(ch->info, FG_VOLT_CURRENT_REG, vi, sizeof(vi))) != NULL ||
+		    (error = spmi_read(ch->info, FG_VOLT_CURRENT_COPY, copy, sizeof(copy))) != NULL) {
+			return error;
+		}
+		if (soc[0] == soc[1] && memcmp(vi, copy, sizeof(vi)) == 0) {
+			uint16_t v = vi[0] | ((uint16_t)vi[1] << 8);
+			int16_t i = (int16_t)(vi[2] | ((uint16_t)vi[3] << 8));
+
+			sample->soc = (soc[0] * 100 + 127) / 255;
+			sample->voltage_mv = (int)((uint64_t)v * 122070 / 1000000);
+			sample->current_ma = (int)((int64_t)i * 488281 / 1000000);
+			if ((error = spmi_read(ch->rradc, FG_RRADC_TEMP_REG, sample->temperature, 2)) != NULL ||
+			    (error = spmi_read(ch->soc, FG_SOC_RT_REG, &sample->soc_rt, 1)) != NULL ||
+			    (error = spmi_read(ch->charger, SMB5_PHASE_REG, &sample->phase, 1)) != NULL ||
+			    (error = spmi_read(ch->batif, SMB5_BATIF_RT_REG, &sample->batif, 1)) != NULL ||
+			    (error = spmi_read(ch->usbin, SMB5_USBIN_RT_REG, &sample->usbin, 1)) != NULL ||
+			    (error = spmi_read(ch->dcin, SMB5_DCIN_RT_REG, &sample->dcin, 1)) != NULL) {
+				return error;
+			}
+			return NULL;
+		}
+	}
+	return "shadow registers disagree";
+}
+
+static void
+pmic_fg_thread(void *parameter, __unused wait_result_t result)
+{
+	const struct pmic_fg_channels *channels = parameter;
+
+	for (unsigned poll = 1, failures = 0;; poll++) {
+		struct pmic_fg_sample sample;
+		const char *error = pmic_fg_read(channels, &sample);
+
+		if (error == NULL) {
+			say("pmic: fg: poll %u: SOC=%d%% V=%d mV I=%d mA RRADC=%02x:%02x "
+			    "ready=%u phase=%u battery=%u usb=%u dc=%02x (%u failed)\
+",
+			    poll, sample.soc, sample.voltage_mv, sample.current_ma,
+			    sample.temperature[1], sample.temperature[0], (sample.soc_rt >> 1) & 1u,
+			    sample.phase & 7u, (unsigned)((sample.batif & 0x30) == 0), (sample.usbin >> 4) & 1u,
+			    sample.dcin, failures);
+		} else if (++failures == 1 || poll % 12 == 0) {
+			say("pmic: fg: poll %u: %s (%u failed)\
+", poll, error, failures);
+		}
+		delay_for_interval(5000, NSEC_PER_MSEC);
+	}
 }
 
 static const char *
@@ -638,6 +749,21 @@ pmic_run(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		say("pmic: this driver knows version 5 of the arbiter only: nothing read\n");
 		goto out;
 	}
+	if (fg_enabled) {
+		static struct pmic_fg_channels fg_channels;
+		thread_t thread;
+
+		if (!pmic_fg_channels(&fg_channels)) {
+			say("pmic: fg: PM8150B gauge or charger peripherals unavailable\n");
+		} else if (kernel_thread_start(pmic_fg_thread, &fg_channels, &thread) == KERN_SUCCESS) {
+			thread_deallocate(thread);
+		} else {
+			say("pmic: could not start the fuel gauge sampler\n");
+		}
+	}
+	if (!inventory_enabled) {
+		goto out;
+	}
 	if (channels == 0 || channels > ARB_MAX_CHANNELS) {
 		channels = ARB_MAX_CHANNELS;
 	}
@@ -724,7 +850,7 @@ __startup_func
 static void
 pmic_init(void)
 {
-	uint32_t enabled = 0, list = 1, charger = 0, charge = 0;
+	uint32_t enabled = 0, list = 1, charger = 0, charge = 0, fg = 0;
 
 	if (!PE_parse_boot_argn("pmic", &enabled, sizeof(enabled))) {
 		enabled = 0;
@@ -732,9 +858,12 @@ pmic_init(void)
 	(void)PE_parse_boot_argn("pmic_list", &list, sizeof(list));
 	(void)PE_parse_boot_argn("pmic_charger", &charger, sizeof(charger));
 	(void)PE_parse_boot_argn("pmic_charge", &charge, sizeof(charge));
+	(void)PE_parse_boot_argn("pmic_fg", &fg, sizeof(fg));
+	fg_enabled = fg == 1;
 	charge_apply_enabled = charge != 0;
 	charger_dump_enabled = charger != 0 || charge_apply_enabled;
-	if (!enabled && !charger_dump_enabled) {
+	inventory_enabled = enabled || charger_dump_enabled;
+	if (!inventory_enabled && !fg_enabled) {
 		return;
 	}
 	/* the dump alone does not list every block; pmic=1 still does */

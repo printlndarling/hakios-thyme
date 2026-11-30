@@ -351,6 +351,7 @@ pcie2_win_stop	k
 pmic	k
 pmic_charge	k
 pmic_charger	k
+pmic_fg	k
 pmic_list	k
 pmic_modem_pon	k
 pmic_modem_pon_sid	k
