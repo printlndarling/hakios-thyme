@@ -9381,3 +9381,24 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 | `hakios-kernel` (17,001,720 B, Batch 2A: Adreno 650 GPU DVFS + NFC QUP1 probe) | `d517c7160f15270ffb15e39747699919ef3baca7b334ee9ff01e7b21f8cdd939` |
 | `userland/root.apfs` (48,992,256 B; total `65,993,976 B < 66,060,288 B`) | `5aaf9e9466e299b94f93df12897f9742690d3f56042678bc206d0ed940e2a75f` |
 | `logs/231618-run.log` (Batch 2A live 100 s verification: 31 GPU DVFS switches + SLPI `flags=0x17b` + NFC bus1) | `0c945b5753693fcab36e330eea0c9a7661a47d7d773f82a288874c4219ba4c87` |
+
+### Controlled A/B Validation of Real RAM Data-Volume (`/private/var`) Persistence & Startup Load Isolation (2026-11-30)
+
+- **File-Backed `var_store` Archive & Seed Restore (`PASS`)** (`userland/src/var_store.c`, `userland/src/init.c`, `tools/var-store-read.py`, `devices/thyme/soak.sh`):
+  - Extended `var_store` with single-slot archive file operations (`var_store save/load/show FILE`) and `init` `restore_var()` fallback to `/redwood/share/var.store` when `var_store=1` is set and `/dev/rufs_darwin` is absent.
+  - Added configurable `cpufreq_startup=<seconds>` (`SOAK_STARTUP_RAMP_S=150`) and `SOAK_VAR_STORE=0|1` while keeping all thermal, battery, and watchdog guards active (`thermal=1 thermal_stop=60 thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1`).
+- **Controlled Group A vs. Group B Hardware Comparison (`PASS`)**:
+  - Group A (`logs/soak.fMJ1OFDU/kernel.log`, empty `/private/var`) captured a real `/private/var` archive via `var_store save` after container and LaunchServices initialization (`16,471` entries, `335,443,296` B, CRC `0xd79f2f07`; pruned of transient radio/map/poster/biome caches to `12,209` entries / `31,958,384` B, CRC `0xeeadd09d`).
+  - Group B (`logs/soak.xBrPvkqa/kernel.log`, `var_store=1`) restored `5,363` directories, `1,288` files (`30,154,939` B), and `9` symlinks into `/private/var` before `launchd` handoff.
+  - Across the 50 s native HDB profiling window, `lsd` `getattrlist` dropped from `50,258` to `38` (`-99.92%`), `lsd` `open`+`open_nocancel` from `34,290` to `296` (`-99.14%`), `containermanagerd` `mkdirat` from `5,075` to `63` (`-98.76%`), and `containermanagerd` `setxattr` from `7,884` to `51` (`-99.35%`).
+  - Settled 42–50 s task CPU dropped from `523%–673%` to `107%–143%` (isolating `CalendarWidgetExtension` at `100%` single-core CPU while `backboardd` used `4%` and `SpringBoard` `< 1%`), and second-minute peak temperature dropped from `54.5 °C` to `42.0 °C`. Both runs returned to Android cleanly with `logdump` SHA-256 unchanged.
+
+| File | SHA-256 |
+|---|---|
+| `out/thyme-boot/startup-paths.0xz6mAE4/hakios-kernel` | `1132e3fe55ef5a4a7fd7231b6a4c73cf82ae8735ac3cea7f522b56835baafb9e` |
+| `out/thyme-boot/root-power.apfs` (Group A companion) | `b67dda3e0e4f28b0f14a2c284b6b5a91e3072fb56c7d6bb139ca416a21f1dabb` |
+| `out/thyme-boot/ram-persist-group-a.t3fo5qIa/var.store` (raw captured `/private/var`) | `45975c7bc1650d2e5a3a94a7a5a31ed5b405665a2d209e697d56c2daf7c2369d` |
+| `out/thyme-boot/ram-persist-group-b.AFQgVyiP/root-varstore.apfs` (Group B companion) | `9db7a089056d32fde20f9520ebb07d0b118449001da106b19b4466fdc92acb55` |
+| `logs/soak.fMJ1OFDU/kernel.log` (Group A 135 s console log) | `112d23be074a1858b639926293181e323f628124c526acfc834da2dbf899f15b` |
+| `logs/soak.xBrPvkqa/kernel.log` (Group B 135 s console log) | `7678a3a72ac6c58e79cbed9dc4d0b0a1073accfdf258c0c329433cf589b1e3ea` |
+

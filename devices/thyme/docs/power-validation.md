@@ -2025,3 +2025,66 @@ The cold setup job is unnecessary for the early burst to occur.
 Both runs ended before the second burst window, so the effect on
 that later phase remains unmeasured. See the
 [verification history](HISTORY-LOG.md) for both traces.
+
+## Initialized RAM data-volume restore vs. empty RAM data volume
+
+To test whether the first-boot `lsd` and `containermanagerd` storm is
+caused by cold `/private/var` container and LaunchServices database
+creation, `userland/src/var_store.c` and `userland/src/init.c` were
+extended to support single-slot file-backed archives
+(`var_store save/load/show FILE`) and automatic restore from
+`/redwood/share/var.store` when `var_store=1` is passed on a phone
+without `/dev/rufs_darwin`. `hakios.thyme_cpufreq.c` and `soak.sh`
+also added `cpufreq_startup=<seconds>` (`SOAK_STARTUP_RAMP_S=150`) to
+keep the 1200 MHz startup ceiling active across a 135 s guarded boot
+while preserving `thermal=1 thermal_stop=60 thermal_battery_stop=40
+thermal_rise_stop=1 battery_stop=25 wdt=1`.
+
+In Group A (empty RAM data volume, companion `b67dda3e0e4f`), the
+phone booted kernel `1132e3fe55ef` with ` loader-thyme.efi`
+`4e08e6434faf` and resident image `2bd9d75bca94` from Android Dozing
+(`31.9 °C` CPU/GPU max, `29.2 °C` battery). Over the first 50 s of
+authenticated native HDB sampling, `lsd` and `containermanagerd`
+populated 176 application data containers, 31 AppGroup containers,
+9 system data containers, `containers.sqlite3`, and
+`com.apple.LaunchServices-4035-v2.csstore`. At the end of that window,
+`var_store save /private/var/tmp/var.store` wrote a real, verified
+archive on device (`16,471` entries, `335,443,296` bytes, CRC
+`0xd79f2f07`; SHA-256 `45975c7bc1650d2e5a3a94a7a5a31ed5b405665a2d209e697d56c2daf7c2369d`).
+Pruning transient radio/map/poster/biome caches via `var_store`'s
+`SKIP[]` list produced a `31,958,384`-byte archive (`12,209` entries,
+CRC `0xeeadd09d`) retaining all 176 application containers, 31
+AppGroup containers, 9 system containers, PluginKit containers,
+LaunchServices `.csstore` databases, and `containers.sqlite3`.
+
+In Group B (restored RAM data volume, `SOAK_VAR_STORE=1`, companion
+`9db7a089056d`), `init` unpacked `/redwood/share/var.store` (`5,363`
+directories, `1,288` files, `30,154,939` bytes, `9` symlinks) into
+`/private/var` before `launchd` started, and verified `/private/var/hakios-stamp`
+(`written by run of 1796016202`).
+
+| Metric (50 s native HDB window) | Group A (Empty `/private/var`) | Group B (Restored `/private/var`) | Change |
+|---|---:|---:|---:|
+| `lsd` `getattrlist` calls | 50,258 | 38 | -99.92% |
+| `lsd` `open` + `open_nocancel` calls | 34,290 | 296 | -99.14% |
+| `lsd` `getdirentries64` calls | 11,089 | 31 | -99.72% |
+| `lsd` `pread` calls | 12,503 | 89 | -99.29% |
+| `containermanagerd` `mkdirat` calls | 5,075 | 63 | -98.76% |
+| `containermanagerd` `setxattr` calls | 7,884 | 51 | -99.35% |
+| `containermanagerd` `guarded_pwrite_np` calls | 5,050 | 70 | -98.61% |
+| `containermanagerd` `lstat64` calls | 17,071 | 1,623 | -90.49% |
+| `lsd` + `containermanagerd` CPU (0–30 s) | 98%–100% continuous | 0% (absent from top 10) | Eliminated |
+| Total task CPU at 42–50 s (settle window) | 523%–673% | 107%–143% (`CalendarWidgetExtension` 100%, `backboardd` 4%) | -79% |
+| Hottest thermal sensor at 50 s | 56.8 °C (`568`) | 45.1 °C (`451`) | -11.7 °C |
+| Second-minute kernel thermal report | 54.5 °C (`cpu-1-5`) | 42.0 °C (`cpu-0-0`) | -12.5 °C |
+| `ramfs` wired memory at 245 s | 508 MB (available 1321 MB) | 256 MB (available 1698 MB) | -252 MB |
+
+Restoring the initialized `/private/var` archive completely eliminates
+the 30 s `lsd` and `containermanagerd` first-boot storm and drops
+settled lock-screen temperature to `42.0 °C` (`backboardd` at 4% CPU,
+`SpringBoard` < 1% CPU). In the settled window of Group B, the only
+remaining high-CPU background process is `CalendarWidgetExtension`
+spinning a single core at 100% CPU. Whole-device input power remains
+unavailable without an external power meter. Both runs returned to
+Android cleanly with `logdump` SHA-256 unchanged.
+
