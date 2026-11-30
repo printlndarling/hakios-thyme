@@ -239,6 +239,14 @@ services have separate acceptance.
 
 ## USB device and host work
 
+### RAM boot result over USB
+
+`xl` reports whether the loader acknowledged the launch before polling
+for the kernel's result. Recovery counts USB probe time toward its
+150-second window. `stale-fastboot` means USB still lists the device but
+the endpoint cannot answer. `logs/last.log` keeps the previous log if
+the latest terminal log cannot be retrieved.
+
 ### EFI USB handoff test
 
 The normal RAM Boot uses the loader's fastboot interface while XNU runs.

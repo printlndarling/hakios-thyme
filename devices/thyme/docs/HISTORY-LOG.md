@@ -1,5 +1,10 @@
 ## Chronological Verification Logs & Evidence
 
+## RAM boot USB recovery diagnostics (2026-12-01)
+
+Host tests distinguished an unacknowledged start, stale USB and a failed
+log transfer. Recovery used elapsed time and kept the last complete log.
+
 ## APSS watchdog before CPU0 entry (2026-12-01)
 
 Mu-Silicium armed and petted the counter. CPU0 checkpoint 10 returned to

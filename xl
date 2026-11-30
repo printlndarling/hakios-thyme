@@ -93,11 +93,11 @@ fi
 # kept the run's lock (descriptor 8, below) for as long as it lived, and every later command said a run was in progress
 # (27 October). So adb never gets that descriptor.
 adb() {
-	if [ -n "${XL_ADB_SERIAL:-}" ]; then
-		command adb -s "$XL_ADB_SERIAL" "$@" 8>&-
-	else
-		command adb "$@" 8>&-
-	fi
+	local -a cmd=()
+	[ -z "${XL_ADB_TIMEOUT:-}" ] || cmd=(timeout -k 2 "$XL_ADB_TIMEOUT")
+	cmd+=(adb)
+	[ -z "${XL_ADB_SERIAL:-}" ] || cmd+=(-s "$XL_ADB_SERIAL")
+	command "${cmd[@]}" "$@" 8>&-
 }
 
 # one fastboot at a time (a run in one terminal, "xl screenshot" in another): each takes the lock for itself.
@@ -106,25 +106,33 @@ adb() {
 # 2026-11-21, the phone in fastboot all along).
 fb_raw() { timeout -k 5 "${FB_TIMEOUT:-10}" fastboot "$@" 2>&1; }
 fb() (
-	flock -w 90 7 || return 1
+	flock -w "${FB_LOCK_WAIT:-90}" 7 || return 1
 	fb_raw "$@"
 ) 7>"$PHONE.lock"
 # does the loader answer while its kernel runs (0.5 and later)? an older one answers only when the run is over
 live_loader() { fb getvar version | grep -Eq 'version: 0\.([5-9]|[1-9][0-9])'; }
-in_fastboot() { fastboot devices 2>/dev/null | grep -q fastboot; }
+in_fastboot() { timeout -k 2 3 fastboot devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+fastboot[[:space:]]*$'; }
 state() {
-	local product
+	local product listed=0
 
 	if in_fastboot; then
+		listed=1
 		# Windows can still list an interface whose endpoints no longer answer.
-		product=$(fb getvar product | sed -nE 's/^product: *([^[:space:]]+)[[:space:]]*$/\1/p')
-		case "$product" in
-		xnuloader) echo loader; return ;;
-		?*) echo fastboot; return ;;
-		esac
+		if product=$(fb getvar product); then
+			product=$(sed -nE 's/^product: *([^[:space:]]+)[[:space:]]*$/\1/p' <<< "$product")
+			case "$product" in
+			xnuloader) echo loader; return ;;
+			?*) echo fastboot; return ;;
+			esac
+		fi
 	fi
-	if [ "$(adb get-state 2>/dev/null | tr -d '\r\n')" = device ]; then echo android
-	else echo absent; fi
+	if [ "$(adb get-state 2>/dev/null | tr -d '\r\n')" = device ]; then
+		echo android
+	elif [ "${1:-}" = recovery ] && [ "$listed" = 1 ]; then
+		echo stale-fastboot
+	else
+		echo absent
+	fi
 }
 wait_for() { # wait_for <state> <seconds>
 	local i
@@ -136,46 +144,38 @@ short_hash() { # short_hash <file>: twelve hex digits identify an uploaded input
 	sha256sum "$1" | cut -c1-12
 }
 
-# After a hang the watchdog resets the phone, and what comes up is not always Android: it can stop in its bootloader (it
-# charges badly there and a person has to notice), or on the logo, where it does not show on USB at all. Wait for Android;
-# a phone that appears in the bootloader or in this loader is sent on to Android at once; if nothing has come back after
-# two and a half minutes, say what a person has to do, because nothing here can reach a phone that is not on USB.
+# Wait for Android after a lost run, counting time spent on USB probes toward the recovery deadline.
+# A responsive bootloader can be asked to reboot. An interface listed by Windows can have dead endpoints.
 # XL_HOME=fastboot: the other way round, for a session of many runs: the phone is kept in its bootloader, where the next
 # run starts at once, and one that comes up in Android is sent there (the logo is the one place nothing here can help).
 recover_phone() {
-	local i s sent=0
-	for ((i = 0; i < 150; i += 3)); do
-		s=$(state)
-		if [ "${XL_HOME:-android}" = fastboot ]; then
+	local deadline=$((SECONDS + 150)) target=android s=absent sent=0
+	[ "${XL_HOME:-android}" != fastboot ] || target=fastboot
+	while (( SECONDS < deadline )); do
+		s=$(FB_LOCK_WAIT=3 FB_TIMEOUT=3 XL_ADB_TIMEOUT=3 state recovery)
+		case "$s:$target" in
+		android:android) echo "xl: phone is back in Android"; return 0 ;;
+		fastboot:fastboot) echo "xl: phone is back in its bootloader (XL_HOME=fastboot)"; return 0 ;;
+		esac
+		# Each restart can consume an Android slot retry. Stop sending after three.
+		if (( SECONDS < deadline && sent < 3 )); then
 			case "$s" in
-			fastboot) echo "xl: phone is back in its bootloader (XL_HOME=fastboot)"; return 0 ;;
-			android) echo "xl: the phone came up in Android: sending it to its bootloader (XL_HOME=fastboot)"; adb reboot bootloader ;;
-			loader) echo "xl: the phone is in this loader: restarting it (it comes up in Android, and goes on from there)"; fb reboot >/dev/null ;;
-			esac
-		else
-			# At most three sends: a boot that never reaches Android counts against the slot, and
-			# enough of them make the bootloader mark it unbootable -- then nothing here can boot it
-			# at all (2026-11-18: one hang's retry loop did exactly that).
-			case "$s" in
-			android) echo "xl: phone is back in Android"; return 0 ;;
-			fastboot)
-				[ "$sent" -ge 3 ] && { sleep 3; continue; }
-				echo "xl: the phone stopped in its bootloader: sending it on to Android"
-				timeout 10 fastboot reboot >/dev/null 2>&1
-				sent=$((sent + 1)) ;;
-			loader)
-				[ "$sent" -ge 3 ] && { sleep 3; continue; }
-				echo "xl: the phone is in this loader: sending it on to Android"
-				fb reboot >/dev/null
-				sent=$((sent + 1)) ;;
+			android)
+				echo "xl: sending Android to its bootloader (XL_HOME=fastboot)"
+				sent=$((sent + 1))
+				XL_ADB_TIMEOUT=3 adb reboot bootloader ;;
+			fastboot|loader)
+				echo "xl: the phone is in $s: restarting it"
+				sent=$((sent + 1))
+				FB_LOCK_WAIT=3 FB_TIMEOUT=3 fb reboot >/dev/null ;;
 			esac
 		fi
-		sleep 3
+		(( SECONDS < deadline )) && sleep 3
 	done
-	echo "xl: the phone has not come back (state: $(state)): it is on the logo, off, or not on this cable."
+	echo "xl: the phone has not come back (state: $s)."
 	echo "xl:   hold the power button for about 15 seconds; it restarts into Android."
 	echo "xl:   for the bootloader (fastboot) hold power and volume-down while it restarts."
-	slot_unbootable
+	[ "$s" != fastboot ] || FB_LOCK_WAIT=3 FB_TIMEOUT=3 slot_unbootable
 	return 1
 }
 
@@ -362,8 +362,19 @@ run() { # run <oem command> <label>
 		run_usb_handoff
 		return
 	fi
-	local live=; live_loader && live=1
-	fb $1 >/dev/null
+	local live= launch_reply
+	local -a launch_command
+	live_loader && live=1
+	read -r -a launch_command <<< "$1"
+	touch "$PHONE.ran"               # a lost reply can still have started the kernel
+	if ! launch_reply=$(fb "${launch_command[@]}") ||
+	    ! grep -Eq '^OKAY([[:space:]]|$)' <<< "$launch_reply"; then
+		echo "xl: launch was not acknowledged by the loader" >&2
+		[ -z "$launch_reply" ] || printf '%s\n' "$launch_reply" >&2
+		recover_phone
+		return 2
+	fi
+	echo "xl: launch acknowledged"
 	if [ "${XL_DETACH:-0}" = 1 ]; then
 		sleep 2
 		result=$(FB_TIMEOUT=15 fb getvar result 2>/dev/null | grep '^result:')
@@ -398,10 +409,16 @@ run() { # run <oem command> <label>
 		recover_phone
 		return 2
 	fi
-	fetch_log "$log"
-	touch $PHONE.ran                # (this session of the loader has run its kernel: see fresh_session)
-	ln -sf "$(basename "$log")" logs/last.log
-	echo "$result  [$log]"
+	local log_status=0
+	if fetch_log "$log.partial" && mv -f "$log.partial" "$log"; then
+		ln -sf "$(basename "$log")" logs/last.log
+		echo "$result  [$log]"
+	else
+		rm -f "$log.partial" "$log.partial.tmp"
+		echo "$result"
+		echo "xl: could not fetch the terminal log" >&2
+		log_status=2
+	fi
 	case "$result" in
 	*hung*|*no-such-core*)
 		# (bootcpu=N) the kernel is stuck on the core it was given and nothing can take the core back
@@ -413,8 +430,9 @@ run() { # run <oem command> <label>
 	# keeps its screen on and charges nothing, so a battery is flat by morning; for a run nobody waits for.
 	if [ -n "${XL_REBOOT_AFTER:-}" ] && [ "$XL_REBOOT_AFTER" != 0 ]; then
 		echo "xl: XL_REBOOT_AFTER: the phone goes back to Android (it charges there)"
-		fb reboot >/dev/null
+		fb reboot >/dev/null || return 2
 	fi
+	return "$log_status"
 }
 
 # Qualcomm Stop is terminal. Wait for the unplugged controller's run to reset to Android.
