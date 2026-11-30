@@ -389,6 +389,62 @@ digests are `53ee3a404d22c74eabd0797bd786cd7843f4fbe179f5c7a7acdadc876d1bac7f`,
 `94b206699fd7a2263d2fc9536f7c32f60bcce582d6efbe866f77ac43e077846c`
 and `efa56a30b5b78e50bb4be4173f67a932dc56d74fec60cf993a7a4bf048936913`.
 
+### Process CPU attribution before the desktop
+
+A RAM companion `49d2476ed3f4` differed from the source-bound
+native image only in `cputop`. It kept kernel `8bf0ff20f827`,
+loader `4e08e6434faf`, the startup ramp and the existing
+guards. Android Dozing started at 30.3 °C CPU/GPU maximum and
+27.2 °C battery. Windows authenticated over pinned SSH and ran
+`cputop --profile 2 24`. Fifteen complete intervals were collected
+before protected return interrupted the transport. Device-monotonic
+sample start times span 158.569959–188.633242 s. The acquisition
+calls covered 97–103 readable processes out of 98–104 listed.
+
+| Process CPU result | Measured value |
+|---|---:|
+| Duration across complete intervals | 30.063282 s |
+| Total CPU time of sampled tasks | 45.240480 core-s |
+| LaunchServices daemon `lsd` | about 18.96 core-s |
+| `containermanagerd` | about 10.48 core-s |
+| `geod` | about 3.55 core-s |
+| Median and maximum sampler acquisition wall time | 0.454 ms and 1.016 ms |
+| Sampler task CPU time across the profile | 9.342 ms |
+
+Individual entries are estimated from the profiler's rounded
+per-task percentages. The table's aggregate is the direct sum of
+sampled task-time deltas. It excludes unsampled or exited tasks.
+The sampler CPU figure covers the observer process within the
+bracket. It excludes SSH and independent kernel activity.
+
+The two largest processes together account for about 65% of
+sampled task CPU time. `geod` was briefly the top consumer
+at the beginning. The last complete interval, crossing the
+startup ceiling expiry at 187.329748 s, still had `lsd` and
+`containermanagerd` among its main consumers. This is startup
+CPU attribution and does not yet identify which operations in
+either service take the time.
+
+Backboardd declared Data Migration ready at 09:22:47.047 and
+accepted the SpringBoard check-in at 09:23:33.813, about 46.8 s
+later and 54.4 s after SpringBoard was spawned. The guard fired
+at 60.3 °C and a battery temperature of 27 °C, 2.414 s after
+expiry, and the loader handoff marker came 1.629 s after the
+trip. Android boot and the `logdump` digest comparison passed.
+No settled desktop was measured. Inspect the service workload
+and readiness dependencies using the measured CPU distribution
+before attributing it to Data Migration or changing job order.
+
+The host fixture covered valid and unreadable tasks, observer time,
+timebase conversion, argument handling and the older sampler and
+snapshot formats. The arm64 companion build passed.
+
+Console `logs/soak.PoktwFf2/kernel.log`, SHA-256
+`505e323ff7345ff14ddc4926edd5c817adfa9c5cc552747612b14f76ca149160`.
+Native profile `out/thyme-boot/startup-task-profile-run.lt3hGjHh/native-cpu-profile.txt`,
+SHA-256
+`b8a40c36f167ccecac7b79baa9e77b9a49d6328554fdf46cc14cf6776123b212`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

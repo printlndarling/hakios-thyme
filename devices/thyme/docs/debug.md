@@ -102,6 +102,29 @@ table once at each boundary when named zone readings are needed.
 Use the process sampler separately to investigate the busiest
 tasks. See [the measurement plan](power-validation.md#steady-state-investigation).
 
+### Timed process CPU measurements
+
+Use the optional process profile when the current boot phase needs
+attribution. Specify an interval in seconds and the number of intervals.
+
+```sh
+python3 tools/hdb.py --host PHONE_LAN_IP shell /redwood/bin/cputop --profile 2 12 > cpu-profile.txt
+```
+
+Each `cpu_profile` row gives the version, sample index, monotonic
+start and end in nanoseconds, the counts of listed and readable
+processes, and the sampler's cumulative CPU time in nanoseconds.
+Calculate the sampler's CPU cost from successive values. A missing
+sampler reading is reported as `unavailable`. Each
+`cpu_profile_total` row gives the sample index, interval duration
+and total sampled task CPU time in nanoseconds. The preceding
+`cputop:` row ranks individual tasks, where 100% represents one core.
+
+Compare profile times with the closest device-monotonic startup or
+guard markers. Processes that exit between reads can be missing
+from the ranking. Use one-shot `--snapshot` measurements for quiet
+desktop and standby when process attribution is unnecessary.
+
 ## Windows-native OpenSSH
 
 Generate a separate client key with Windows OpenSSH in your Windows

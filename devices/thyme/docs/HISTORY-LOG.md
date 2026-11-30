@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Timed startup task CPU sampling over native HDB (2026-11-30)
+
+- The arm64 profiler records monotonic scan times, task CPU totals,
+  process coverage and observer CPU. The host fixture passed.
+  Native Windows SSH collected 15 intervals over 30.063 s.
+  `lsd` and `containermanagerd` together used about 29.44 of
+  45.24 sampled core-seconds. Observer CPU totaled 9.342 ms.
+- SpringBoard checked in 46.8 s after Data Migration was ready.
+  The rise guard triggered at 60.3 °C after the startup ceiling
+  expired. Android and `logdump` digest checks passed, and no
+  settled desktop was recorded.
+- `logs/soak.PoktwFf2/kernel.log`, SHA-256
+  `505e323ff7345ff14ddc4926edd5c817adfa9c5cc552747612b14f76ca149160`.
+
 ## Native Windows HDB with a WLAN source address (2026-11-30)
 
 - Windows default route selection favored a tunnel interface.

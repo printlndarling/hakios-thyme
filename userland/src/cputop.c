@@ -10,7 +10,9 @@
  *
  *   usage: cputop [SECONDS [LOOKS]]     every SECONDS (default 5), LOOKS times (default: until the run ends)
  *          cputop --snapshot           one system accounting and power snapshot from HDB
+ *          cputop --profile SECONDS LOOKS  include monotonic acquisition and task CPU accounting
  */
+#include <limits.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/processor_info.h>
@@ -86,9 +88,9 @@ time_before(int pid, int *found)
 }
 
 static unsigned long long
-monotonic_ns(mach_timebase_info_data_t timebase)
+ticks_to_ns(uint64_t ticks, mach_timebase_info_data_t timebase)
 {
-	return (unsigned long long)((__uint128_t)mach_absolute_time() * timebase.numer / timebase.denom);
+	return (unsigned long long)((__uint128_t)ticks * timebase.numer / timebase.denom);
 }
 
 static int
@@ -121,7 +123,7 @@ power_snapshot(void)
 	processor_info_array_t info = NULL, basic = NULL;
 	mach_msg_type_number_t count = 0, basic_count = 0;
 	natural_t cpus = 0, basic_cpus = 0;
-	const unsigned long long started_ns = monotonic_ns(timebase);
+	const unsigned long long started_ns = ticks_to_ns(mach_absolute_time(), timebase);
 	const kern_return_t result = host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &cpus, &info, &count);
 	const kern_return_t basic_result = host_processor_info(host, PROCESSOR_BASIC_INFO, &basic_cpus, &basic, &basic_count);
 	(void)mach_port_deallocate(mach_task_self(), host);
@@ -135,7 +137,7 @@ power_snapshot(void)
 		readings[i].available = sysctlbyname(metrics[i], &readings[i].value, &size, NULL, 0) == 0 &&
 		    size == sizeof(readings[i].value);
 	}
-	const unsigned long long completed_ns = monotonic_ns(timebase);
+	const unsigned long long completed_ns = ticks_to_ns(mach_absolute_time(), timebase);
 
 	printf("power_snapshot 1 %llu %llu\n", started_ns, completed_ns);
 	if (cpu_available) {
@@ -174,6 +176,18 @@ power_snapshot(void)
 	return 0;
 }
 
+static int
+positive_arg(const char *text, unsigned *value)
+{
+	char *end;
+	unsigned long parsed = strtoul(text, &end, 10);
+	if (*text < '0' || *text > '9' || *end != '\0' || parsed == 0 || parsed > UINT_MAX) {
+		return 0;
+	}
+	*value = (unsigned)parsed;
+	return 1;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -181,7 +195,17 @@ main(int argc, char **argv)
 		return power_snapshot();
 	}
 
-	unsigned seconds = argc > 1 ? (unsigned)atoi(argv[1]) : 5, looks = argc > 2 ? (unsigned)atoi(argv[2]) : 0;
+	const int profile = argc > 1 && strcmp(argv[1], "--profile") == 0;
+	unsigned seconds = 5, looks = 0;
+	if (profile) {
+		if (argc != 4 || !positive_arg(argv[2], &seconds) || !positive_arg(argv[3], &looks)) {
+			fprintf(stderr, "usage: cputop --profile SECONDS LOOKS (positive integers)\n");
+			return 1;
+		}
+	} else {
+		seconds = argc > 1 ? (unsigned)atoi(argv[1]) : 5;
+		looks = argc > 2 ? (unsigned)atoi(argv[2]) : 0;
+	}
 	static int pids[MAX_PROCS];
 	static struct share shares[MAX_PROCS];
 	mach_timebase_info_data_t timebase;
@@ -190,21 +214,45 @@ main(int argc, char **argv)
 	if (seconds == 0) {
 		seconds = 5;
 	}
-	mach_timebase_info(&timebase);
+	if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.denom == 0) {
+		fprintf(stderr, "cputop: Mach clock timebase unavailable\n");
+		return 1;
+	}
+	const int self = getpid();
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	for (unsigned look = 0; looks == 0 || look <= looks; look++) {
+		const uint64_t scan_start = profile ? mach_absolute_time() : 0;
 		int bytes = proc_listpids(PROC_ALL_PIDS, 0, pids, sizeof(pids)), count = 0, shown = 0;
-		uint64_t at = mach_absolute_time(), all = 0;
+		int listed = 0, have_self = 0;
+		uint64_t at = mach_absolute_time(), all = 0, self_time = 0;
 
 		for (int i = 0; i < bytes / (int)sizeof(int) && count < MAX_PROCS; i++) {
 			struct proc_taskinfo info;
 
-			if (pids[i] <= 0 || proc_pidinfo(pids[i], PROC_PIDTASKINFO, 0, &info, sizeof(info)) != sizeof(info)) {
+			if (pids[i] <= 0) {
+				continue;
+			}
+			listed++;
+			if (proc_pidinfo(pids[i], PROC_PIDTASKINFO, 0, &info, sizeof(info)) != sizeof(info)) {
 				continue;
 			}
 			now[count].pid = pids[i];
 			now[count].time = info.pti_total_user + info.pti_total_system;
+			if (profile && pids[i] == self) {
+				self_time = now[count].time;
+				have_self = 1;
+			}
 			count++;
+		}
+		if (profile) {
+			const uint64_t scan_end = mach_absolute_time();
+			printf("cpu_profile 1 %u %llu %llu %d %d ", look,
+			    ticks_to_ns(scan_start, timebase), ticks_to_ns(scan_end, timebase), listed, count);
+			if (have_self) {
+				printf("%llu\n", ticks_to_ns(self_time, timebase));
+			} else {
+				printf("unavailable\n");
+			}
 		}
 		if (look > 0) {
 			int n = 0;
@@ -237,6 +285,10 @@ main(int argc, char **argv)
 				shown++;
 			}
 			printf("\n");
+			if (profile) {
+				printf("cpu_profile_total %u %llu %llu\n", look,
+				    ticks_to_ns(at - before, timebase), ticks_to_ns(all, timebase));
+			}
 		}
 		memcpy(last, now, sizeof(now[0]) * (size_t)count);
 		last_count = count;
