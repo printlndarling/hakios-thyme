@@ -9481,3 +9481,9 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - HFSX provisioning replayed the built sparse image on a local block
   file. All 11 written ranges matched by SHA-256, sentinels in the APFS
   prefix and skipped blocks matched, and read-only `fsck.hfsplus` passed.
+
+### Native UFS write-range verification
+
+- XNU validates both LUN 0 GPTs and the loader's `darwin` offer before
+  reporting the data LBAs. Host tests and the thyme kernel build passed.
+  Native DMA writes remain pending.

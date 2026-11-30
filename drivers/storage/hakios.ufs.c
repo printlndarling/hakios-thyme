@@ -63,6 +63,7 @@
 #include <vm/memory_types.h>
 #include "hakios.ufshc.h"
 #include "hakios.ufs_archive.h"
+#include "hakios.ufs_gpt.h"
 
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
 extern void IOSleep(unsigned int milliseconds);
@@ -179,6 +180,7 @@ static bool ufs_native_mapped;
 static uint32_t ufs_native_luns;                /* how many units are mapped (LUN 0..n-1) */
 static volatile bool ufs_native_on;
 static uint64_t ufs_native_fallbacks, ufs_mailbox_refused;
+static struct ufs_gpt_range ufs_native_data_range;
 
 static LCK_GRP_DECLARE(ufs_lck_grp, "hakios-ufs");
 static LCK_MTX_DECLARE(ufs_lock, &ufs_lck_grp);
@@ -1410,6 +1412,59 @@ ufs_native_map(bool all_units)
 	return good;
 }
 
+/* Bind the loader's write offer to the native data LBAs after mapping LUN 0. */
+static void
+ufs_native_verify_data_range(void)
+{
+	uint32_t unit = BLOCK_MAX_PARTS, part = (uint32_t)ufs_write_part;
+	uint8_t *windows;
+	uint64_t disk_blocks;
+	const char *why = "the GPT could not be read through the native controller";
+
+	if (ufs_lun[part] != 0) {
+		printf("ufs: native: no verified LUN 0 mapping for darwin\n");
+		return;
+	}
+	for (uint32_t i = 0; i < ufs_parts; i++) {
+		if ((ufs_page->part[i].flags & BLOCK_PART_UNIT) != 0 && ufs_lun[i] == 0) {
+			if (unit != BLOCK_MAX_PARTS || ufs_page->part[i].start_lba != 0) {
+				printf("ufs: native: ambiguous whole-device mapping for LUN 0\n");
+				return;
+			}
+			unit = i;
+		}
+	}
+	if (unit == BLOCK_MAX_PARTS || (disk_blocks = ufs_page->part[unit].blocks) <= 2 * UFS_GPT_WINDOW_BLOCKS ||
+	    disk_blocks > UINT32_MAX) {
+		printf("ufs: native: no supported whole-device geometry for LUN 0\n");
+		return;
+	}
+	windows = kalloc_data(2 * UFS_GPT_WINDOW_SIZE, Z_WAITOK);
+	if (windows == NULL) {
+		printf("ufs: native: no memory for the LUN 0 GPT snapshots\n");
+		return;
+	}
+	if (ufs_read_native(unit, 0, windows, UFS_GPT_WINDOW_SIZE) == 0 &&
+	    ufs_read_native(unit, (disk_blocks - UFS_GPT_WINDOW_BLOCKS) * UFS_GPT_BLOCK_SIZE,
+	    windows + UFS_GPT_WINDOW_SIZE, UFS_GPT_WINDOW_SIZE) == 0) {
+		why = ufs_gpt_write_range(windows, windows + UFS_GPT_WINDOW_SIZE, disk_blocks,
+		    ufs_page->part[part].start_lba, ufs_page->part[part].blocks, UFS_WRITE_FIRST,
+		    &ufs_native_data_range, crc32);
+	}
+	kfree_data(windows, 2 * UFS_GPT_WINDOW_SIZE);
+	if (why != NULL) {
+		printf("ufs: native: darwin data range refused: %s\n", why);
+		return;
+	}
+	printf("ufs: native: darwin data range verified on LUN 0: LBA %u + %u blocks\n",
+	    ufs_native_data_range.first, ufs_native_data_range.blocks);
+}
+
+SYSCTL_UINT(_kern_hakios, OID_AUTO, ufs_native_data_first, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &ufs_native_data_range.first, 0, "native LUN 0 darwin data start LBA after GPT verification");
+SYSCTL_UINT(_kern_hakios, OID_AUTO, ufs_native_data_blocks, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &ufs_native_data_range.blocks, 0, "native LUN 0 darwin data block count after GPT verification");
+
 /*
  * ufs_native_check=1: what this kernel's own driver reads is what the loader reads, byte for
  * byte. Spans are read a batch at a time, first all through the loader (UEFI's list in), then
@@ -1982,6 +2037,9 @@ hakios_ufs_init(void)
 				ufs_native_check();
 				hakios_ufs_report("after the check");
 				loader_return();
+			}
+			if (mode == 1 && ufs_write_part >= 0) {
+				ufs_native_verify_data_range();
 			}
 			ufs_native_on = true;
 			compare = 0;
