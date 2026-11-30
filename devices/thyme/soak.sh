@@ -87,8 +87,8 @@ case "${SOAK_TURNSTILE_BATCH:-0}" in
 esac
 case "${SOAK_STARTUP_SYSCALLS:-0}" in
 0) ;;
-1) XL_CMDLINE="$XL_CMDLINE startup_syscalls=1" ;;
-*) echo "soak: SOAK_STARTUP_SYSCALLS must be 0 or 1" >&2; exit 1 ;;
+1|2) XL_CMDLINE="$XL_CMDLINE startup_syscalls=$SOAK_STARTUP_SYSCALLS" ;;
+*) echo "soak: SOAK_STARTUP_SYSCALLS must be 0, 1 or 2" >&2; exit 1 ;;
 esac
 case "${SOAK_ADSP_DELAY_S:-0}" in
 0) ;;

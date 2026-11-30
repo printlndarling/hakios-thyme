@@ -318,19 +318,22 @@ index fd7a94b..dcd2518 100644
  			console_write((char *)buf, cc);
  		} else {
 diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
-index 7fd9be1a5f38..25b8f38b6b00 100644
+index 7fd9be1a5f38..2ac6e03c6593 100644
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
-@@ -25,6 +25,8 @@
+@@ -25,6 +25,11 @@
  #include <sys/user.h>
  #include <sys/errno.h>
  #include <sys/kdebug.h>
 +#include <os/atomic_private.h>
 +#include <sys/sysctl.h>
++#include <sys/fcntl.h>
++#include <sys/file.h>
++#include <sys/vnode.h>
  #include <sys/sysent.h>
  #include <sys/sysproto.h>
  #include <sys/kauth.h>
-@@ -36,6 +38,168 @@
+@@ -36,6 +41,346 @@
  #include <security/mac_framework.h>
  #endif
  
@@ -359,8 +362,178 @@ index 7fd9be1a5f38..25b8f38b6b00 100644
 +
 +static struct startup_syscall_counter startup_counts[STARTUP_SERVICE_COUNT][SYS_MAXSYSCALL];
 +
++/* Sample a fixed selection of path operations without keeping raw paths. */
++enum startup_path_bucket {
++	STARTUP_PATH_APPS,
++	STARTUP_PATH_APP_CRYPTEX,
++	STARTUP_PATH_CONTAINER_BUNDLE,
++	STARTUP_PATH_CONTAINER_DATA,
++	STARTUP_PATH_CONTAINER_SHARED,
++	STARTUP_PATH_CONTAINER_OTHER,
++	STARTUP_PATH_INSTALLATION,
++	STARTUP_PATH_MOBILE_CACHE,
++	STARTUP_PATH_MOBILE_LIBRARY,
++	STARTUP_PATH_SYSTEM_LIBRARY,
++	STARTUP_PATH_ROOTLESS,
++	STARTUP_PATH_OTHER_VAR,
++	STARTUP_PATH_OTHER_ABSOLUTE,
++	STARTUP_PATH_RELATIVE,
++	STARTUP_PATH_UNREADABLE,
++	STARTUP_PATH_BUCKETS,
++};
++
++static const char *const startup_path_names[] = {
++	"apps", "app-cryptex", "container-bundle", "container-data", "container-shared",
++	"container-other", "mobile-installation", "mobile-cache", "mobile-library",
++	"system-library", "rootless", "other-var", "other-absolute", "relative", "unreadable",
++};
++
++static const struct {
++	unsigned short code;
++	bool at;
++} startup_path_ops[] = {
++	{SYS_open, false}, {SYS_open_nocancel, false}, {SYS_getattrlist, false},
++	{SYS_lstat64, false}, {SYS_mkdirat, true}, {SYS_chown, false}, {SYS_open_dprotected_np, false},
++};
++
++#define STARTUP_PATH_OPS (sizeof(startup_path_ops) / sizeof(startup_path_ops[0]))
++#define STARTUP_PATH_RATE 127u
++#define STARTUP_PATH_MAX_SAMPLES 512u
++
++static uint64_t startup_paths[STARTUP_SERVICE_COUNT][STARTUP_PATH_OPS][STARTUP_PATH_BUCKETS][3];
++
++static bool
++startup_path_under(const char *path, const char *prefix)
++{
++	size_t len = strlen(prefix);
++	return strncmp(path, prefix, len) == 0 && (path[len] == '/' || path[len] == '\0');
++}
++
++static enum startup_path_bucket
++startup_path_classify(const char *path)
++{
++	if (startup_path_under(path, "/private/var")) {
++		path += sizeof("/private") - 1;
++	}
++	if (startup_path_under(path, "/Applications") || startup_path_under(path, "/System/Applications")) {
++		return STARTUP_PATH_APPS;
++	}
++	if (startup_path_under(path, "/System/Cryptexes/App")) {
++		return STARTUP_PATH_APP_CRYPTEX;
++	}
++	if (startup_path_under(path, "/var/containers/Bundle")) {
++		return STARTUP_PATH_CONTAINER_BUNDLE;
++	}
++	if (startup_path_under(path, "/var/mobile/Containers/Data") || startup_path_under(path, "/var/containers/Data")) {
++		return STARTUP_PATH_CONTAINER_DATA;
++	}
++	if (startup_path_under(path, "/var/mobile/Containers/Shared") || startup_path_under(path, "/var/containers/Shared")) {
++		return STARTUP_PATH_CONTAINER_SHARED;
++	}
++	if (startup_path_under(path, "/var/mobile/Containers") || startup_path_under(path, "/var/containers")) {
++		return STARTUP_PATH_CONTAINER_OTHER;
++	}
++	if (startup_path_under(path, "/var/mobile/Library/MobileInstallation")) {
++		return STARTUP_PATH_INSTALLATION;
++	}
++	if (startup_path_under(path, "/var/mobile/Library/Caches")) {
++		return STARTUP_PATH_MOBILE_CACHE;
++	}
++	if (startup_path_under(path, "/var/mobile/Library")) {
++		return STARTUP_PATH_MOBILE_LIBRARY;
++	}
++	if (startup_path_under(path, "/System/Library")) {
++		return STARTUP_PATH_SYSTEM_LIBRARY;
++	}
++	if (startup_path_under(path, "/var/jb") || startup_path_under(path, "/private/preboot")) {
++		return STARTUP_PATH_ROOTLESS;
++	}
++	if (startup_path_under(path, "/var")) {
++		return STARTUP_PATH_OTHER_VAR;
++	}
++	return path[0] == '/' ? STARTUP_PATH_OTHER_ABSOLUTE : STARTUP_PATH_RELATIVE;
++}
++
++static enum startup_path_bucket
++startup_sample_path(user_addr_t address, int dirfd)
++{
++	char path[MAXPATHLEN];
++	size_t copied;
++	if (copyinstr(address, path, sizeof(path), &copied) != 0) {
++		return STARTUP_PATH_UNREADABLE;
++	}
++	if (path[0] == '/' || dirfd == AT_FDCWD) {
++		return startup_path_classify(path);
++	}
++	/* A relative *at path is attributed to its directory fd when still available. */
++	vnode_t vp;
++	if (file_vnode(dirfd, &vp) != 0) {
++		return STARTUP_PATH_RELATIVE;
++	}
++	enum startup_path_bucket bucket = STARTUP_PATH_RELATIVE;
++	if (vnode_getwithref(vp) == 0) {
++		int len = sizeof(path);
++		if (vn_getpath(vp, path, &len) == 0) {
++			bucket = startup_path_classify(path);
++		}
++		vnode_put(vp);
++	}
++	file_drop(dirfd);
++	return bucket;
++}
++
 +static void
-+startup_count_syscall(struct proc *proc, unsigned short code, int error)
++startup_count_path(size_t service, unsigned short code, struct uthread *uthread, int error)
++{
++	for (size_t op = 0; op < STARTUP_PATH_OPS; op++) {
++		if (startup_path_ops[op].code != code) {
++			continue;
++		}
++		const bool at = startup_path_ops[op].at;
++		const enum startup_path_bucket bucket = startup_sample_path((user_addr_t)uthread->uu_arg[at ? 1 : 0],
++		    at ? (int)uthread->uu_arg[0] : AT_FDCWD);
++		const unsigned outcome = error == 0 ? 0 : error == ENOENT ? 1 : 2;
++		os_atomic_inc(&startup_paths[service][op][bucket][outcome], relaxed);
++		return;
++	}
++}
++
++static int
++startup_path_snapshot SYSCTL_HANDLER_ARGS
++{
++	if (startup_syscalls != 2) {
++		return ENOTSUP;
++	}
++	if (suser(kauth_cred_get(), NULL) != 0) {
++		return EPERM;
++	}
++	static const char header[] = "startup_paths 1\n";
++	int error = SYSCTL_OUT(req, header, sizeof(header) - 1);
++	for (size_t service = 0; service < STARTUP_SERVICE_COUNT && error == 0; service++) {
++		for (size_t op = 0; op < STARTUP_PATH_OPS && error == 0; op++) {
++			for (unsigned bucket = 0; bucket < STARTUP_PATH_BUCKETS && error == 0; bucket++) {
++				const uint64_t *counter = startup_paths[service][op][bucket];
++				const uint64_t ok = os_atomic_load(&counter[0], relaxed);
++				const uint64_t missing = os_atomic_load(&counter[1], relaxed);
++				const uint64_t other = os_atomic_load(&counter[2], relaxed);
++				if ((ok | missing | other) == 0) {
++					continue;
++				}
++				char row[128];
++				int size = snprintf(row, sizeof(row), "%s %s %s %llu %llu %llu\n", startup_services[service],
++				    syscallnames[startup_path_ops[op].code], startup_path_names[bucket], ok, missing, other);
++				if (size < 0 || (size_t)size >= sizeof(row)) {
++					return EOVERFLOW;
++				}
++				error = SYSCTL_OUT(req, row, (size_t)size);
++			}
++		}
++	}
++	return error != 0 ? error : SYSCTL_OUT(req, "", 1);
++}
++
++static void
++startup_count_syscall(struct proc *proc, unsigned short code, struct uthread *uthread, int error)
 +{
 +	const char *name = proc_best_name(proc);
 +	for (size_t i = 0; i < STARTUP_SERVICE_COUNT; i++) {
@@ -371,7 +544,11 @@ index 7fd9be1a5f38..25b8f38b6b00 100644
 +			return;
 +		}
 +		struct startup_syscall_counter *count = &startup_counts[i][code];
-+		os_atomic_inc(&count->calls, relaxed);
++		const uint64_t calls = os_atomic_inc(&count->calls, relaxed);
++		if (startup_syscalls == 2 && calls <= STARTUP_PATH_RATE * STARTUP_PATH_MAX_SAMPLES &&
++		    calls % STARTUP_PATH_RATE == 1) {
++			startup_count_path(i, code, uthread, error);
++		}
 +		if (error != 0 && error != ERESTART && error != EJUSTRETURN) {
 +			os_atomic_inc(&count->errors, relaxed);
 +			if (error == ENOENT) {
@@ -387,7 +564,7 @@ index 7fd9be1a5f38..25b8f38b6b00 100644
 +static int
 +startup_syscall_snapshot SYSCTL_HANDLER_ARGS
 +{
-+	if (startup_syscalls != 1) {
++	if (startup_syscalls != 1 && startup_syscalls != 2) {
 +		return ENOTSUP;
 +	}
 +	if (suser(kauth_cred_get(), NULL) != 0) {
@@ -420,6 +597,10 @@ index 7fd9be1a5f38..25b8f38b6b00 100644
 +SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_syscalls,
 +    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_syscall_snapshot, "A",
 +    "Optional startup BSD syscall counters for LaunchServices and the mobile container manager");
++
++SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_paths,
++    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_path_snapshot, "A",
++    "Optional sampled path categories for startup service BSD calls");
 +
 +static void
 +systrace_report(struct proc *proc, unsigned short syscode, struct uthread *uthread, int error)
@@ -499,12 +680,12 @@ index 7fd9be1a5f38..25b8f38b6b00 100644
  #if CONFIG_DTRACE
  extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
  extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
-@@ -181,6 +345,13 @@ unix_syscall(
+@@ -181,6 +526,13 @@ unix_syscall(
  	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
  	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
  
-+	if (__improbable(startup_syscalls == 1)) {
-+		startup_count_syscall(proc, syscode, error);
++	if (__improbable(startup_syscalls == 1 || startup_syscalls == 2)) {
++		startup_count_syscall(proc, syscode, uthread, error);
 +	}
 +	if (__improbable(systrace_level != 0)) {
 +		systrace_report(proc, syscode, uthread, error);

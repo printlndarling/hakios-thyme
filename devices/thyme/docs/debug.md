@@ -147,6 +147,15 @@ Read the rows as live cumulative samples and use the task CPU
 profile for CPU time. A return count provides no time or energy
 measurement.
 
+Use `SOAK_STARTUP_SYSCALLS=2` to include directory categories for
+selected file operations. Read `kern.hakios.startup_paths` at both
+endpoints. The kernel samples one in 127 calls per service and
+syscall and stops sampling that pair after 512 records. Results
+report successes, `ENOENT`, and all other returns by category.
+Relative `mkdirat` calls use the directory descriptor when it can
+still be resolved. This is a sample of argument or parent-directory
+categories. The report contains no raw pathname or process memory.
+
 ## Windows-native OpenSSH
 
 Generate a separate client key with Windows OpenSSH in your Windows

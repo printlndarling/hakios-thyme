@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## Startup application and container path categories (2026-11-30)
+
+- Native Windows HDB retrieved two sample endpoints and six
+  task timing intervals. `lsd` accessed app bundle paths in
+  192 of 209 samples. `containermanagerd` accessed container
+  categories in 82 of 83 samples, including 13 successful
+  `mkdirat` samples. The report retains directory categories.
+- The RAM timer returned after 55 s under the startup ceiling.
+  Android and `logdump` digest checks passed. Arm64 linked and
+  all 25 soak tests passed. Desktop idle remains unmeasured.
+- `logs/soak.0PYhv3w6/kernel.log`, SHA-256
+  `78d4fef579744a4f9f11cea159c385290ceaac341ef6fd4bd684c0525be147de`.
+
 ## Targeted BSD startup call counts over HDB (2026-11-30)
 
 - Pinned Windows HDB captured two counter endpoints and eight

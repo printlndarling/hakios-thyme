@@ -502,6 +502,54 @@ Native output
 SHA-256
 `17e664ee7bd0b14e901a9e06eda87aa2a4c263c151e63c4ec674a1ad3a5599b7`.
 
+### Directory categories of the pre-desktop workload
+
+The optional path probe keeps only category counters. It samples
+one of every 127 selected calls per service and syscall, with a
+512-sample cap for each pair. The host fixture checked path
+boundaries, relative directory descriptors, sampling cadence,
+root-only access and category-only output. Arm64 linked with
+the expected kext symbol-set failures. All 25 soak host tests passed.
+
+Kernel `4e3d697d9641` used companion `49d2476ed3f4` and the same
+hardware profile. Android Dozing started at 30.7 °C maximum
+CPU/GPU and 27.7 °C battery. The test timer was set to 55 s so
+it could finish during the existing 60 s startup ramp. Over
+paired native Windows HDB reads and a 12.031806 s task profile,
+the sampled tasks accumulated 28.757679 core-s. `lsd` and
+`containermanagerd` used about 7.28 and 4.27 core-s respectively.
+The user-space sampler used 6.981 ms CPU. Kernel probe and SSH
+CPU overhead were unmeasured.
+
+| Process and sampled scope | Sample count | Outcome or detail |
+|---|---:|---|
+| `lsd` total | 209 | Selected lookup and open calls |
+| `lsd` application bundles | 192 | 151 successes, 41 `ENOENT` |
+| `containermanagerd` total | 83 | Selected lookup, create and ownership calls |
+| `containermanagerd` container categories | 82 | 66 successes, 16 `ENOENT` |
+| `containermanagerd` `mkdirat` in container-other | 13 | All successful |
+
+The results tie the pre-desktop workload to application bundle
+inspection and container setup. The directory categories include
+the parent of a relative `mkdirat` when its directory descriptor
+could be resolved. The samples do not identify individual app
+files or the producer of each request. The optional separate
+container inventory did not run because `/bin/sh` was unavailable.
+The host listed 177 app bundles under `/Applications` in the
+tested System image, with no BaiduMap entry.
+
+The loader verified its 55 s timed return before the startup
+ceiling expired. Android booted and the `logdump` digest matched.
+This short diagnostic run leaves ordinary-DVFS, desktop idle,
+standby and input-power measurements open.
+
+Console `logs/soak.0PYhv3w6/kernel.log`, SHA-256
+`78d4fef579744a4f9f11cea159c385290ceaac341ef6fd4bd684c0525be147de`.
+Native output
+`out/thyme-boot/startup-paths-run.iqh5yJ2M/native-startup-paths.txt`,
+SHA-256
+`c9287388967b2e75a87b3535a6d9b1c58e265ee9260f75938743b1c9812f9c3c`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return
