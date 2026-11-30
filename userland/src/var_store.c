@@ -11,11 +11,11 @@
  * it uses: the partition darwin, past the Darwin volume and both cryptexes. The kernel takes those
  * writes on /dev/rufs_darwin alone and refuses anything else (drivers/storage/hakios.ufs.c, ufs_write=1).
  *
- *   var_store save          pack /private/var into the store
- *   var_store load          unpack the newest good store into /private/var (init, at boot)
+ *   var_store save [FILE]   pack /private/var into the store (or a single-slot archive FILE)
+ *   var_store load [FILE]   unpack the newest good store (or FILE) into /private/var (init, at boot)
  *   var_store watch [SECS]  stay and save by itself: when the kernel says the run is ending, and
  *                           every SECS seconds besides (a launchd job of ours does this)
- *   var_store show          what the store holds, both slots
+ *   var_store show [FILE]   what the store (or FILE) holds
  *   var_store erase         forget both slots (the next boot starts empty again)
  *   var_store stamp PATH    write a line into PATH saying when: a marker for a run
  *
@@ -221,6 +221,7 @@ head_checksum(const struct head *h)
 /* ---- the store, as a stream of bytes in one slot ---- */
 
 static int fd = -1;
+static int file_mode;                   /* 1 when reading or writing a standalone single-slot archive file */
 static uint8_t *buffer;
 static uint8_t *already;                /* what the slot holds there now, to not write it again */
 static uint64_t skipped_blocks, written_blocks;
@@ -236,7 +237,7 @@ static uint64_t entries;
 static off_t
 slot_at(int slot)
 {
-	return STORE_AT + (off_t)slot * SLOT_BYTES;
+	return file_mode ? 0 : STORE_AT + (off_t)slot * SLOT_BYTES;
 }
 
 static int
@@ -268,8 +269,12 @@ device_read(off_t where, void *data, uint64_t n)
 		ssize_t got = pread(fd, p, (size_t)n, where);
 
 		if (got <= 0) {
+			if (file_mode && got == 0 && p != data) {
+				memset(p, 0, (size_t)n);
+				return 1;
+			}
 			printf("var_store: reading %llu bytes at %lld: %s\n", (unsigned long long)n,
-			    (long long)where, strerror(errno));
+			    (long long)where, got == 0 ? "unexpected EOF" : strerror(errno));
 			return 0;
 		}
 		p += got;
@@ -306,7 +311,7 @@ out_flush(int last)
 	 * copies of it, so a save that changes nothing then costs reads and no writes at all. Reads
 	 * of this storage are several times cheaper than writes, and flash wears by writing.
 	 */
-	if (already != NULL && device_read(at, already, n) && memcmp(already, buffer, (size_t)n) == 0) {
+	if (!file_mode && already != NULL && device_read(at, already, n) && memcmp(already, buffer, (size_t)n) == 0) {
 		skipped_blocks += n / BLOCK;
 	} else if (!device_write(at, buffer, n)) {
 		return 0;
@@ -459,9 +464,9 @@ read_head(int slot, struct head *into)
 static int
 newest(struct head *out_head)
 {
-	int best = -1;
+	int best = -1, count = file_mode ? 1 : SLOTS;
 
-	for (int slot = 0; slot < SLOTS; slot++) {
+	for (int slot = 0; slot < count; slot++) {
 		struct head h;
 
 		if (!read_head(slot, &h)) {
@@ -823,7 +828,7 @@ save(void)
 	static uint8_t block[BLOCK];
 
 	memset(&old, 0, sizeof(old));
-	best = newest(&old);
+	best = file_mode ? -1 : newest(&old);
 	slot = best < 0 ? 0 : (best + 1) % SLOTS;
 	printf("var_store: saving into slot %d (slot %d holds generation %llu)\n", slot, best,
 	    best < 0 ? 0ULL : (unsigned long long)old.generation);
@@ -1168,7 +1173,7 @@ load(void)
 		int left = -1;
 
 		/* the newest is torn: the one before it, which a save never touches, may still be whole */
-		for (int slot = 0; slot < SLOTS; slot++) {
+		for (int slot = 0; !file_mode && slot < SLOTS; slot++) {
 			if (slot != best && read_head(slot, &other) && pass(&other, 0)) {
 				left = slot;
 				break;
@@ -1199,7 +1204,9 @@ load(void)
 static void
 show(void)
 {
-	for (int slot = 0; slot < SLOTS; slot++) {
+	int count = file_mode ? 1 : SLOTS;
+
+	for (int slot = 0; slot < count; slot++) {
 		static uint8_t block[BLOCK];
 		struct head *h = (struct head *)block;
 
@@ -1394,17 +1401,33 @@ main(int argc, char **argv, char **envp)
 		}
 		return watch(argc > 2 ? (int)parse_number(argv[2]) : 0) ? 0 : 1;
 	}
-	fd = open(DEVICE, strcmp(what, "load") == 0 || strcmp(what, "show") == 0 ? O_RDONLY : O_RDWR, 0);
-	if (fd < 0) {
-		printf("var_store: %s: %s (the kernel takes writes with ufs_write=1)\n", DEVICE,
-		    strerror(errno));
-		return 1;
+	{
+		const char *target = DEVICE;
+		int open_flags = strcmp(what, "load") == 0 || strcmp(what, "show") == 0 ? O_RDONLY : O_RDWR;
+
+		if (argc > 2 && (strcmp(what, "save") == 0 || strcmp(what, "load") == 0 || strcmp(what, "show") == 0)) {
+			file_mode = 1;
+			target = argv[2];
+			if (strcmp(what, "save") == 0) {
+				open_flags = O_RDWR | O_CREAT | O_TRUNC;
+			}
+		}
+		fd = open(target, open_flags, 0600);
+		if (fd < 0) {
+			printf("var_store: %s: %s%s\n", target, strerror(errno),
+			    file_mode ? "" : " (the kernel takes writes with ufs_write=1)");
+			return 1;
+		}
 	}
 	if (strcmp(what, "save") == 0 || strcmp(what, "erase") == 0) {
-		ok = claim();
-		if (ok) {
-			ok = strcmp(what, "save") == 0 ? save() : erase();
-			release();
+		if (file_mode) {
+			ok = save();
+		} else {
+			ok = claim();
+			if (ok) {
+				ok = strcmp(what, "save") == 0 ? save() : erase();
+				release();
+			}
 		}
 	} else if (strcmp(what, "load") == 0) {
 		ok = load();

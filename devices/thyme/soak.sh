@@ -65,7 +65,14 @@ pcie2_bhi=2
 pcie2_mhi=2
 case "${SOAK_POWER_PROFILE:-daily}" in
 daily) ;;
-startup-ramp) ARGS="$ARGS cpufreq_startup=1" ;;
+startup-ramp)
+	ramp_s=${SOAK_STARTUP_RAMP_S:-1}
+	if ! [[ $ramp_s =~ ^[1-9][0-9]{0,2}$ ]] || (( ramp_s > 600 )); then
+		echo "soak: SOAK_STARTUP_RAMP_S must be an integer from 1 to 600" >&2
+		exit 1
+	fi
+	ARGS="$ARGS cpufreq_startup=$ramp_s"
+	;;
 isolated|equal-quantum)
 	pcie2_test=0
 	pcie2_bhi=0
@@ -140,6 +147,11 @@ case "${SOAK_UIM_READONLY:-0}" in
 0) ;;
 1) XL_CMDLINE="$XL_CMDLINE pcie2_uiswitch=0 pcie2_no_sms=1" ;;
 *) echo "soak: SOAK_UIM_READONLY must be 0 or 1" >&2; exit 1 ;;
+esac
+case "${SOAK_VAR_STORE:-0}" in
+0) ;;
+1) XL_CMDLINE="$XL_CMDLINE var_store=1" ;;
+*) echo "soak: SOAK_VAR_STORE must be 0 or 1" >&2; exit 1 ;;
 esac
 python3 devices/thyme/ram-boot.py --check-loader "$XL_BOOT_IMAGE"
 ./xl check-payload

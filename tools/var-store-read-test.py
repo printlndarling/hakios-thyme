@@ -167,6 +167,15 @@ class ValidSlot(unittest.TestCase):
         self.assertIn('slot 1: generation 20, 4 entries', result.stdout)
         self.assertEqual(result.stderr, '')
 
+    def test_single_slot_archive_file_reads_slot_zero_without_second_slot(self):
+        path = self.path('single-slot.store')
+        data, count = archive(0)
+        with path.open('wb') as out:
+            out.write(header(0, 1, data, count).ljust(BLOCK_BYTES, b'\0') + data)
+        for command in ('list', 'extract'):
+            with self.subTest(command=command):
+                self.selected(path, 0, 1, command)
+
     def test_source_read_errors_are_not_hidden_by_fallback(self):
         image = self.image()
         spec = importlib.util.spec_from_file_location('var_store_read_target', TOOL)

@@ -124,7 +124,8 @@ def entries(data):
         at += (-at) % 8
         if at > len(data):
             raise SystemExit("var-store-read: an entry runs past the archive")
-        yield dict(kind=kind, mode=mode, path=path, size=size, mtime=sec, body=body)
+        yield dict(kind=kind, mode=mode, uid=uid, gid=gid, flags=flags, nxattr=nxattr,
+                   path=path, size=size, mtime=sec, body=body)
 
 
 def under(path, prefix):

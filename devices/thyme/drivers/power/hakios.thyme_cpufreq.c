@@ -815,9 +815,11 @@ hakios_cpufreq_init(void)
 		cores[domain_of(topology->cpus[i].phys_id)]++;
 	}
 	PE_parse_boot_argn("cpufreq_dvfs", &dvfs, sizeof(dvfs));
-	if (dvfs != 0 && PE_parse_boot_argn("cpufreq_startup", &startup, sizeof(startup)) && startup == 1) {
-		clock_interval_to_deadline(STARTUP_DURATION_S, NSEC_PER_SEC, &epss_startup_deadline);
-		tell("cpufreq: startup ceiling %u MHz for %u s\n", STARTUP_MAX_KHZ / 1000, STARTUP_DURATION_S);
+	if (dvfs != 0 && PE_parse_boot_argn("cpufreq_startup", &startup, sizeof(startup)) && startup != 0 && startup <= 600) {
+		uint32_t seconds = startup == 1 ? STARTUP_DURATION_S : startup;
+
+		clock_interval_to_deadline(seconds, NSEC_PER_SEC, &epss_startup_deadline);
+		tell("cpufreq: startup ceiling %u MHz for %u s\n", STARTUP_MAX_KHZ / 1000, seconds);
 	}
 	/* (whichever core this thread happens to be on, and stays on or not: it only goes to the log) */
 	here = (uint32_t)(__builtin_arm_rsr64("MPIDR_EL1") >> 8) & 0xff;

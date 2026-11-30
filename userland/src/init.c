@@ -1213,7 +1213,9 @@ static void
 restore_var(void)
 {
 	const char *wanted = boot_arg("var_store");
-	char *argv[3];
+	struct stat st;
+	char *argv[4];
+	char prog[256], seed[256];
 	int status = 0;
 	pid_t pid;
 
@@ -1221,9 +1223,16 @@ restore_var(void)
 		return;
 	}
 	printf("\n-- the data volume of the last boot --\n");
-	argv[0] = (char *)in_image("/bin/var_store");
+	strcpy(prog, in_image("/bin/var_store"));
+	strcpy(seed, in_image("/share/var.store"));
+	argv[0] = prog;
 	argv[1] = (char *)"load";
-	argv[2] = NULL;
+	if (stat("/dev/rufs_darwin", &st) != 0 && stat(seed, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG) {
+		argv[2] = seed;
+		argv[3] = NULL;
+	} else {
+		argv[2] = NULL;
+	}
 	pid = fork();
 	if (pid == 0) {
 		execve(argv[0], argv, environ);

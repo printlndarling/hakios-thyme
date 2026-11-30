@@ -148,8 +148,9 @@ case "$1" in
         case "$TEST_POWER_PROFILE" in
             daily|startup-ramp)
                 profile_args="pcie2_test=1 pcie2_bhi=2 pcie2_mhi=2"
+                ramp_arg=${TEST_STARTUP_RAMP_S:-1}
                 case " $XL_CMDLINE :$TEST_POWER_PROFILE" in
-                    *" cpufreq_startup=1 "*":startup-ramp") ;;
+                    *" cpufreq_startup=$ramp_arg "*":startup-ramp") ;;
                     *" cpufreq_startup="*|*":startup-ramp") exit 1 ;;
                 esac
                 case " $XL_CMDLINE " in
@@ -177,6 +178,10 @@ case "$1" in
         case " $XL_CMDLINE :$TEST_DISABLE_AUTO_UNLOCK" in
             *" autounlock=0 "*":1") ;;
             *" autounlock="*|*":1") exit 1 ;;
+        esac
+        case " $XL_CMDLINE :${TEST_VAR_STORE:-0}" in
+            *" var_store=1 "*":1") ;;
+            *" var_store="*|*":1") exit 35 ;;
         esac
         [ "$XL_USB_HANDOFF" = "$TEST_USB_HANDOFF" ] || exit 1
         if [ "$XL_USB_HANDOFF" = 1 ]; then
@@ -231,6 +236,12 @@ esac
     def test_startup_ramp_keeps_daily_hardware_and_guards(self):
         result = self.soak(SOAK_POWER_PROFILE="startup-ramp", TEST_POWER_PROFILE="startup-ramp")
         self.assertEqual(result.returncode, 0, result.stderr)
+        custom = self.soak(SOAK_POWER_PROFILE="startup-ramp", TEST_POWER_PROFILE="startup-ramp",
+                           SOAK_STARTUP_RAMP_S="120", TEST_STARTUP_RAMP_S="120")
+        self.assertEqual(custom.returncode, 0, custom.stderr)
+        invalid = self.soak(SOAK_POWER_PROFILE="startup-ramp", SOAK_STARTUP_RAMP_S="601")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("SOAK_STARTUP_RAMP_S", invalid.stderr)
 
     def test_quiet_touch_trace_keeps_startup_ramp_and_guards(self):
         result = self.soak(SOAK_TOUCH_TRACE="0", TEST_TOUCH_TRACE="0",
@@ -302,6 +313,13 @@ esac
     def test_disable_springboard_auto_unlock(self):
         result = self.soak(SOAK_DISABLE_AUTO_UNLOCK="1", TEST_DISABLE_AUTO_UNLOCK="1")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_var_store_is_opt_in(self):
+        result = self.soak(SOAK_VAR_STORE="1", TEST_VAR_STORE="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        invalid = self.soak(SOAK_VAR_STORE="2")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("SOAK_VAR_STORE must be 0 or 1", invalid.stderr)
 
     def test_invalid_power_profile_refused_before_uploading(self):
         result = self.soak(SOAK_POWER_PROFILE="unknown")
