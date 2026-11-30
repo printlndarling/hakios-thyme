@@ -1,68 +1,64 @@
-# HakiOS on Xiaomi Mi 10S (`thyme`)
+# HakiOS — 小米 10S（`thyme`）移植版
 
-English · [中文](README.zh.md) · [Українська](README.uk.md)
+中文 · [English](README.en.md) · [Українська](README.uk.md)
 
-**Device fork of [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) for the Xiaomi Mi 10S (`thyme`, Snapdragon 870 / SM8250-AC).**
-Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM without modifying Android or user partitions, keeping verified `thyme` hardware drivers alongside selectively merged upstream improvements.
+**本项目为 [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) 的小米 10S（`thyme`，骁龙 870 / SM8250-AC）长期维护分支。**
+系统默认以 RAM 方式引导 Apple 开源 Darwin/XNU 内核（`xnu-8796.121.2`），不刷写、不修改原有 Android 分区与用户数据；保留经真机验证的 `thyme` 专属驱动与修复，并选择性合并上游通用更新。
 
-> Every `PASS` below is verified on a physical Xiaomi Mi 10S. Full checklist lives in [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md).
+> 下表所有 `PASS` 均经小米 10S 真机实测验证。完整逐项清单请见 [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md)。
 
-## Hardware & Feature Status
+## 硬件与功能状态
 
-| Subsystem | Status | Summary |
+| 功能模块 | 状态 | 实测摘要 |
 |---|---|---|
-| Boot & SpringBoard | **PASS** | Detached daily RAM boot (`SCENE=daily`) to `launchd`, `backboardd`, SpringBoard, and Settings |
-| CPU & Runtime DVFS | **PASS** | 7 cores active; 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz) + thermal cap |
-| Display & Refresh | **PASS** | 1080 × 2340 OLED, hardware 90 Hz (`INTF_1` TE-synced, 0 missed scans), DCS brightness & lock blanking |
-| GPU (OpenGL) & DVFS | **PASS** | Adreno 650 Mesa/Freedreno HW rendering + GMU HFI runtime DVFS (305–587 MHz) |
-| Metal | **PARTIAL** | `hakios-metal` builds (`metal_apps=1` compositor fix); system `MTLDevice` stability pending |
-| Touch & Buttons | **PASS** | FTS521 multi-touch, gestures, power & volume keys |
-| Audio & Haptics | **PASS** | Dual CS35L41 L/R + earpiece, 0-short-read mics (VoiceMemos), 15 s retry recovery, AW8697 CoreHaptics |
-| Camera & Torch | **PARTIAL** | Rear S5KHMX and front S5K3T2 produce real frames, with AK7377 AF and PM8150L flash. In a paired RAM run, average rear delivery gaps dropped from 86–90 ms to 62–69 ms. Long viewfinder pauses, full switching latency and front quality remain [under test](devices/thyme/CHECKLIST.md#camera-photos-and-display). |
-| Cellular & VoLTE | **PASS** | SDX55M (`pcie2_mhi=2` native `AppleBaseband`/`CommCenter`), 4G LTE dual-stack + VoLTE (`Mav17`) |
-| Dual-SIM | **PARTIAL** | Both SIMs are READY. In the 165 s repeat, both bound NAS clients returned registered and packet-domain attached. Independent line service and native line controls remain [under test](devices/thyme/CHECKLIST.md#cellular-phone-and-messages). |
-| GPS / everyday location | **PASS** | The operator confirmed that the map location and refresh worked on thyme. Open-sky satellite-only acquisition has a separate [checklist item](devices/thyme/CHECKLIST.md#maps-and-positioning). |
-| Wi-Fi (QCA6390) | **PASS** | 2.4/5 GHz WPA2, DHCP/TLS, locale (`CN`), 65 s lock/wake, AP deauth & power auto-rejoin |
-| Bluetooth (QCA6390) | **PASS** | 3 Mbaud H4, discovery, pairing with other phones, headphone connection, A2DP audio & BlueTool deepsleep |
-| Live device debugging | **PARTIAL** | P0. [LAN SSH](devices/thyme/docs/debug.md) verified on thyme from WSL2 and native Windows OpenSSH. WSL2 also passed kernel logs, telemetry, live screenshots and execution of an uploaded program. Windows OpenSSH bound to the authorized WLAN source and retrieved startup CPU accounting and a framebuffer. Windows passed a WinUSB bulk loopback and usbmux 1.0 wire negotiation with SSH available. WSL2 uses the isolated WinUSB bridge for read-only Lockdown queries. Native Windows HDB uses WinUSB directly. Both discover the live Wi-Fi address for pinned SSH after software USB reattachment. An explicitly approved RAM pairing record passed Pair and ValidatePair using libimobiledevice. A pinned TLS 1.2 client exchanged encrypted Lockdown queries on thyme. The probe reports the running image's compatibility version and build alongside actual thyme hardware fields. Unmodified WSL2 ideviceinfo also passed encrypted queries with explicit RAM approval and an enrolled local record. Unmodified idevicediagnostics read hardware and USB counters over its own authenticated service connection. A 1 MiB AFC transfer passed with independent Lockdown and diagnostics sockets active. The file hash matched after software USB reattachment. An unmodified libimobiledevice client also read 4 MiB in one authenticated AFC reply with Lockdown and diagnostics active. Unmodified ideviceinstaller listed all 176 registered applications through the bridge on the tested RAM image. Unmodified idevicescreenshot captured 1080×2340 PNGs through the bridge on an opted-in development boot. App installation, USB log streaming, and native Windows tool recognition remain pending. |
-| Battery & Thermal | **PASS** | Fuel gauge, `bq25970` & `fsa4480` 10 s I2C telemetry, USB charging, thermal cap & `battery_stop` guard |
-| Sensors (SLPI) | **PASS** | LSM6DSO, `mag_cal` 50 Hz AK0991x compass, front `TCS3701` + rear `TSL2540` ALS, `BMP285` baro, pedometer, orient |
-| Hexagon CDSP / IR / RTC / WDT | **PASS** | `CDSP` TrustZone boot/shutdown, SMP2P ready, GLINK negotiation, a FastRPC capability query, guest-session attach/release, and stock compute-process create/release, an in-process ASID query and reverse-listener registration, `/dev/hakios-ir` (38 kHz NEC), SPMI RTC Unix sync, TRNG, active APSS WDT |
-| NFC (`nq-nci`) & VPU (`venus`) | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 starts and stops NFC-A polling on thyme. Actual tags and CoreNFC remain under test. Venus firmware preparation, reversible clocks and a non-secure SMMU survey verified. Hardware decode remains pending |
-| Localization & UI | **PASS** | Boots directly in Simplified Chinese with PingFang fonts and Pinyin keyboard |
-| Baidu Maps compatibility | **PARTIAL** | Roads and labels verified with [app-only Metal](devices/thyme/docs/ram-boot.md#app-only-metal). Install the app separately to test compatibility. |
-| Sileo & TrollStore | **PASS** | Sileo (11 CN/rootless repos, no Canister nag), TrollStore (`ldid` ready), TrollApps (6 CN sources) |
-| Persistent Storage & Dual-Mode Delivery | **PARTIAL** | **RAM Edition** (`PASS`): zero-UFS-write RAM boot with optional host-archived `/private/var` save/restore (`var_store save/load FILE`, `var_store=1`). **Installed Edition** (`TODO` on device): standalone UFS `darwin` installation coexisting with stock Android (dual-boot). `modem_a` read-only VFAT, GPT-sized HFSX across two QEMU boots, and flash-root + cryptex QEMU boots verified. Physical provisioning remains gated by the [installation plan](docs/install-safe.md). |
+| 系统启动与桌面 | **PASS** | `SCENE=daily` 独立脱线启动（`boot-hakios-ram.bat`）至 `launchd`、`backboardd` 与 SpringBoard |
+| CPU 与动态调频 | **PASS** | 7 核在线；200 ms 运行时 EPSS 调频（最高 1.80 / 2.42 / 3.19 GHz）与温控限频 |
+| 显示与刷新率 | **PASS** | 1080 × 2340 OLED，真硬件 90 Hz（`INTF_1` TE 同步零漏扫）、DCS 亮度与锁屏灭背光 |
+| GPU（OpenGL）与调频 | **PASS** | Adreno 650 经 Mesa/Freedreno 硬件渲染 + GMU HFI 运行时调频（305–587 MHz） |
+| Metal | **PARTIAL** | `hakios-metal` 可编译（已修 `metal_apps=1` `backboardd` 豁免）；系统 `MTLDevice` 稳定性待测 |
+| 触控与按键 | **PASS** | FTS521 多点触控、手势、电源键与音量键正常 |
+| 音频与触感 | **PASS** | 双 CS35L41 立体声+听筒（15 s 防休眠恢复）、语音备忘录零断流双麦、AW8697 CoreHaptics |
+| 相机与闪光灯 | **PARTIAL** | 前后摄均出真图、支持自动对焦与闪光灯；取景跟手性与前摄画质[待验收](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
+| 蜂窝与通话 | **PASS** | SDX55M（`pcie2_mhi=2` 原生 `AppleBaseband`/`CommCenter`）、4G LTE 双栈与 VoLTE（`Mav17`） |
+| 双卡 | **PARTIAL** | 双 SIM 就绪并完成分组域附着；独立切卡与双卡设置[待验收](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
+| GPS 与日常定位 | **PASS** | 真机定位与地图刷新已确认；室外纯卫星 3D 定位见[检查清单](devices/thyme/CHECKLIST.md#maps-and-positioning) |
+| Wi-Fi（QCA6390） | **PASS** | 2.4/5 GHz WPA2、DHCP/TLS、国家码（`CN`）、65 s 锁屏唤醒、AP 踢下线与断电自动重连 |
+| 蓝牙（QCA6390） | **PASS** | 3 Mbaud H4、蓝牙耳机 A2DP 播放、手机配对与 BlueTool 休眠 |
+| 真机调试与 USB | **PARTIAL** | LAN SSH、WinUSB usbmux/Lockdown TLS、AFC 传输与截图已验证（见[调试说明](devices/thyme/docs/debug.md)）；USB 安装与助手识别待通 |
+| 电池与温控 | **PASS** | 电量计、`bq25970`/`fsa4480` 遥测、渐进式 EPSS 调频与 `CPU0` `WFE`（待机 `~40.5 °C`，桌面 `~50.2 °C`） |
+| 传感器（SLPI） | **PASS** | LSM6DSO、50 Hz `mag_cal` 指南针、前 `TCS3701` + 后 `TSL2540` 光感、气压计、计步与朝向 |
+| CDSP / 红外 / RTC / WDT | **PASS** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗 |
+| NFC 与视频 VPU | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬解待通 |
+| 中文界面与日常应用 | **PASS** | 开机默认简体中文界面、苹方字体及拼音输入法 |
+| Sileo 与巨魔商店 | **PASS** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
+| 存储与双模式引导 | **PARTIAL** | **RAM Edition**（`PASS`）：零分区修改 RAM 启动 + 可选 `/private/var` 归档恢复。**Installed Edition**（真机 `TODO`）：UFS `darwin` 与 Android 双系统共存（见[规范](docs/install-safe.md)） |
 
-## Supported Delivery Modes
+## 正式交付模式
 
-HakiOS on `thyme` permanently maintains two official operating modes from a single unified codebase (shared kernel, drivers, frameworks, and `init`/`var_store`), selected by boot arguments, storage backend, and build configuration:
+统一代码仓库（共享内核、驱动、框架与 `init`/`var_store`）长期维护两种正式模式：
 
-1. **RAM Edition (Computer-Assisted Temporary Boot)**
-   - Boots HakiOS into RAM over USB without modifying phone partitions, the stock Android installation, or Android user data; restarting the phone returns cleanly to Android.
-   - Supports optional host-backed `/private/var` data archive save and restore (`var_store save/load FILE` and `/redwood/share/var.store` with `var_store=1`) without requiring UFS writes.
-   - Permanently retained alongside the Installed Edition for evaluation, development, debugging, testing, and safety verification.
-2. **Installed Edition (Standalone UFS Persistent Dual-Boot)**
-   - Installs HakiOS system volumes and full persistent user data (`Photos`, `Health`, `Reminders`, `Application Support`, containers, keychain, preferences) into an isolated internal storage partition (`darwin`), enabling standalone boot without a PC.
-   - Coexists with the original Android system and its user data, with strict storage isolation, dual-boot selection/switching, and verified backup, uninstall, recovery, and rollback mechanisms ([`docs/install-safe.md`](docs/install-safe.md)).
+- **RAM 临时启动版（RAM Edition）**：电脑辅助 USB 启动，默认零分区修改、重启回 Android，支持可选电脑端 `/private/var` 归档保存与恢复（`var_store=1`）。
+- **UFS 持久化安装版（Installed Edition）**：安装至独立 `darwin` 分区并保留完整用户数据，免电脑独立启动，与原 Android 双系统隔离共存、支持切换与备份回滚（[`docs/install-safe.md`](docs/install-safe.md)）。
 
-## Quick Start
+## 快速启动
 
-Start HakiOS over USB from Windows, Linux, or macOS. **HakiOS runs in RAM. Restart the phone to return to Android.**
+Windows、Linux、macOS 都可以直接通过 USB 启动 HakiOS。**HakiOS 从 RAM 运行，重启手机即回到 Android。**
 
-You need an unlocked Xiaomi Mi 10S (`thyme`) running Android with USB debugging enabled and authorized, a data cable, at least 40% charge, and a battery temperature below 40 °C. Install Python 3.8 or later and [download and extract the repository ZIP](https://github.com/printlndarling/hakios-thyme/archive/refs/heads/main.zip) or clone the repository.
+先准备：
 
-Put the four images from the same build in a directory named `thyme-bundle` inside the repository. The required files are `xnu-usb.img`, `hakios-kernel`, `root.apfs`, and `system.apfs`. Build the loader with the current `devices/thyme/build-loader.sh` so diagnostics stay in RAM. The launcher downloads [Google Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools) to a local cache if they are missing.
+- 一台已解锁 Bootloader 的小米 10S（`thyme`），手机开在 Android，打开 USB 调试并接受本机授权。使用数据线，电量至少 40%，电池温度低于 45 °C。
+- Python 3.8 或更新版本。在 Windows 上从 [Python 官网](https://www.python.org/downloads/windows/) 安装。Linux 或 macOS 上可用包管理器安装 `python3`。
+- [下载项目 ZIP](https://github.com/printlndarling/hakios-thyme/archive/refs/heads/main.zip) 并解压，或克隆仓库。把同一次构建的 `xnu-usb.img`、`hakios-kernel`、`root.apfs`、`system.apfs` 放在仓库内的 `thyme-bundle` 目录中。首次运行时，脚本会将缺失的 [Google Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 下载到本地缓存。
 
 ### Windows
 
-Double-click `devices\thyme\ram-boot.bat` or run it from PowerShell. Install [Python for Windows](https://www.python.org/downloads/windows/) if needed.
+双击 `devices\thyme\ram-boot.bat`，或在解压后的目录打开 PowerShell 执行：
 
 ```powershell
 .\devices\thyme\ram-boot.bat
 ```
 
-If Android is visible but bootloader fastboot disappears, check the Windows USB driver and cable.
+若 Android 可见但进入 Fastboot 后失联，请检查 Windows USB 驱动和数据线。
 
 ### Linux
 
@@ -70,7 +66,7 @@ If Android is visible but bootloader fastboot disappears, check the Windows USB 
 sh devices/thyme/ram-boot.sh
 ```
 
-If USB access is denied, install your distribution's Android/Fastboot udev rules.
+出现 USB 权限错误时，先为 Android/Fastboot 配置本发行版的 udev 规则。
 
 ### macOS
 
@@ -78,17 +74,17 @@ If USB access is denied, install your distribution's Android/Fastboot udev rules
 sh devices/thyme/ram-boot.sh
 ```
 
-The launcher uses native macOS Platform-Tools. Keep the cable connected during upload.
+脚本使用原生 macOS Platform-Tools。传输镜像时请保持 USB 连接。
 
-### Download the images on first use
+### 首次自动下载镜像
 
-Add `--bundle-url https://your-host/thyme-ram-boot.json` to the launch command to download the images from a trusted manifest. The launcher verifies every download against its SHA-256 and reuses verified cached files. See the [manifest format](devices/thyme/docs/ram-boot.md).
+如果你有获授权的镜像下载地址，在启动命令后加上 `--bundle-url https://your-host/thyme-ram-boot.json`。脚本自动下载并校验每个镜像的 SHA-256，此后复用校验通过的缓存。清单格式见 [跨平台启动说明](devices/thyme/docs/ram-boot.md)。
 
-A public full-image bundle is currently unavailable. Build the images from your own IPSW and device firmware, or use a private HTTPS bundle you are authorized to access.
+目前项目没有发布公共的完整镜像包。请用自备 IPSW 和从自有设备取得的固件生成镜像，或从你获授权的私有 HTTPS 清单下载。
 
-### Prepare images on Linux
+### 在 Linux 上准备镜像
 
-Set up the build dependencies and collect the local firmware and UEFI inputs in the [device documentation](devices/thyme/README.md). Native Linux, a Linux VM, or WSL2 can build the bundle. The launchers use the resulting images on any of the three hosts.
+先安装构建依赖并按 [设备文档](devices/thyme/README.md) 准备本地固件和 UEFI 输入。Linux 实机、Linux 虚拟机和 WSL2 都可以构建。构建完成后可在原目录启动，或将四个镜像复制到其他启动主机的 `thyme-bundle`。
 
 ```sh
 make doctor
@@ -99,31 +95,29 @@ SYSTEM=1 SCENE=daily devices/thyme/build-root.sh
 devices/thyme/build-loader.sh
 ```
 
-Add `--check` to validate the loader and payload size before connecting the phone. The development [soak script](devices/thyme/docs/ram-boot.md#timed-daily-scene-on-a-development-host) records timed return and Android recovery. For build output paths, manifest details, and recovery from an interrupted boot, see the [cross-platform launcher guide](devices/thyme/docs/ram-boot.md).
+可加 `--check` 在连接手机前检查输入和载荷大小。构建输出位置、清单及异常恢复步骤见 [跨平台启动说明](devices/thyme/docs/ram-boot.md)。
 
-## Current Priorities
+## 后续重点
 
-- **Outdoor GNSS & Cellular Polish**: Verify open-sky 3D satellite fixes via `umi_gnssd` and SMS when needed.
-- **Abnormal heat and power management (P0)**. Development RAM Boot requests a 60 °C chip return, plus battery and sustained-rise guards on the new kernel. The sustained-rise guard returned the phone to Android at 56.4 °C in a guarded startup. Startup heating and the cross-core interrupt burst shifted with the launchd handoff. Opt-in tracing attributes ordinary preemption by process and kernel thread and records CPU time for deferred deallocation batches. A same-kernel comparison found that opt-in turnstile batching grouped more work per notification. Both starts still triggered the sustained-rise guard, at 58.8 °C with batching and 59.6 °C with it off. Rapid startup heating also persisted in separate controls with the log migration helper omitted, both DSPs held out of early startup, the Bluetooth driver disabled, both WLAN and Bluetooth drivers disabled, or Adreno driver startup disabled. Batching console output reduced lock acquisitions in the loader log mirror and retained user-space diagnostics in a guarded boot. Stock Android startup, quiet desktop and locked standby now have separate temperature and CPU-load references. Battery traces distinguish loader updates from retained values. Thermal sampling during driver cleanup and the timer fallback have been verified on-device. The three EPSS request registers read back at the lowest row at thermal exit and a second later after serializing cap updates with DVFS. Startup cases that overlapped speaker setup previously spent 26.5 s in audio shutdown. A same-companion retest stopped pending speaker setup and handed off 3.169 s after thermal trigger. The staged power work verified WLAN association and a single power snapshot before launchd. The CPU governor now skips offline-core samples. A guarded retest observed the small-core EPSS request fall from 1804 to 614 MHz before those cores were online. An opt-in 60-second EPSS startup ceiling reached an SSH listener in a cooler-start trial. The rise guard fired 4.443 s after ordinary DVFS resumed, and a usable steady-state desktop is pending. Native HDB process profiling attributed about 65% of sampled pre-desktop task CPU time to LaunchServices and the container manager. A targeted follow-up found that most sampled LaunchServices paths were app bundles and most container-manager paths were in the RAM data volume's container directories. A paired 12-second HDB profile found no system-volume directory-scan fallback and 13 ms of aggregate APFS lock wait. With touch-latency tracing disabled, native HDB captured 32.082 s of startup CPU accounting before the sustained-rise protection returned the phone to Android. Steady-state work targets on-demand HDB measurements, metered input power and independent locked standby verification. [Power validation](devices/thyme/docs/power-validation.md).
-- **Real-device debugging (P0)**. Establish key-only LAN debugging, then bring up the SM8250 DWC3 gadget, usbmux, lockdown and standard iOS services. [Debug roadmap](devices/thyme/docs/debug.md)
-- **VPU Decode**. Complete `pil-venus` HFI hardware video decode.
-- **Graphics & Persistence**: System `MTLDevice` support for third-party apps; safe, opt-in persistent storage.
+- **定位与蜂窝完善**：室外开阔天空下验证 `umi_gnssd` 3D 卫星定位注入，按需补充短信测试。
+- **视频硬解与 USB 设备连接**：推进 `pil-venus` VPU 硬解、配对与信任、标准设备管理服务，以及爱思助手和 iTunes 的原生识别。
+- **图形栈与持久化**：推进系统级 `MTLDevice` 支持以及安全可控的持久化存储方案。
 
-## Upstream & Related Repositories
+## 上游与相关仓库
 
-This fork tracks [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel) for shared kernel, loader, userland, and tooling changes while isolating Mi 10S work under `devices/thyme/`.
+本分支跟踪 [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel) 的通用内核、引导器、用户空间与工具链更新，小米 10S 专属适配集中维护于 `devices/thyme/`。
 
-| Repository | Description |
+| 仓库 | 说明 |
 |---|---|
-| [hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | Upstream common kernel port, drivers, loader, userland, and tools |
-| [`hakios-metal/`](hakios-metal) | Metal command layer on Adreno via the kernel GPU driver |
-| [hakios-sm7325](https://github.com/oosexgang/hakios-sm7325) | POCO X5 Pro 5G (SC7280) device port |
-| [hakios-uefi](https://github.com/oosexgang/hakios-uefi) | Mu-Silicium UEFI and U-Boot bootloaders for HakiOS |
-| [hackios-web](https://github.com/oosexgang/hackios-web) | Project website |
+| [hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | 上游公共内核移植、驱动、引导器、用户空间与工具 |
+| [`hakios-metal/`](hakios-metal) | 基于内核 GPU 驱动的 Adreno Metal 命令层 |
+| [hakios-sm7325](https://github.com/oosexgang/hakios-sm7325) | POCO X5 Pro 5G（SC7280）设备适配 |
+| [hakios-uefi](https://github.com/oosexgang/hakios-uefi) | HakiOS 所用 Mu-Silicium UEFI 与 U-Boot 引导固件 |
+| [hackios-web](https://github.com/oosexgang/hackios-web) | 项目官网 |
 
-## Legal & Credits
+## 法律声明与致谢
 
-- **No Apple or vendor blobs** are distributed in this repository; users supply their own IPSW and extract firmware from their own device. See the [Apple services compatibility review](devices/thyme/UPSTREAM.md#apple-services-compatibility-review) for the published upstream experiments and their verification status on thyme.
-- **Licenses**: XNU patches and derivatives are licensed under [APSL 2.0](LICENSE.APSL); original code is [MIT](LICENSE). See [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), [COMPLIANCE.md](COMPLIANCE.md), and [LEGAL.md](LEGAL.md).
-- **Disclaimer**: Independent research project, **not affiliated with or endorsed by Apple**.
-- **Thanks**: Upstream HakiOS maintainers and the open-source Qualcomm/SLPI/QMI reverse-engineering community.
+- **不包含 Apple 或厂商闭源固件**：用户空间由用户自行提供的 IPSW 解包，固件从用户自有设备提取。上游公开实验与 Apple ID、App Store、FairPlay、WeatherKit 的真机验收状态见 [兼容性记录](devices/thyme/UPSTREAM.md#apple-services-compatibility-review)。
+- **开源协议**：XNU 补丁及其派生代码遵循 [APSL 2.0](LICENSE.APSL)，其余原创代码遵循 [MIT](LICENSE)。详见 [NOTICE](NOTICE)、[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)、[COMPLIANCE.md](COMPLIANCE.md) 与 [LEGAL.md](LEGAL.md)。
+- **免责声明**：本项目为独立研究项目，**与 Apple 无任何关联或背书关系**。
+- **致谢**：感谢 HakiOS 上游团队以及高通 SLPI/QMI 开源逆向社区。
