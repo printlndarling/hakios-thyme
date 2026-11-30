@@ -478,14 +478,17 @@ associate the task CPU evidence with metadata queries, directory
 enumeration and successful setup operations. Their specific paths
 and the cause of repeated operations remain unverified. The RAM
 boot mounts a fresh `/private/var` before applying the existing
-skeleton. Keep that boot phase separate from recurring daily use.
+skeleton. The staged template uses 6445 of the 16384 available
+parser bytes and defines 114 directories, matching the number
+reported by init. It includes the static container parents. This
+excludes truncation of that template in this run. Keep the work on
+a fresh data volume separate from recurring daily use.
 
 Ordinary DVFS resumed at monotonic time 191.721047 s. The rise guard
 triggered at 63.1 °C and 28 °C battery after 4.409 s. The handoff
 marker came 1.601 s later. Android boot and the `logdump` digest
 comparison passed. The 60 °C absolute guard uses consecutive
-qualifying readings, and the reported sensor transition activated
-the rise guard while that confirmation window was still pending.
+qualifying readings. The return message identifies the rise guard.
 Desktop idle and input power remain open.
 
 The host fixture covered feature gating, root-only access, process
