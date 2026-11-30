@@ -7,6 +7,11 @@
  * flash, and the keys of content protection are AppleKeyStore's, which this kernel does not have: a volume made
  * without content protection never asks for them.
  */
+#include <kern/clock.h>
+#include <kern/thread_call.h>
+#include <os/atomic_private.h>
+#include <sys/mount.h>
+#include <sys/vnode_internal.h>
 #include <sys/types.h>
 #include <sys/errno.h>
 #include <stdbool.h>
@@ -65,3 +70,95 @@ hfs_backup_key(__unused aks_cred_t access, __unused const aks_wrapped_key_t wrap
 	return ENOTSUP;
 }
 #endif /* CONFIG_PROTECT */
+
+/* The caller must have claimed orderly loader return and still be able to sleep. */
+void hakios_hfs_sync_init(void);
+void hakios_hfs_sync_on_return(void);
+extern int hfs_sync(mount_t mount, int wait, vfs_context_t context);
+extern void IOSleep(unsigned int milliseconds);
+extern void loader_log_write(const char *bytes, size_t length);
+
+enum { HFS_RETURN_NO_VOLUME = -1, HFS_RETURN_TIMEOUT_MS = 5000 };
+static int hfs_return_result;
+static thread_call_t hfs_return_call;
+
+static int
+hfs_return_sync_mount(mount_t mount, void *arg)
+{
+	int *result = arg;
+	const struct vfsstatfs *stats = vfs_statfs(mount);
+
+	if (strcmp(stats->f_mntonname, "/private/var") != 0) {
+		return VFS_RETURNED;
+	}
+	if (strcmp(stats->f_fstypename, "hfs") != 0 || vfs_isrdonly(mount)) {
+		return VFS_RETURNED_DONE;
+	}
+
+	int error = vfs_busy(mount, LK_NOWAIT);
+	if (error == 0) {
+		struct hfsmount *volume = VFSTOHFS(mount);
+
+		error = hfs_sync(mount, MNT_WAIT, vfs_context_kernel());
+		int journal_error = hfs_flush(volume, HFS_FLUSH_JOURNAL_META);
+		int cache_error = hfs_flush(volume, HFS_FLUSH_CACHE);
+		if (error == 0) {
+			error = journal_error != 0 ? journal_error : cache_error;
+		}
+		vfs_unbusy(mount);
+	}
+	*result = error;
+	return VFS_RETURNED_DONE;
+}
+
+static void
+hfs_return_sync_work(__unused thread_call_param_t arg, __unused thread_call_param_t unused)
+{
+	int result = HFS_RETURN_NO_VOLUME;
+
+	vfs_iterate(VFS_ITERATE_TAIL_FIRST, hfs_return_sync_mount, &result);
+	os_atomic_store(&hfs_return_result, result, release);
+}
+
+void
+hakios_hfs_sync_init(void)
+{
+	hfs_return_call = thread_call_allocate(hfs_return_sync_work, NULL);
+}
+
+void
+hakios_hfs_sync_on_return(void)
+{
+	if (rootvnode == NULL) {
+		return;
+	}
+
+	uint64_t deadline;
+	int result;
+	char line[120];
+
+	/* A stuck filesystem must not delay a battery/thermal stop indefinitely. */
+	os_atomic_store(&hfs_return_result, EINPROGRESS, relaxed);
+	clock_interval_to_deadline(HFS_RETURN_TIMEOUT_MS, NSEC_PER_MSEC, &deadline);
+	if (hfs_return_call == NULL) {
+		result = EAGAIN;
+	} else {
+		thread_call_enter(hfs_return_call);
+		while ((result = os_atomic_load(&hfs_return_result, acquire)) == EINPROGRESS &&
+		    mach_absolute_time() < deadline) {
+			IOSleep(20);
+		}
+	}
+	if (result == HFS_RETURN_NO_VOLUME) {
+		return;
+	}
+	if (result == 0) {
+		snprintf(line, sizeof(line), "hfs: /private/var synchronized before loader return\n");
+	} else if (result == EINPROGRESS) {
+		snprintf(line, sizeof(line), "hfs: /private/var sync timed out before loader return\n");
+	} else {
+		snprintf(line, sizeof(line), "hfs: /private/var sync failed before loader return (%d)\n", result);
+	}
+	loader_log_write(line, strlen(line));
+	printf("%s", line);
+}

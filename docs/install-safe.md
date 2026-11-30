@@ -168,6 +168,10 @@ The experimental XNU write backend requires `ufs_native_write=1`,
 each completed write and reports native errors without retrying through UEFI.
 Physical write testing requires explicit authorization.
 
+On orderly return, XNU synchronizes `/private/var`, its HFS journal and
+the device cache before handing back UFS. A stalled sync has a five-second
+wait limit.
+
 ## The gates
 
 A stage is started only when the one before it has a recorded result and a person has read it:

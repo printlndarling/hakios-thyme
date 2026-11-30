@@ -46,6 +46,7 @@ void loader_log_putc(char c);
 void loader_log_write(const char *bytes, size_t length);
 void loader_return(void);
 bool loader_return_claim_orderly(void);
+void loader_return_sync_hfs(void);
 extern void hakios_adreno_quiesce(void);
 extern void hakios_adreno_stop(void);
 extern void hakios_adreno_minute(void);
@@ -66,6 +67,8 @@ extern void hakios_ufs_quiesce(void);
 extern void hakios_wdt_quiesce(void) __attribute__((weak));
 extern void hakios_thyme_usb_quiesce(void) __attribute__((weak));
 extern void hakios_var_save_on_return(void);   /* drivers/storage/hakios.ufs.c: the data volume into the flash */
+extern void hakios_hfs_sync_init(void) __attribute__((weak));
+extern void hakios_hfs_sync_on_return(void) __attribute__((weak));
 void loader_checkpoint(uint64_t n);
 
 /* Also referenced from the early exception vector in start.s. */
@@ -446,6 +449,15 @@ loader_return_claim_orderly(void)
 	return os_atomic_cmpxchg(&loader_orderly_claimed, false, true, acq_rel);
 }
 
+/* Only the orderly paths call this, just before the non-sleeping shutdown. */
+void
+loader_return_sync_hfs(void)
+{
+	if (hakios_hfs_sync_on_return != NULL) {
+		hakios_hfs_sync_on_return();
+	}
+}
+
 /* Let the active cleanup finish, while retaining a bounded exit at a
  * timer expiration or host stop. The final quiesce path can run without
  * calling the sleeping driver stops a second time. */
@@ -478,6 +490,7 @@ loader_return_timer(__unused thread_call_param_t p0, __unused thread_call_param_
 		hakios_adsp_stop();            /* and the audio DSP */
 		hakios_slpi_stop();            /* and the sensor DSP */
 		hakios_mpss_stop();            /* and the modem */
+		loader_return_sync_hfs();
 	} else if (!as_panic && !loader_return_wait_for_cleanup()) {
 		return;
 	}
@@ -527,6 +540,7 @@ loader_stop_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p
 			hakios_adreno_stop();
 			hakios_wifi_stop();
 			hakios_adsp_stop();
+			loader_return_sync_hfs();
 		} else if (!loader_return_wait_for_cleanup()) {
 			return;
 		}
@@ -541,6 +555,9 @@ __startup_func
 static void
 loader_stop_poll_init(void)
 {
+	if (hakios_hfs_sync_init != NULL) {
+		hakios_hfs_sync_init();
+	}
 	loader_stop_call = thread_call_allocate(loader_stop_poll, NULL);
 	loader_stop_poll(NULL, NULL);
 }

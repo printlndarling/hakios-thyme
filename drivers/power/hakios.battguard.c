@@ -31,6 +31,7 @@
 
 extern void loader_log_putc(char c);
 extern void loader_return(void);
+extern void loader_return_sync_hfs(void);
 extern bool loader_return_claim_orderly(void);
 extern void hakios_var_save_on_return(void);
 extern void hakios_adreno_stop(void);
@@ -87,6 +88,7 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		hakios_adreno_stop();
 		hakios_wifi_stop();
 		hakios_adsp_stop();
+		loader_return_sync_hfs();
 		loader_return();
 	}
 	clock_interval_to_deadline(poll_seconds, NSEC_PER_SEC, &deadline);

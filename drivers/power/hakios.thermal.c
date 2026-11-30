@@ -60,6 +60,7 @@
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
 extern void loader_return(void);
+extern void loader_return_sync_hfs(void);
 extern bool loader_return_claim_orderly(void);
 extern void hakios_var_save_on_return(void);
 extern void hakios_adreno_stop(void);
@@ -235,6 +236,7 @@ look(void)
 		hakios_adreno_stop();
 		hakios_wifi_stop();
 		hakios_adsp_stop();
+		loader_return_sync_hfs();
 		loader_return();
 	}
 }

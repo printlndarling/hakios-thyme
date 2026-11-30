@@ -53,6 +53,7 @@
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
 extern void loader_return(void);
+extern void loader_return_sync_hfs(void);
 extern bool loader_return_claim_orderly(void);
 extern kern_return_t thread_terminate(thread_t thread);
 extern void hakios_var_save_on_return(void);
@@ -452,6 +453,7 @@ thermal_exit_shutdown(__unused void *arg, __unused wait_result_t wr)
 	hakios_adsp_stop();
 	thermal_exit_stage("slpi");
 	hakios_slpi_stop();
+	loader_return_sync_hfs();
 	thermal_exit_stage("handoff");
 	loader_return();
 	thread_terminate(current_thread());

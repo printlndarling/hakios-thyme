@@ -5,7 +5,8 @@
  * A static program with no libc, run as process 1 from a tiny APFS root that has /dev, /mnt and this as
  * /sbin/launchd (qemu/run-hfs-test.sh). It mounts the volume, reads its size, writes a megabyte, reads it back,
  * renames, counts its own boots in a file on the volume, unmounts, mounts again and checks everything is still
- * there. Every step prints one line; the last is "hfs_test: ALL OK" or the step that failed.
+ * there. HFS_TEST_ORDERLY_RETURN mounts /private/var, leaves writes buffered,
+ * and checks the previous boot's data without a user-space fsync.
  */
 typedef unsigned long u64;
 typedef unsigned int u32;
@@ -28,12 +29,22 @@ sys6(long num, long a, long b, long c, long d, long e, long f)
 }
 #define sys3(n, a, b, c) sys6(n, (long)(a), (long)(b), (long)(c), 0, 0, 0)
 
-enum { SYS_exit = 1, SYS_read = 3, SYS_write = 4, SYS_open = 5, SYS_close = 6, SYS_unlink = 10, SYS_fsync = 95,
+enum { SYS_exit = 1, SYS_read = 3, SYS_write = 4, SYS_open = 5, SYS_close = 6, SYS_unlink = 10,
+       SYS_select = 93, SYS_fsync = 95,
        SYS_rename = 128, SYS_mkdir = 136, SYS_unmount = 159, SYS_mount = 167, SYS_lseek = 199, SYS_statfs64 = 345 };
 #define O_RDONLY 0
 #define O_RDWR   2
 #define O_CREAT  0x200
 #define O_TRUNC  0x400
+
+#ifndef HFS_TEST_ORDERLY_RETURN
+#define HFS_TEST_ORDERLY_RETURN 0
+#endif
+#if HFS_TEST_ORDERLY_RETURN
+#define HFS_MOUNTPOINT "/private/var"
+#else
+#define HFS_MOUNTPOINT "/mnt"
+#endif
 
 static unsigned long
 slen(const char *s)
@@ -100,7 +111,7 @@ static long
 mount_hfs(void)
 {
 	struct hfs_args a = { .fspec = "/dev/rvblk0" };
-	return sys6(SYS_mount, (long)"hfs", (long)"/mnt", 0, (long)&a, 0, 0);
+	return sys6(SYS_mount, (long)"hfs", (long)HFS_MOUNTPOINT, 0, (long)&a, 0, 0);
 }
 
 static void
@@ -146,12 +157,12 @@ _start(void)
 	console = sys3(SYS_open, "/dev/console", O_RDWR, 0);
 	say("hfs_test: start\n");
 	if ((r = mount_hfs()) < 0) {
-		fail("mount hfs /dev/rvblk0 on /mnt", r);
+		fail("mount hfs /dev/rvblk0 on " HFS_MOUNTPOINT, r);
 	}
 	say("hfs_test: mounted\n");
 
-	if ((r = sys3(SYS_statfs64, "/mnt", sfs, 0)) < 0) {
-		fail("statfs /mnt", r);
+	if ((r = sys3(SYS_statfs64, HFS_MOUNTPOINT, sfs, 0)) < 0) {
+		fail("statfs " HFS_MOUNTPOINT, r);
 	}
 	u32 bsize = *(u32 *)(sfs + 0);
 	u64 blocks = *(u64 *)(sfs + 8), bfree = *(u64 *)(sfs + 16);
@@ -166,42 +177,60 @@ _start(void)
 	/* the boots this volume has seen: a counter in a file on it */
 	char cnt[8] = { 0 };
 	long boots = 0;
-	if (read_all("/mnt/boots", cnt, 8) == 8) {
+	if (read_all(HFS_MOUNTPOINT "/boots", cnt, 8) == 8) {
 		boots = *(long *)cnt;
+	}
+	if (HFS_TEST_ORDERLY_RETURN && boots > 0) {
+		fill(buf, (u32)boots);
+		r = read_all(HFS_MOUNTPOINT "/d/g", back, sizeof(back));
+		if (r != (long)sizeof(back) || !same(buf, back, sizeof(buf))) {
+			fail("read previous boot after loader return", r);
+		}
+		say("hfs_test: previous boot data matched\n");
 	}
 	boots++;
 	*(long *)cnt = boots;
-	if ((fd = sys3(SYS_open, "/mnt/boots", O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0 || sys3(SYS_write, fd, cnt, 8) != 8 ||
-	    sys3(SYS_fsync, fd, 0, 0) < 0) {
-		fail("write /mnt/boots", fd);
+	if ((fd = sys3(SYS_open, HFS_MOUNTPOINT "/boots", O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0 || sys3(SYS_write, fd, cnt, 8) != 8 ||
+	    (!HFS_TEST_ORDERLY_RETURN && sys3(SYS_fsync, fd, 0, 0) < 0)) {
+		fail("write boot counter", fd);
 	}
-	sys3(SYS_close, fd, 0, 0);
+	if (!HFS_TEST_ORDERLY_RETURN) {
+		sys3(SYS_close, fd, 0, 0);
+	}
 	say("hfs_test: this volume's boot number ");
 	num(boots);
 	say("\n");
 
-	sys3(SYS_mkdir, "/mnt/d", 0755, 0);
+	sys3(SYS_mkdir, HFS_MOUNTPOINT "/d", 0755, 0);
 	fill(buf, (u32)boots);
-	if ((fd = sys3(SYS_open, "/mnt/d/f", O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0) {
-		fail("create /mnt/d/f", fd);
+	const char *file = HFS_TEST_ORDERLY_RETURN ? HFS_MOUNTPOINT "/d/g" : HFS_MOUNTPOINT "/d/f";
+	if ((fd = sys3(SYS_open, file, O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0) {
+		fail("create test file", fd);
 	}
 	if ((r = sys3(SYS_write, fd, buf, sizeof(buf))) != (long)sizeof(buf)) {
 		fail("write 1 MB", r);
+	}
+	if (HFS_TEST_ORDERLY_RETURN) {
+		say("hfs_test: buffered writes complete; waiting for loader return\n");
+		for (;;) {
+			struct { long sec; int usec; } timeout = { 1, 0 };
+			sys6(SYS_select, 0, 0, 0, 0, (long)&timeout, 0);
+		}
 	}
 	if ((r = sys3(SYS_fsync, fd, 0, 0)) < 0) {
 		fail("fsync", r);
 	}
 	sys3(SYS_close, fd, 0, 0);
-	if ((r = read_all("/mnt/d/f", back, sizeof(back))) != (long)sizeof(back) || !same(buf, back, sizeof(buf))) {
+	if ((r = read_all(HFS_MOUNTPOINT "/d/f", back, sizeof(back))) != (long)sizeof(back) || !same(buf, back, sizeof(buf))) {
 		fail("read the megabyte back", r);
 	}
 	say("hfs_test: 1 MB written and read back the same\n");
-	sys3(SYS_unlink, "/mnt/d/g", 0, 0);
-	if ((r = sys3(SYS_rename, "/mnt/d/f", "/mnt/d/g", 0)) < 0) {
+	sys3(SYS_unlink, HFS_MOUNTPOINT "/d/g", 0, 0);
+	if ((r = sys3(SYS_rename, HFS_MOUNTPOINT "/d/f", HFS_MOUNTPOINT "/d/g", 0)) < 0) {
 		fail("rename", r);
 	}
 
-	if ((r = sys3(SYS_unmount, "/mnt", 0, 0)) < 0) {
+	if ((r = sys3(SYS_unmount, HFS_MOUNTPOINT, 0, 0)) < 0) {
 		fail("unmount", r);
 	}
 	if ((r = mount_hfs()) < 0) {
@@ -210,10 +239,10 @@ _start(void)
 	for (unsigned long i = 0; i < sizeof(back); i++) {
 		back[i] = 0;
 	}
-	if ((r = read_all("/mnt/d/g", back, sizeof(back))) != (long)sizeof(back) || !same(buf, back, sizeof(buf))) {
+	if ((r = read_all(HFS_MOUNTPOINT "/d/g", back, sizeof(back))) != (long)sizeof(back) || !same(buf, back, sizeof(buf))) {
 		fail("the megabyte after unmount and mount", r);
 	}
-	if ((r = sys3(SYS_unmount, "/mnt", 0, 0)) < 0) {
+	if ((r = sys3(SYS_unmount, HFS_MOUNTPOINT, 0, 0)) < 0) {
 		fail("unmount again", r);
 	}
 	say("hfs_test: after unmount and mount, the same; boots counted ");

@@ -9493,3 +9493,9 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - Added opt-in native writes and cache synchronization for the verified
   `darwin` data range. Command checks, the ARM64 build and two QEMU
   virtio HFSX boots passed. Device write and readback remain pending.
+
+### HFS data sync before loader return
+
+- Orderly return now syncs the writable HFS volume at `/private/var`.
+  Two QEMU boots verified journal replay and 1 MiB of buffered data
+  across a timed return.
