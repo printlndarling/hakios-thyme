@@ -866,6 +866,11 @@ static int bt_qca_set_speed(vm_offset_t gcc,vm_offset_t uart,uint32_t speed)
     delay(300000);
     error=bt_uart_configure_speed(gcc,uart,speed);
     if (error) return error;
+    /* Drain any transition glitch bytes latched in the GENI RX FIFO during the baud switch. */
+    unsigned depth=(bt_read(uart,0xe28)>>16)&0x3f;
+    unsigned words=bt_read(uart,0x804)&0x1ffffff;
+    for(unsigned w=0; w<words && w<depth; w++) (void)bt_read(uart,0x780);
+    bt_write(uart,0x648,0xffffffff);
     bt_rx_head=bt_rx_tail=0;
     memset(&bt_rx_packet,0,sizeof(bt_rx_packet));
     hakios_tl("UMI BT: controller and host moved to %u baud\n",speed);

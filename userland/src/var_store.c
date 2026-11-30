@@ -72,25 +72,7 @@ static const char *const SKIP[] = {
 	"run",                  /* runtime sockets and pid files: this boot's, not the last one's */
 	"vm",                   /* the compressor's swap */
 	"log", "logs",          /* what the last boot said */
-	".fseventsd",           /* file-event journal from the last mount */
 	"db/diagnostics", "db/uuidtext",        /* logd's archive: tens of MB a boot, and remade */
-	"root/Library/Caches/locationd",        /* locationd's tens of MB of radio tile cache */
-	"mobile/Library/LASD",                  /* cellular location databases, 83 MB remade by locationd */
-	"mobile/Library/Caches",                /* per-boot GeoServices/CloudKit/engagement caches */
-	"mobile/Library/Application Support",   /* poster snapshots and per-boot support caches */
-	"mobile/Library/AppleMediaServices",
-	"mobile/Library/Health",
-	"mobile/Library/Reminders",
-	"mobile/Library/Photos",
-	"mobile/Library/CoreDuet",
-	"mobile/Library/DuetExpertCenter",
-	"mobile/Library/Biome",
-	"mobile/Library/Spotlight",
-	"mobile/Library/Finance",
-	"mobile/Media/PhotoData",
-	"containers/Shared/SystemGroup",
-	"wireless/awdd",
-	"protected/trustd",                     /* trustd certificate caches, remade from system bundle */
 	"jb",                   /* the package prefix, grafted from the read-only image at every boot */
 	NULL,
 };

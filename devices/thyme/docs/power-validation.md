@@ -2088,3 +2088,60 @@ spinning a single core at 100% CPU. Whole-device input power remains
 unavailable without an external power meter. Both runs returned to
 Android cleanly with `logdump` SHA-256 unchanged.
 
+## Normal-DVFS steady-state validation with full user-data and widget archive
+
+An extended 70 s capture on Group B (`out/thyme-boot/ram-persist-group-b-deep.rGd0T8xa/native-group-b-profile.txt`,
+console `logs/soak.FJvwbuRx/kernel.log`, SHA-256
+`497d1b013c933bb829158d06494235e2fb302cb5f90608e90f77988620384da8`)
+showed that `CalendarWidgetExtension` was not in an infinite loop: it
+finished generating its remaining `.chrono-timeline` placeholders at
+nominal second 64, after which total task CPU across all 183 processes
+dropped from `106%–114%` to `7%–10%` (`backboardd` 5%) and hotspot
+temperature fell to `41.3 °C` (`battery_current_ma` `335 mA`). That run
+also verified the `hakios.thyme_bluetooth.c` fix draining any GENI RX
+FIFO transition byte after switching QCA6390 to 3,000,000 baud (kernel
+`6a6838ae7373`).
+
+To verify that the thermal and CPU improvements hold under ordinary
+full-range DVFS without extending the temporary 1200 MHz startup
+ceiling, and without excluding user-data directories, `var_store.c`'s
+production `SKIP[]` list was restored to its canonical runtime-only set
+(`tmp`, `run`, `vm`, `log`, `logs`, `db/diagnostics`, `db/uuidtext`,
+`jb`), and a generation-2 seed archive (`59,281,656` bytes, `13,040`
+entries, CRC `0x74b2ccbe`) was assembled preserving all 121 rendered
+`.chrono-timeline` files alongside `mobile/Library/Photos` (72 entries),
+`mobile/Media/PhotoData` (58 entries), `mobile/Library/Health` (25
+entries), `mobile/Library/Reminders` (29 entries),
+`mobile/Library/Application Support` (33 entries),
+`mobile/Library/Calendar` (13 entries), `mobile/Library/chronod` (5
+entries), all 176 application containers, 35 AppGroup containers, 9
+system containers, LaunchServices `.csstore` caches, and
+`containers.sqlite3` (companion `c43fb00c9764`).
+
+The phone booted a 160 s guarded run (`SOAK_SECS=160`, default
+`cpufreq_startup=1` 60 s ceiling followed by 100 s of ordinary
+full-range DVFS) from Android Dozing (`28.4 °C` CPU/GPU max, `25.7 °C`
+battery).
+
+| Window / Metric | Observed value |
+|---|---|
+| Restored user-data files verified on `/private/var` | `Photos` 10, `PhotoData` 16, `Health` 13, `Reminders` 9, `Application Support` 73, `Calendar` 11, `chronod` 3 |
+| Widget extension completion time | 32 s after HDB attach (`CalendarWidgetExtension` drops to 0% CPU) |
+| Total task CPU at 34–60 s (before ceiling expiry) | `2%–20%` (median `4.5%` across 13 two-second intervals) |
+| Startup ceiling expiry (`cpufreq: startup ceiling expired`) | `[188.176800]` (60 s into kernel uptime); ordinary DVFS active for remaining 100 s |
+| Total task CPU at 64–100 s under ordinary full-range DVFS | `1%–7%` (median `3.0%` across 19 two-second intervals; 159 processes) |
+| Gold cluster (`CPU4..6`) idle residency at 60–100 s (ordinary DVFS) | `99.86%` idle (`+17` active ticks vs. `+12,025` idle ticks across 3 Gold cores) |
+| Hottest sensor at 30 s / 60 s / 100 s (`kern.hakios.thermal_hottest`) | `51.0 °C` -> `41.6 °C` -> `40.9 °C` |
+| Kernel minute thermal reports (`[189.84s]` -> `[250.04s]`) | `53.7 °C` (`cpu-1-3`) -> `41.3 °C` (`cpu-0-0`), `slowed 0 times` |
+| Battery current at 30 s / 60 s / 100 s (`kern.hakios.battery_current_ma`) | `671 mA` -> `325 mA` -> `143 mA` (`4168 mV`) |
+| Available memory at `[237.90s]` | `1894 MB` (`ramfs` `263 MB`, wired `3561 MB`) |
+
+Console `logs/soak.Hr1H4Ku1/kernel.log`, SHA-256
+`f11e5c1ef139460657e6279da7c273703c8a532c852118a2a66d9ae586801adf`.
+Native profile `out/thyme-boot/ram-persist-gen2-dvfs.ldhlMpEz/native-gen2-dvfs-profile.txt`.
+Whole-device input power remains unavailable without an external power
+meter. The run completed all 160 s under ordinary DVFS without
+triggering any thermal guard, returned to Android cleanly, and kept the
+`logdump` SHA-256 unchanged.
+
+

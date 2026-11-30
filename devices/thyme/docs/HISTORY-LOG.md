@@ -9402,3 +9402,23 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 | `logs/soak.fMJ1OFDU/kernel.log` (Group A 135 s console log) | `112d23be074a1858b639926293181e323f628124c526acfc834da2dbf899f15b` |
 | `logs/soak.xBrPvkqa/kernel.log` (Group B 135 s console log) | `7678a3a72ac6c58e79cbed9dc4d0b0a1073accfdf258c0c329433cf589b1e3ea` |
 
+### Normal-DVFS Steady-State Validation with Full User-Data & Widget Archive + QCA6390 Baud-Switch FIFO Drain (2026-11-30)
+
+- **QCA6390 3 Mbaud Baud-Switch RX FIFO Drain (`PASS`)** (`devices/thyme/drivers/bluetooth/hakios.thyme_bluetooth.c`):
+  - Drained any transition glitch words from the GENI RX FIFO (`0x804`/`0x780`) and cleared RX IRQ (`0x648`) immediately after `bt_uart_configure_speed()` in `bt_qca_set_speed()`, eliminating the intermittent `H4 framing error=-1 byte=0xff` during 3 Mbaud bring-up.
+- **Production vs. Experimental Archive Scope & Full User-Data Preservation (`PASS`)** (`userland/src/var_store.c`):
+  - Restored production `var_store.c` `SKIP[]` to its canonical runtime-only directories (`tmp`, `run`, `vm`, `log`, `logs`, `db/diagnostics`, `db/uuidtext`, `jb`) so full persistence never excludes user data (`Photos`, `PhotoData`, `Health`, `Reminders`, `Application Support`, `Calendar`, `chronod`, etc.).
+- **160 s Normal-DVFS Steady-State Hardware Validation (`PASS`)**:
+  - Extended Group B capture (`logs/soak.FJvwbuRx/kernel.log`) confirmed `CalendarWidgetExtension` finished generating its `.chrono-timeline` placeholders at 64 s, dropping total system CPU to `7%–10%` and temperature to `41.3 °C`, and captured generation-2 `var.store` with all 121 `.chrono-timeline` files.
+  - Booted companion `c43fb00c9764` (carrying generation-2 archive with full `Photos`, `PhotoData`, `Health`, `Reminders`, `Application Support`, `Calendar`, `chronod`, 121 `.chrono-timeline` files, and all containers) under standard `cpufreq_startup=1` (60 s startup ramp followed by 100 s of ordinary full-range DVFS) for 160 s (`logs/soak.Hr1H4Ku1/kernel.log`).
+  - After `cpufreq: startup ceiling expired; ordinary DVFS with thermal limits` at `[188.176800]`, total task CPU across 159 processes stayed at `1%–7%` (median `3.0%`), Gold cluster (`CPU4..6`) idle residency measured `99.86%`, hotspot temperature cooled from `53.7 °C` to `40.9–41.3 °C` (`slowed 0 times`), and battery discharge current dropped from `671 mA` to `143 mA`. Clean return to Android with `logdump` SHA-256 unchanged.
+
+| File | SHA-256 |
+|---|---|
+| `out/thyme-boot/startup-paths.0xz6mAE4/hakios-kernel` (with QCA6390 baud-switch FIFO drain) | `6a6838ae737374944cfcbda455acd0b64ce99ae0ea1437df840fe03c59c13e89` |
+| `out/thyme-boot/ram-persist-group-b-deep.rGd0T8xa/var.store.gen2` | `4ddfe67af4936d82ccba65370ca58f99f4a216b52772d263e1adad3a7ebb5b32` |
+| `out/thyme-boot/ram-persist-gen2-dvfs.ldhlMpEz/root-varstore-gen2.apfs` | `c43fb00c97646a845353b9f607afd53779d732b46fe17ce6e333eb1b894e2819` |
+| `logs/soak.FJvwbuRx/kernel.log` (150 s deep settle + Gen2 capture) | `497d1b013c933bb829158d06494235e2fb302cb5f90608e90f77988620384da8` |
+| `logs/soak.Hr1H4Ku1/kernel.log` (160 s normal-DVFS steady-state validation) | `f11e5c1ef139460657e6279da7c273703c8a532c852118a2a66d9ae586801adf` |
+
+
