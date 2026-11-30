@@ -1,5 +1,12 @@
 ## Chronological Verification Logs & Evidence
 
+## APFS update rollback on virtual UFS (2026-12-01)
+
+An injected failure stopped the update after rewriting the first four
+blocks. The verified backup restored the old prefix. HFSX bytes matched before and after. XNU booted SpringBoard
+from native UFS and read back the prior metadata and SQLite WAL
+(`e35f5b88ef23` console hash prefix).
+
 ## Non-wipe F2FS shrink on a Linux scratch disk (2026-12-01)
 
 The resize ioctl accepted the section-aligned target. Both checksummed

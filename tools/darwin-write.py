@@ -9,7 +9,10 @@ Commands:
   darwin-write.py plan  IMAGE BLOCK     every check `write` makes, and the command it would run    (writes nothing)
   darwin-write.py write IMAGE BLOCK     with DARWIN_WRITE=yes: IMAGE at darwin's block BLOCK, read back and compared
   darwin-write.py --gpt HEAD TAIL plan-system IMAGE   check a packed APFS prefix and show the write
-  darwin-write.py --gpt HEAD TAIL write-system IMAGE  with DARWIN_WRITE=yes: write and verify that prefix
+  darwin-write.py --gpt HEAD TAIL write-system IMAGE  with DARWIN_WRITE=yes: provision or restore that prefix
+  darwin-write.py --gpt HEAD TAIL backup-system OUTPUT  verify and save the installed APFS prefix (reads only)
+  darwin-write.py --gpt HEAD TAIL update-system IMAGE BACKUP  with DARWIN_WRITE=yes: verify backup, then update
+  darwin-write.py --gpt HEAD TAIL restore-system BACKUP SHA256  with DARWIN_WRITE=yes: restore a verified backup
   darwin-write.py --gpt HEAD TAIL plan-data IMAGE     check a sparse HFSX image and its write ranges
   darwin-write.py --gpt HEAD TAIL write-data IMAGE    with DARWIN_WRITE=yes: initialize and verify HFSX
   darwin-write.py zero  BLOCK COUNT     with DARWIN_WRITE=yes: zeros over COUNT blocks, read back and compared
@@ -38,6 +41,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import os
+from pathlib import Path
 import shlex
 import struct
 import subprocess
@@ -48,7 +52,7 @@ import uuid
 
 from gpt import BS, read_pair
 from mkdatavol import DATA_FIRST, darwin_entry, stage_sparse_data
-from mkflashroot import inspect_prefix
+from mkflashroot import ROLES, container_span, inspect_prefix
 
 NAME = 'darwin'
 TYPE = '7C3457EF-0000-11AA-AA11-00306543ECAC'          # Apple APFS
@@ -270,9 +274,13 @@ def sha256_zeros(n):
     return h.hexdigest()
 
 
-def phone_sum(block, count, target=None):
+def read_blocks_command(block, count, target=None):
     blocks_ok_read(block, count, target)
-    command = f'set -o pipefail\ndd if={DEV} bs={BS} skip={block} count={count} 2>/dev/null | sha256sum\n'
+    return f'dd if={DEV} bs={BS} skip={block} count={count} 2>/dev/null'
+
+
+def phone_sum(block, count, target=None):
+    command = 'set -o pipefail\n' + read_blocks_command(block, count, target) + ' | sha256sum\n'
     out = phone(planned_guard(target) + command if target is not None else command).split()
     if not out or len(out[0]) != 64:
         raise Refused('readback did not return a SHA-256 digest')
@@ -309,12 +317,63 @@ def cmd_plan(image, block, target=None, write=False):
     copy_image(image, block, count, sha256_file(image), target, who, write)
 
 
-def cmd_system(image, target, write=False):
+def cmd_system(image, target, write=False, backup=None, expected_digest=None):
     if target is None:
         raise Refused('system provisioning requires --gpt HEAD TAIL')
     count, digest = inspect_prefix(image)
+    if expected_digest is not None and digest != expected_digest.lower():
+        raise Refused('the rollback image differs from its recorded SHA-256')
     blocks_ok_read(0, count, target)
-    copy_image(image, 0, count, digest, target, identity(target), write)
+    installed = inspect_prefix(backup) if backup is not None else None
+    copy_image(image, 0, count, digest, target, identity(target), write, installed=installed)
+
+
+def cmd_backup_system(output, target):
+    if target is None:
+        raise Refused('system backup requires --gpt HEAD TAIL')
+    output = Path(output)
+    if os.path.lexists(output):
+        raise FileExistsError(f'backup output already exists: {output}')
+
+    count = 0
+    for role in ROLES:
+        if count == DATA_FIRST:
+            raise Refused(f'{role}: no space remains before the HFSX data boundary')
+        header = phone(guarded(read_blocks_command(count, 1, target), target), binary=True)
+        count += container_span(header, role)
+        if count > DATA_FIRST:
+            raise Refused('the installed APFS containers cross the HFSX data boundary')
+
+    before = phone_sum(0, count, target)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=output.parent, prefix=f'.{output.name}.', delete=False) as saved:
+            temporary = Path(saved.name)
+            command = guarded(read_blocks_command(0, count, target), target)
+            transfer = subprocess.run(['adb', 'exec-out', 'su', '-c', command], stdout=saved,
+                                      stderr=subprocess.PIPE, timeout=3600)
+            if transfer.returncode:
+                raise Refused(f'backup transfer failed ({transfer.returncode})')
+            saved.flush()
+            if os.fstat(saved.fileno()).st_size != count * BS:
+                raise Refused('incomplete backup: the byte count differs from the installed APFS prefix')
+            os.fsync(saved.fileno())
+
+        copied_count, copied_hash = inspect_prefix(temporary)
+        after = phone_sum(0, count, target)
+        if copied_count != count or before != copied_hash or after != copied_hash:
+            raise Refused('the installed system changed during backup')
+        # Publish without replacing an earlier rollback image, including after a concurrent backup.
+        os.link(temporary, output)
+        directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    log(f'backup-system: {output}, {count} blocks, sha256 {copied_hash} verified against the installed system')
 
 
 def staged_path():
@@ -332,7 +391,10 @@ def staged_image(image, temporary, digest):
             raise Refused('the staged image digest differs from the approved input')
         yield
     finally:
-        phone('rm -f %s\n' % shlex.quote(temporary))
+        try:
+            phone('rm -f %s\n' % shlex.quote(temporary))
+        except (Refused, OSError, subprocess.SubprocessError) as error:
+            log(f'could not remove staging file {temporary}: {error}')
 
 
 def require_write_authorization():
@@ -340,7 +402,7 @@ def require_write_authorization():
         raise Refused('DARWIN_WRITE=yes is not set: nothing written')
 
 
-def copy_image(image, block, count, digest, target, who, write):
+def copy_image(image, block, count, digest, target, who, write, installed=None):
     temporary = staged_path()
     dd = 'dd if=%s of=%s bs=%d seek=%d count=%d conv=notrunc,fsync' % (temporary, DEV, BS, block, count)
     log('%s: %s (%d blocks, sha256 %s) at darwin blocks %d..%d (bytes %d..%d); %s; would run: %s' % (
@@ -349,6 +411,12 @@ def copy_image(image, block, count, digest, target, who, write):
     if not write:
         return
     require_write_authorization()
+    if installed is not None:
+        old_count, old_digest = installed
+        if phone_sum(0, old_count, target) != old_digest:
+            raise Refused('the backup does not match the installed system')
+        verify = read_blocks_command(0, old_count, target) + ' | sha256sum'
+        dd = f'current=$({verify})\nexpect installed-system "${{current%% *}}" {old_digest}\n' + dd
     with staged_image(image, temporary, digest):
         identity(target)
         out = phone(guarded(dd, target))
@@ -466,7 +534,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--gpt', nargs=2, metavar=('HEAD', 'TAIL'), help='approved paired GPT snapshots of UFS LUN 0')
     parser.add_argument('command', choices=('check', 'sum', 'plan', 'write', 'plan-system', 'write-system',
-                                            'plan-data', 'write-data', 'zero', 'selftest'))
+                                            'backup-system', 'update-system', 'restore-system', 'plan-data', 'write-data',
+                                            'zero', 'selftest'))
     parser.add_argument('args', nargs='*')
     args = parser.parse_args()
     command, a = args.command, args.args
@@ -484,6 +553,12 @@ def main():
             cmd_plan(a[0], number(a[1]), target, write=(command == 'write'))
         elif command in ('plan-system', 'write-system') and len(a) == 1:
             cmd_system(a[0], target, write=(command == 'write-system'))
+        elif command == 'backup-system' and len(a) == 1:
+            cmd_backup_system(a[0], target)
+        elif command == 'update-system' and len(a) == 2:
+            cmd_system(a[0], target, write=True, backup=a[1])
+        elif command == 'restore-system' and len(a) == 2:
+            cmd_system(a[0], target, write=True, expected_digest=a[1])
         elif command in ('plan-data', 'write-data') and len(a) == 1:
             cmd_data(a[0], target, write=(command == 'write-data'))
         elif command == 'zero' and len(a) == 2:

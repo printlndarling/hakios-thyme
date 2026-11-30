@@ -245,6 +245,113 @@ dd() {{
             readback.assert_called_once_with(0, 6, self.target)
 
 
+    def backup_fixture(self, incoming=None):
+        prefix = self.system_prefix()
+        digest = hashlib.sha256(prefix).hexdigest()
+        headers = [prefix[block * BS:(block + 1) * BS] for block in (0, 2, 3)]
+
+        def stream(args, *, stdout, **_):
+            self.assertEqual(args[:4], ['adb', 'exec-out', 'su', '-c'])
+            self.assertTrue(args[4].startswith(writer.planned_guard(self.target)))
+            self.assertIn(f'dd if={writer.DEV} bs={BS} skip=0 count=6', args[4])
+            self.assertNotIn(' of=', args[4])
+            stdout.write(prefix if incoming is None else incoming)
+            return subprocess.CompletedProcess(args, 0, b'', b'')
+
+        return prefix, digest, headers, stream
+
+    def test_system_backup_is_read_only_and_verified(self):
+        prefix, digest, headers, stream = self.backup_fixture()
+        output = self.image.with_name('rollback.img')
+        with (patch.object(writer, 'phone', side_effect=headers) as shell,
+              patch.object(writer, 'phone_sum', return_value=digest) as hashes,
+              patch.object(writer.subprocess, 'run', side_effect=stream) as transfer,
+              patch.object(writer, 'log')):
+            writer.cmd_backup_system(output, self.target)
+            self.assertEqual(output.read_bytes(), prefix)
+            self.assertEqual(transfer.call_count, 1)
+            self.assertEqual(hashes.call_count, 2)
+            for call, block in zip(shell.call_args_list, (0, 2, 3), strict=True):
+                self.assertTrue(call.kwargs['binary'])
+                self.assertIn(f'skip={block} count=1', call.args[0])
+            with self.assertRaises(FileExistsError):
+                writer.cmd_backup_system(output, self.target)
+            self.assertEqual(output.read_bytes(), prefix)
+            self.assertEqual(transfer.call_count, 1)
+
+    def test_system_backup_does_not_probe_a_header_in_hfsx(self):
+        header = bytearray(self.system_prefix()[:BS])
+        struct.pack_into('<Q', header, 40, DATA_FIRST)
+        struct.pack_into('<Q', header, 0, fletcher64(header[8:]))
+        output = self.image.with_name('rollback.img')
+        with patch.object(writer, 'phone', return_value=bytes(header)) as shell:
+            with self.assertRaisesRegex(writer.Refused, 'before the HFSX data boundary'):
+                writer.cmd_backup_system(output, self.target)
+            shell.assert_called_once()
+            self.assertFalse(output.exists())
+
+    def test_incomplete_or_changed_system_backup_is_not_published(self):
+        for shortened in (False, True):
+            with self.subTest(shortened=shortened):
+                prefix = self.system_prefix()
+                _, digest, headers, stream = self.backup_fixture(prefix[:-BS] if shortened else None)
+                output = self.image.with_name('rollback.img')
+                with (patch.object(writer, 'phone', side_effect=headers),
+                      patch.object(writer, 'phone_sum', side_effect=[digest, '1' * 64]),
+                      patch.object(writer.subprocess, 'run', side_effect=stream)):
+                    with self.assertRaisesRegex(writer.Refused, 'incomplete backup|changed during backup'):
+                        writer.cmd_backup_system(output, self.target)
+                self.assertFalse(output.exists())
+                self.assertFalse(list(output.parent.glob('.rollback.img.*')))
+
+    def test_system_update_requires_a_backup_of_the_live_prefix(self):
+        prefix = self.system_prefix()
+        backup = self.image.with_name('backup')
+        backup.write_bytes(prefix)
+        with (patch.object(writer, 'identity', return_value='mock identity'),
+              patch.object(writer, 'phone_sum', return_value='1' * 64),
+              patch.object(writer, 'log'), patch.object(writer.subprocess, 'run') as adb,
+              patch.dict(os.environ, {'DARWIN_WRITE': 'yes'})):
+            with self.assertRaisesRegex(writer.Refused, 'backup does not match the installed system'):
+                writer.cmd_system(str(self.image), self.target, write=True, backup=backup)
+            adb.assert_not_called()
+
+    def test_system_update_rechecks_the_old_hash_inside_the_write_guard(self):
+        prefix = self.system_prefix()
+        backup = self.image.with_name('backup')
+        backup.write_bytes(prefix)
+        digest = hashlib.sha256(prefix).hexdigest()
+        with (patch.object(writer, 'identity', return_value='mock identity'),
+              patch.object(writer, 'phone_sum', return_value=digest),
+              patch.object(writer, 'log'),
+              patch.object(writer, 'phone', side_effect=[digest + '  staged', 'copied', '']) as shell,
+              patch.object(writer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')),
+              patch.dict(os.environ, {'DARWIN_WRITE': 'yes'})):
+            writer.cmd_system(str(self.image), self.target, write=True, backup=backup)
+            script = shell.call_args_list[1].args[0]
+            self.assertLess(script.index('expect installed-system'), script.index(f'of={writer.DEV}'))
+            self.assertIn(digest, script)
+            self.assertIn(f'seek=0 count=6 conv=notrunc,fsync', script)
+
+    def test_restore_rejects_a_wrong_digest_before_android_contact(self):
+        self.system_prefix()
+        with patch.object(writer, 'identity') as identity:
+            with self.assertRaisesRegex(writer.Refused, 'differs from its recorded SHA-256'):
+                writer.cmd_system(str(self.image), self.target, write=True, expected_digest='1' * 64)
+            identity.assert_not_called()
+
+    def test_a_lost_connection_during_cleanup_keeps_the_original_write_error(self):
+        digest = hashlib.sha256(self.system_prefix()).hexdigest()
+        with (patch.object(writer, 'identity', return_value='mock identity'),
+              patch.object(writer, 'log') as log,
+              patch.object(writer, 'phone', side_effect=[digest + '  staged',
+                           writer.Refused('write interrupted'), writer.Refused('connection lost')]),
+              patch.object(writer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')),
+              patch.dict(os.environ, {'DARWIN_WRITE': 'yes'})):
+            with self.assertRaisesRegex(writer.Refused, 'write interrupted'):
+                writer.cmd_system(str(self.image), self.target, write=True, expected_digest=digest)
+            self.assertIn('could not remove staging file', log.call_args.args[0])
+
     def data_image(self, front=None, fill=bytes(4), volume_blocks=None):
         expected_blocks = self.target.blocks - DATA_FIRST
         volume_blocks = expected_blocks if volume_blocks is None else volume_blocks

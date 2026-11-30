@@ -219,6 +219,25 @@ On orderly return, XNU synchronizes `/private/var`, its HFS journal and
 the device cache before handing back UFS. A stalled sync has a five-second
 wait limit.
 
+## Update or restore an installed system
+
+Keep the matching boot payload and save the current APFS prefix before
+updating. The backup reads only the three system containers. Record the
+verified SHA-256 that `backup-system` prints.
+
+```sh
+python3 tools/darwin-write.py --gpt HEAD TAIL backup-system prior.img
+DARWIN_WRITE=yes python3 tools/darwin-write.py --gpt HEAD TAIL update-system next.img prior.img
+DARWIN_WRITE=yes python3 tools/darwin-write.py --gpt HEAD TAIL restore-system prior.img SAVED_SHA256
+```
+
+Run the write commands only after authorization. Update checks the
+installed hash again in the same guarded shell as the write. Restore
+checks the saved hash, then verifies the written bytes. Both operations
+end before HFSX. Boot the restored prefix with its matching payload.
+QEMU booted the restored system from native UFS after an injected
+update interruption. The HFSX hash was unchanged through the restore.
+
 ## The gates
 
 A stage is started only when the one before it has a recorded result and a person has read it:
