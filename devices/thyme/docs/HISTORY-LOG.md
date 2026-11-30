@@ -9600,3 +9600,10 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
   unresponsive. The generic QEMU control brought all eight cores online
   and returned on schedule. Added dates to loader run log names to avoid
   using a previous day's output during a failed run.
+
+### CPU0 return diagnostics
+
+- The stock thyme loader returned from its CPU0 self-test. Fixed a
+  pre-initialization fault in XNU checkpoint 10 and verified the fix in
+  QEMU. The loader now captures pre-XNU exceptions on CPU0. Host recovery
+  requires a fastboot reply before sending a reboot.

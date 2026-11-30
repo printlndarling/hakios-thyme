@@ -786,6 +786,23 @@ __asm__ (
         "  ldr x9, [x10, #64]\n  msr daif, x9\n"
         "  mov x0, #1\n"
         "  ret\n"
+        ".balign 64\n"
+        "same_cpu_fault:\n"
+        "  mrs x3, esr_el1\n"
+        "  mrs x4, elr_el1\n"
+        "  mrs x5, far_el1\n"
+        "  mov x6, x30\n"
+        "  mov x7, sp\n"
+        "  mov x0, #0\n"
+        "  mov x1, #0\n"
+        "  mov x2, #1\n"
+        "  b loader_return_stub\n"
+        ".balign 0x800\n"
+        "same_cpu_vectors:\n"
+        "  .rept 16\n"
+        "  b same_cpu_fault\n"
+        "  .balign 0x80\n"
+        "  .endr\n"
         );
 
 __attribute__((noreturn)) static void
@@ -804,6 +821,11 @@ jump_to_kernel(uint64_t entry, uint64_t boot_args_pa)
                 "cmp x2, x3\n"
                 "b.lo 1b\n"
                 "dsb sy\n"
+                /* Catch faults before XNU installs vectors. The return stub restores UEFI's VBAR. */
+                "adrp x2, same_cpu_vectors\n"
+                "add x2, x2, :lo12:same_cpu_vectors\n"
+                "msr vbar_el1, x2\n"
+                "isb\n"
                 "mrs x2, sctlr_el1\n"
                 "bic x2, x2, #0x1\n"    /* M: MMU off */
                 "bic x2, x2, #0x4\n"    /* C: data cache off */

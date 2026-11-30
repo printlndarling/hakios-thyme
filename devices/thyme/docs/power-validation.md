@@ -2316,3 +2316,19 @@ The generic QEMU control used OpenDuet, XNU 8796.121.2 and `cpus=8` on
 25 s timer returned control to the loader (`f03428361257` console SHA-256
 prefix). This exercises the shared SMP and timed return code. Thyme still
 needs to distinguish early entry from failure to restore the EFI USB path.
+
+After a manual reboot, Android completed startup and the `logdump` hash
+matched the first probe. The stock RAM loader then passed its CPU0 return
+self-test without entering XNU (`941321830f60`). On the old kernel, XNU
+checkpoint 10 also lost USB on thyme. QEMU reproduced the checkpoint fault
+while checkpoints 1, 5 and 11 returned. Checkpoint 10 precedes
+`PE_init_platform`, and the GIC cleanup tried to parse uninitialized boot
+arguments. Guarding that access made `qemu/run-checkpoint-test.sh` pass
+(`9b3f9e1ba9a8`).
+
+The loader now captures EL1 exceptions on CPU0 until XNU installs its own
+vectors. QEMU returned the ESR and entry address for an injected undefined
+instruction (`d11db00dfa53`). Eight-core direct and seven-core watched
+boots both returned on their timers in QEMU. `xl` now requires a valid
+fastboot product reply before attempting automatic recovery. The fixed
+checkpoint and final CPU0 handoff still need verification on thyme.

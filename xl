@@ -112,11 +112,18 @@ fb() (
 # does the loader answer while its kernel runs (0.5 and later)? an older one answers only when the run is over
 live_loader() { fb getvar version | grep -Eq 'version: 0\.([5-9]|[1-9][0-9])'; }
 in_fastboot() { fastboot devices 2>/dev/null | grep -q fastboot; }
-is_loader() { in_fastboot && fb getvar product | grep -q 'product: xnuloader'; }
 state() {
-	if is_loader; then echo loader
-	elif in_fastboot; then echo fastboot
-	elif [ "$(adb get-state 2>/dev/null | tr -d '\r\n')" = device ]; then echo android
+	local product
+
+	if in_fastboot; then
+		# Windows can still list an interface whose endpoints no longer answer.
+		product=$(fb getvar product | sed -nE 's/^product: *([^[:space:]]+)[[:space:]]*$/\1/p')
+		case "$product" in
+		xnuloader) echo loader; return ;;
+		?*) echo fastboot; return ;;
+		esac
+	fi
+	if [ "$(adb get-state 2>/dev/null | tr -d '\r\n')" = device ]; then echo android
 	else echo absent; fi
 }
 wait_for() { # wait_for <state> <seconds>
@@ -386,7 +393,7 @@ run() { # run <oem command> <label>
 		result=$(FB_TIMEOUT=$(( ${XL_SECS:-8} + 100 )) fb getvar result | grep '^result:')
 	fi
 	if [ -z "$result" ]; then
-		echo "xl: no answer — the kernel hung; waiting for the watchdog to reset the phone"
+		echo "xl: no result from the loader; waiting for Android or a responsive bootloader"
 		[ -f "$log.live" ] && echo "xl: what the kernel said before it stopped answering: $log.live"
 		recover_phone
 		return 2

@@ -216,6 +216,34 @@ esac
             capture_output=True, text=True, timeout=10,
         )
 
+    def test_xl_state_requires_a_fastboot_reply(self):
+        shutil.copy2(ROOT / "xl", self.root / "xl")
+        self.program("adb", """
+[ "$*" = get-state ] && [ "$TEST_ANDROID" = 1 ] && echo device
+""")
+        self.program("fastboot", """
+case "$*" in
+    devices) printf '????????????\\tfastboot\\n' ;;
+    'getvar product')
+        if [ -z "$TEST_PRODUCT_REPLY" ]; then
+            echo 'getvar:product FAILED (USB endpoint timeout)' >&2
+            exit 1
+        fi
+        printf 'product: %s\\r\\n' "$TEST_PRODUCT_REPLY" ;;
+    *) exit 1 ;;
+esac
+""")
+        for product, android, expected in (
+            ("", "0", "absent"), ("", "1", "android"),
+            ("thyme", "0", "fastboot"), ("xnuloader", "0", "loader"),
+        ):
+            with self.subTest(product=product, android=android):
+                env = dict(self.env, XDG_RUNTIME_DIR=str(self.root),
+                           TEST_PRODUCT_REPLY=product, TEST_ANDROID=android)
+                result = subprocess.run(["bash", "./xl", "state"], cwd=self.root, env=env,
+                                        capture_output=True, text=True, timeout=10, check=True)
+                self.assertEqual(result.stdout.strip(), expected)
+
     def test_clean_timer(self):
         result = self.soak()
         self.assertEqual(result.returncode, 0, result.stderr)
