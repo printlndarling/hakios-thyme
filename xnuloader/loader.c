@@ -1589,6 +1589,7 @@ ufs_survey(void)
  */
 #define BLOCK_MAGIC        0x4b434f4c42574452ULL       /* "RDWBLOCK" */
 #define BLOCK_VERSION      3
+#define BLOCK_WAKE_SEV     1u                         /* kernel publishes mailbox requests with SEV */
 #define BLOCK_MAX_PARTS    160
 #define BLOCK_MAX_UNITS    16
 #define BLOCK_PART_UNIT    1u                          /* the entry is a whole logical unit, not a partition */
@@ -1659,7 +1660,7 @@ struct loader_block {
 		uint32_t part;
 		uint64_t lba, count;           /* in the partition's own blocks */
 		uint32_t op;                   /* BLOCK_OP_READ, BLOCK_OP_WRITE */
-		uint32_t reserved;
+		volatile uint32_t wake_flags;   /* BLOCK_WAKE_SEV; was zero padding */
 	} ask __attribute__((aligned(128)));
 	/* written by the loader: answered becomes request when the data is in the buffer */
 	struct {
@@ -2396,11 +2397,18 @@ psci_call(uint64_t function, uint64_t a1, uint64_t a2, uint64_t a3)
  * return). `live` is where the kernel shows its signs of life, if it has such a place;
  * `budget` is how many seconds it has said it will run.
  */
+/* The slow event keeps housekeeping bounded while mailbox requests wake us by SEV. */
+#define WATCH_EVENT_FAST    10u
+#define WATCH_EVENT_SLOW    15u
+#define CNTKCTL_EVT_MASK    ((1ull << 17) | (0x3full << 2)) /* EVNTIS, EVNTI, EVNTDIR and EVNTEN */
+
 static int64_t
 run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const struct kernel_live *live, uint64_t slide,
     uint64_t budget, int usb_handoff)
 {
-	uint64_t daif = 0, group1 = 0, cntkctl = 0, wfe_sleeps = 0, started, last_pet, last_battery, last_beat_at, last_beat = 0, noted = 0;
+	uint64_t daif = 0, group1 = 0, cntkctl = 0, wfe_sleeps = 0, wfe_with_sev = 0;
+	uint64_t started, last_pet, last_battery, last_beat_at, last_beat = 0, noted = 0;
+	uint32_t watch_event_bit = 0;
 	int64_t status;
 	int arrived = 0, watching_only = 0;
 
@@ -2457,8 +2465,6 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 			group1 = READ_SYSREG(S3_0_C12_C12_7);          /* ICC_IGRPEN1_EL1 */
 			__asm__ volatile ("msr S3_0_C12_C12_7, %0\nisb" : : "r" ((uint64_t)0));
 			cntkctl = READ_SYSREG(CNTKCTL_EL1);
-			/* Enable CNTVCT_EL0 event stream at bit 10 (~53.3 us at 19.2 MHz) so WFE wakes periodically. */
-			__asm__ volatile ("msr cntkctl_el1, %0\nisb" : : "r" ((cntkctl & ~0xfcULL) | (10ULL << 4) | (1ULL << 2)));
 		}
 		/* both are written by a core with its caches off: look at memory, not at our copy */
 		flush_dcache((uint64_t)(uintptr_t)&other_cpu_done, (uint64_t)(uintptr_t)&other_cpu_done + 8);
@@ -2507,26 +2513,34 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 			block_poll();
 		}
 		usb_poll_command();
-		if (block_enabled) {
-			/*
-			 * The pause is spent looking at the kernel's mailbox: with one look a pass, a
-			 * request waited 60-75 us on average before this core noticed it, more than a
-			 * 4 KB ReadBlocks takes (27 us). In watching_only mode, WFE sleeps with the
-			 * CNTVCT_EL0 event stream (~53 us) and wakes immediately on the kernel's SEV.
-			 */
+		if (watching_only) {
+			/* block_poll invalidated the request line before reading it. */
+			int mailbox_sev = block_enabled && (block_shared.ask.wake_flags & BLOCK_WAKE_SEV) != 0;
+			uint32_t bit = mailbox_sev ? WATCH_EVENT_SLOW : WATCH_EVENT_FAST;
+			unsigned polls = block_enabled && !mailbox_sev ? 64 : 1;
+
+			if (bit != watch_event_bit) {
+				uint64_t control = (cntkctl & ~CNTKCTL_EVT_MASK) | ((uint64_t)bit << 4) | (1ull << 2);
+
+				__asm__ volatile ("msr cntkctl_el1, %0\nisb" : : "r" (control));
+				watch_event_bit = bit;
+			}
+			/* Legacy kernels need frequent mailbox checks. With SEV, check all services
+			 * once per wake so USB/deadline polling also keeps its millisecond fallback. */
+			for (unsigned k = 0; k < polls; k++) {
+				if (polls > 1) {
+					block_poll();
+				}
+				__asm__ volatile ("dsb sy\n\twfe" ::: "memory");
+			}
+			wfe_sleeps += polls;
+			wfe_with_sev += mailbox_sev;
+		} else if (block_enabled) {
 			for (int k = 0; k < 64; k++) {
 				block_poll();
-				if (watching_only) {
-					__asm__ volatile ("dsb sy\n\twfe" ::: "memory");
-					wfe_sleeps++;
-				} else {
-					for (volatile int i = 0; i < 300; i++) {
-					}
+				for (volatile int i = 0; i < 300; i++) {
 				}
 			}
-		} else if (watching_only) {
-			__asm__ volatile ("dsb sy\n\twfe" ::: "memory");
-			wfe_sleeps++;
 		} else {
 			for (volatile int i = 0; i < 20000; i++) {
 			}
@@ -2540,6 +2554,10 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 		__asm__ volatile ("msr S3_0_C12_C12_7, %0\nisb" : : "r" (group1));
 		__asm__ volatile ("msr daif, %0" : : "r" (daif));
 		print("core 0 watch: %d WFE sleeps\n", wfe_sleeps);
+		if (wfe_with_sev != 0) {
+			print("core 0 watch: %d WFE sleeps with mailbox SEV (EVNTI %d)\n",
+			    wfe_with_sev, (uint64_t)WATCH_EVENT_SLOW);
+		}
 	}
 	return status;
 }

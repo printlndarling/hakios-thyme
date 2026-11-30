@@ -2156,8 +2156,7 @@ keeping `cpu-0-0` continuously active and making `cpu-0-0` the hottest
 on-die sensor (`41.3 °C`) after the seven XNU cores went idle.
 
 `xnuloader/loader.c` now enables the ARMv8 architectural virtual-counter
-event stream on `CPU0` (`CNTKCTL_EL1.EVNTEN=1, EVNTI=10`, firing an event
-every `1024` ticks / `~53.3 us` at `19.2 MHz`) when entering
+event stream on `CPU0` (`CNTKCTL_EL1.EVNTEN=1, EVNTI=10`) when entering
 `watching_only` mode and replaces the busy-wait spin with `dsb sy; wfe`,
 while `drivers/storage/hakios.ufs.c` (`ufs_request()`) issues `dsb sy; sev`
 after publishing `ufs_page->ask.request` so `CPU0` wakes immediately on
@@ -2183,6 +2182,16 @@ Console `logs/soak.joVqkgdf/kernel.log`. Native profile
 Both `CPU0` (via `CNTKCTL_EL1` event-stream `WFE`) and `CPU1..7` (via
 XNU `cpu_idle()` `WFI`) now enter hardware clock-gated sleep when idle;
 deeper EL3 `PSCI_CPU_SUSPEND` power-rail collapse remains a future item.
+
+When XNU advertises mailbox `SEV`, CPU0 uses `EVNTI=15`and checks
+USB, the watchdog, battery polling and deadlines once per wake. Older
+kernels keep `EVNTI=10`and the existing mailbox polling cadence.
+
+Two 110 s thyme RAM boots used the same kernel and companion with UEFI
+BlockIo. CPU0 WFE calls fell from 1,638,528 to 51,531 (96.86%). Both
+returned to Android with matching logdump hashes. Battery temperatures
+at the start were 26.2 °C and 28.5 °C. See `logs/soak.fte0tZi8/kernel.log`
+and `logs/soak.Q03WXBT1/kernel.log`.
 
 ## Stepwise DVFS ramp and unlocked home-screen desktop regression under normal DVFS
 

@@ -15,7 +15,7 @@ Status legend:
 | Component | Silicon / Device Tree | Priority | Status | Current Notes |
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms runtime EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz) + `thermal=1` cap |
-| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | Retains UEFI Boot Services (`BlockIo`, PMIC charger, Haven WDT) while sleeping in `CNTKCTL_EL1` event-stream `WFE` (`2,372,224` sleeps / 150 s, woken by kernel `SEV`); moving `CPU0` into XNU SMP requires native UFS write + PMIC drivers |
+| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | UEFI still serves BlockIo, charger and watchdog. Mailbox SEV reduced CPU0 WFE calls by 96.86% in a paired thyme RAM test. XNU SMP takeover pending. |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |
 | Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |

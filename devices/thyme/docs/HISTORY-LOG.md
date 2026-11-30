@@ -9499,3 +9499,9 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - Orderly return now syncs the writable HFS volume at `/private/var`.
   Two QEMU boots verified journal replay and 1 MiB of buffered data
   across a timed return.
+
+### CPU0 mailbox wakeups
+
+- XNU advertises mailbox SEV support so the loader can extend its
+  timer fallback. Two 110 s thyme boots measured 1,638,528 vs. 51,531
+  CPU0 WFE calls. Both returned to Android with logdump unchanged.

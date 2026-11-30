@@ -65,6 +65,7 @@ extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);   /* osfmk/arm
 /* the page the loader publishes: the same layout as struct loader_block in xnuloader/loader.c */
 #define BLOCK_MAGIC        0x4b434f4c42574452ULL       /* "RDWBLOCK" */
 #define BLOCK_VERSION      3
+#define BLOCK_WAKE_SEV     1u                         /* kernel publishes mailbox requests with SEV */
 #define BLOCK_MAX_PARTS    160
 #define BLOCK_MAX_UNITS    16
 #define BLOCK_PART_UNIT    1u                          /* a whole logical unit, not a partition */
@@ -116,7 +117,7 @@ struct loader_block {
 		uint32_t part;
 		uint64_t lba, count;
 		uint32_t op;                   /* BLOCK_OP_READ, BLOCK_OP_WRITE */
-		uint32_t reserved;
+		volatile uint32_t wake_flags;   /* BLOCK_WAKE_SEV; was zero padding */
 	} ask __attribute__((aligned(128)));
 	struct {
 		volatile uint32_t answered;
@@ -1929,6 +1930,8 @@ hakios_ufs_init(void)
 	    ((buffer_pa & (UFS_PAGE - 1)) + ufs_buffer_size + UFS_PAGE - 1) & ~(UFS_PAGE - 1), VM_WIMG_DEFAULT) +
 	    (buffer_pa & (UFS_PAGE - 1)));
 	ufs_seq = ufs_page->answer.answered;      /* a loader that served an earlier kernel counts on from there */
+	ufs_page->ask.wake_flags = BLOCK_WAKE_SEV;
+	__asm__ volatile ("dsb sy\n\tsev" ::: "memory");
 
 	ufs_bmajor = bdevsw_add(-1, &ufs_bdevsw);
 	ufs_cmajor = ufs_bmajor < 0 ? -1 : cdevsw_add_with_bdev(-1, &ufs_cdevsw, ufs_bmajor);
