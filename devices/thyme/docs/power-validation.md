@@ -2300,3 +2300,19 @@ matching logdump hashes. See `logs/soak.cq7Fsot6/kernel.log` (`524f1ea8c77b`).
 Host cases verified use of a lower native reading, fallback after expiry,
 and rejection of unequal shadows. A trip driven by the native SOC still
 needs a low-charge hardware run.
+
+### CPU0 direct-entry experiment
+
+The isolated thyme RAM run omitted `bootcpu` and requested `cpus=8`,
+`ufs_native=1`, `pmic_fg=2` and a 45 s timed return. The existing Mu-Silicium
+loader and read-only storage policy were used. The host got no current-run
+kernel log or result. Windows still enumerated XNULOADER, but its USB
+endpoint timed out. The `HHMMSS` live-log path reported by the host was
+from an older run. `xl` now records the date in each new run's log name.
+Keep the seven-core startup profile for thyme.
+
+The generic QEMU control used OpenDuet, XNU 8796.121.2 and `cpus=8` on
+`virt` with GICv3. XNU reported all eight processors running and the
+25 s timer returned control to the loader (`f03428361257` console SHA-256
+prefix). This exercises the shared SMP and timed return code. Thyme still
+needs to distinguish early entry from failure to restore the EFI USB path.

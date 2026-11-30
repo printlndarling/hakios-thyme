@@ -239,7 +239,7 @@ if [ "$XL_USB_HANDOFF" = 1 ]; then
 fi
 
 log=$(tr -d '\r' < "$evidence/host.log" |
-	sed -nE 's/^result: returned [1-9][0-9]* 0 +\[(logs\/[0-9]{6}-run\.log)\]$/\1/p')
+	sed -nE 's/^result: returned [1-9][0-9]* 0 +\[(logs\/([0-9]{8}-)?[0-9]{6}-run\.log)\]$/\1/p')
 if [ "$run_status" != 0 ] || [ ! -s "$log" ]; then
 	echo "soak: no clean loader return with a kernel log" >&2
 	exit 1

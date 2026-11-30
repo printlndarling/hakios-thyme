@@ -326,7 +326,7 @@ run() { # run <oem command> <label>
 		echo "xl: the loaded EFI does not support USB handoff" >&2
 		return 1
 	fi
-	stamp=$(date +%H%M%S); log="logs/$stamp-$2.log"
+	stamp=$(date +%Y%m%d-%H%M%S); log="logs/$stamp-$2.log"
 	if [ "$1" != "oem selftest" ]; then
 		# The kernel hands control back after XL_SECS seconds even if it is just waiting.
 		case $K in prebuilt/*) echo "xl: no kernel built here, running $K" >&2 ;; esac

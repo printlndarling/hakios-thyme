@@ -194,9 +194,10 @@ case "$1" in
         if [ "$XL_USB_HANDOFF" = 1 ]; then
             exit "$TEST_RUN_EXIT"
         fi
-        printf '%s\n' "$TEST_LOG" > logs/123456-run.log
-        ln -s 123456-run.log logs/last.log
-        printf 'result: returned 123 0\r  [logs/123456-run.log]\n'
+        log_name="${TEST_LOG_STAMP:-20261130-123456}-run.log"
+        printf '%s\n' "$TEST_LOG" > "logs/$log_name"
+        ln -s "$log_name" logs/last.log
+        printf 'result: returned 123 0\r  [logs/%s]\n' "$log_name"
         exit "$TEST_RUN_EXIT"
         ;;
     state) printf 'android\n' ;;
@@ -380,6 +381,11 @@ esac
         result = self.soak(SOAK_USB_HANDOFF="1", TEST_USB_HANDOFF="1",
                            SOAK_USB_GADGET="2", TEST_USB_GADGET="2")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_legacy_timestamp_in_returned_log_path(self):
+        result = self.soak(TEST_LOG_STAMP="123456")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("timed return verified", result.stdout)
 
     def test_guard_exit_reported_without_power_trace(self):
         thermal = "--- thermal: cpu-1-3 reads 57.6 C during sustained rise: back to the loader ---"

@@ -9593,3 +9593,10 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
   pmic_fg=2. Thyme measured 100% natively and kept the lower firmware
   reading of 99%. A 65 s timed run returned to Android with logdump
   unchanged. Host checks covered the lower native reading and expiry.
+
+### CPU0 direct-entry probe
+
+- Thyme's isolated eight-core RAM attempt left the EFI USB endpoint
+  unresponsive. The generic QEMU control brought all eight cores online
+  and returned on schedule. Added dates to loader run log names to avoid
+  using a previous day's output during a failed run.
