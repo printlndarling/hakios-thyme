@@ -1,5 +1,14 @@
 ## Chronological Verification Logs & Evidence
 
+## Net discharge during native UFS ownership (2026-11-30)
+
+With `ufs_native=1 pmic_fg=2`, the gauge reported up to +449 mA
+discharge. The low-charge guard recorded a battery and USB connected
+with charging off, while the firmware cache still reported charging.
+The 110 s timer restored Android and the `logdump` checksum matched.
+Evidence: `logs/soak.1xet30fd/kernel.log`
+(`4b233ec62a5f166fc22b4c2b9c7646c5b468fa9363223f26f1dfe776877c556f`).
+
 ## Native battery temperature during UFS ownership (2026-11-30)
 
 With `ufs_native=1 pmic_fg=2`, the thermal guard used 22 distinct native

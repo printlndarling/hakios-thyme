@@ -1208,7 +1208,7 @@ CONFIG_MODEM_AGAIN=y
 # also dump the charger block's registers (slave 2, 0x1000..0x10ff), read only; works without pmic=1
 # CONFIG_PMIC_CHARGER is not set
 
-# log PM8150B gauge and charger state; 2: feed fresh RRADC temperature to the guards
+# log PM8150B gauge and charger state
 # CONFIG_PMIC_FG is not set
 
 # only the clock, not the inventory of every block

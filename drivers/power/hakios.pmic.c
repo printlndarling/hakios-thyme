@@ -41,7 +41,7 @@
  *   pmic_list=0       only the clock, not the inventory of every block
  *   pmic_charger=1    also dump the charger block's registers (slave 2, 0x1000..0x10ff), read only;
  *                     works without pmic=1
- *   pmic_fg=1        log PM8150B gauge and charger state; 2: feed fresh RRADC temperature to the guards
+ *   pmic_fg=1        log PM8150B gauge and charger state. 2 feeds fresh temperature and net current to the guards
  *   pmic_charge=1     the same dump, and then set the USB input current limit from the APSD result
  *                     as the vendor driver does (SDP 500 mA, CDP 1.5 A, DCP 1.6 A), and when it
  *                     writes, pet the watchdog once; no float voltage, no fast-charge current
@@ -510,7 +510,7 @@ pmic_peripheral_is(uint32_t channel, uint8_t type, uint8_t subtype)
 }
 
 static bool
-pmic_fg_channels(struct pmic_fg_channels *ch, bool temperature_only)
+pmic_fg_channels(struct pmic_fg_channels *ch, bool guards_only)
 {
 	ch->soc = peripheral_channel(0x240);
 	ch->rradc = peripheral_channel(0x242);
@@ -519,14 +519,17 @@ pmic_fg_channels(struct pmic_fg_channels *ch, bool temperature_only)
 	    ch->batif == ARB_MAX_CHANNELS) {
 		return false;
 	}
-	if (temperature_only) {
+	ch->info = peripheral_channel(0x241);
+	if (!pmic_peripheral_is(ch->info, 0x0d, 0x11)) {
+		ch->info = ARB_MAX_CHANNELS;
+	}
+	if (guards_only) {
 		return true;
 	}
-	ch->info = peripheral_channel(0x241);
 	ch->charger = peripheral_channel(0x210);
 	ch->usbin = peripheral_channel(0x213);
 	ch->dcin = peripheral_channel(0x214);
-	return pmic_peripheral_is(ch->info, 0x0d, 0x11) &&
+	return ch->info != ARB_MAX_CHANNELS &&
 	       pmic_peripheral_is(ch->charger, CHARGER_TYPE, CHARGER_SUBTYPE) &&
 	       ch->usbin != ARB_MAX_CHANNELS && ch->dcin != ARB_MAX_CHANNELS;
 }
@@ -537,25 +540,49 @@ struct pmic_fg_sample {
 };
 
 static const char *
+pmic_fg_read_vi(uint32_t info, int *voltage_mv, int *current_ma)
+{
+	uint8_t vi[4], copy[4];
+	const char *error;
+
+	if (info == ARB_MAX_CHANNELS) {
+		return "battery info peripheral unavailable";
+	}
+	for (unsigned attempt = 0; attempt < 3; attempt++) {
+		if ((error = spmi_read(info, FG_VOLT_CURRENT_REG, vi, sizeof(vi))) != NULL ||
+		    (error = spmi_read(info, FG_VOLT_CURRENT_COPY, copy, sizeof(copy))) != NULL) {
+			return error;
+		}
+		if (memcmp(vi, copy, sizeof(vi)) == 0) {
+			int16_t i = (int16_t)(vi[2] | ((uint16_t)vi[3] << 8));
+
+			if (voltage_mv != NULL) {
+				uint16_t v = vi[0] | ((uint16_t)vi[1] << 8);
+
+				*voltage_mv = (int)((uint64_t)v * 122070 / 1000000);
+			}
+			*current_ma = (int)((int64_t)i * 488281 / 1000000);
+			return NULL;
+		}
+	}
+	return "voltage/current shadow registers disagree";
+}
+
+static const char *
 pmic_fg_read(const struct pmic_fg_channels *ch, struct pmic_fg_sample *sample)
 {
-	uint8_t soc[2], vi[4], copy[4];
+	uint8_t soc[2];
 	const char *error;
 
 	for (unsigned attempt = 0; attempt < 3; attempt++) {
-		if ((error = spmi_read(ch->soc, FG_SOC_REG, soc, sizeof(soc))) != NULL ||
-		    (error = spmi_read(ch->info, FG_VOLT_CURRENT_REG, vi, sizeof(vi))) != NULL ||
-		    (error = spmi_read(ch->info, FG_VOLT_CURRENT_COPY, copy, sizeof(copy))) != NULL) {
+		error = spmi_read(ch->soc, FG_SOC_REG, soc, sizeof(soc));
+		if (error != NULL) {
 			return error;
 		}
-		if (soc[0] == soc[1] && memcmp(vi, copy, sizeof(vi)) == 0) {
-			uint16_t v = vi[0] | ((uint16_t)vi[1] << 8);
-			int16_t i = (int16_t)(vi[2] | ((uint16_t)vi[3] << 8));
-
+		if (soc[0] == soc[1]) {
 			sample->soc = (soc[0] * 100 + 127) / 255;
-			sample->voltage_mv = (int)((uint64_t)v * 122070 / 1000000);
-			sample->current_ma = (int)((int64_t)i * 488281 / 1000000);
-			if ((error = spmi_read(ch->rradc, FG_RRADC_TEMP_REG, sample->temperature, 2)) != NULL ||
+			if ((error = pmic_fg_read_vi(ch->info, &sample->voltage_mv, &sample->current_ma)) != NULL ||
+			    (error = spmi_read(ch->rradc, FG_RRADC_TEMP_REG, sample->temperature, 2)) != NULL ||
 			    (error = spmi_read(ch->soc, FG_SOC_RT_REG, &sample->soc_rt, 1)) != NULL ||
 			    (error = spmi_read(ch->charger, SMB5_PHASE_REG, &sample->phase, 1)) != NULL ||
 			    (error = spmi_read(ch->batif, SMB5_BATIF_RT_REG, &sample->batif, 1)) != NULL ||
@@ -566,7 +593,7 @@ pmic_fg_read(const struct pmic_fg_channels *ch, struct pmic_fg_sample *sample)
 			return NULL;
 		}
 	}
-	return "shadow registers disagree";
+	return "SOC shadow registers disagree";
 }
 
 static void
@@ -594,89 +621,126 @@ pmic_fg_thread(void *parameter, __unused wait_result_t result)
 	}
 }
 
-static LCK_GRP_DECLARE(pmic_temperature_group, "hakios-pmic-temperature");
-static LCK_SPIN_DECLARE(pmic_temperature_lock, &pmic_temperature_group);
-static struct {
+static LCK_GRP_DECLARE(pmic_fg_group, "hakios-pmic-fg");
+static LCK_SPIN_DECLARE(pmic_fg_lock, &pmic_fg_group);
+
+struct pmic_fg_value {
 	uint64_t sampled_at;
 	uint32_t poll;
-	int degrees;
-} pmic_temperature;
+	int value;
+};
+static struct pmic_fg_value pmic_temperature, pmic_current;
 
-bool
-hakios_pmic_battery_temperature(int *temperature, uint32_t *poll)
+static bool
+pmic_fg_fresh(const struct pmic_fg_value *cache, int *value, uint32_t *poll)
 {
-	uint64_t sampled_at, age_ns;
-	uint32_t sample_poll;
-	int degrees;
+	struct pmic_fg_value sample;
+	uint64_t age_ns;
 
 	if (fg_mode != 2) {
 		return false;
 	}
-	lck_spin_lock(&pmic_temperature_lock);
-	sampled_at = pmic_temperature.sampled_at;
-	sample_poll = pmic_temperature.poll;
-	degrees = pmic_temperature.degrees;
-	lck_spin_unlock(&pmic_temperature_lock);
-	if (sampled_at == 0) {
+	lck_spin_lock(&pmic_fg_lock);
+	sample = *cache;
+	lck_spin_unlock(&pmic_fg_lock);
+	if (sample.sampled_at == 0) {
 		return false;
 	}
-	absolutetime_to_nanoseconds(mach_continuous_time() - sampled_at, &age_ns);
+	absolutetime_to_nanoseconds(mach_continuous_time() - sample.sampled_at, &age_ns);
 	if (age_ns >= 15ULL * NSEC_PER_SEC) {
 		return false;
 	}
-	*temperature = degrees;
+	*value = sample.value;
 	if (poll != NULL) {
-		*poll = sample_poll;
+		*poll = sample.poll;
 	}
 	return true;
 }
 
-static const char *
-pmic_fg_read_temperature(const struct pmic_fg_channels *ch, int *degrees)
+bool
+hakios_pmic_battery_temperature(int *temperature, uint32_t *poll)
 {
-	uint8_t raw, ready, batif;
+	return pmic_fg_fresh(&pmic_temperature, temperature, poll);
+}
+
+bool
+hakios_pmic_battery_discharging(void)
+{
+	int current;
+
+	/* FG Gen4 reports positive current out of the battery. */
+	return pmic_fg_fresh(&pmic_current, &current, NULL) && current > 0;
+}
+
+static const char *
+pmic_fg_check_battery(const struct pmic_fg_channels *ch)
+{
+	uint8_t ready, batif;
 	const char *error;
 
 	if ((error = spmi_read(ch->soc, FG_SOC_RT_REG, &ready, 1)) != NULL ||
-	    (error = spmi_read(ch->batif, SMB5_BATIF_RT_REG, &batif, 1)) != NULL ||
-	    (error = spmi_read(ch->rradc, FG_RRADC_TEMP_REG, &raw, 1)) != NULL) {
+	    (error = spmi_read(ch->batif, SMB5_BATIF_RT_REG, &batif, 1)) != NULL) {
 		return error;
 	}
-	if (!(ready & FG_SOC_READY) || (batif & SMB5_BATTERY_MISSING)) {
-		return "gauge not ready or battery absent";
-	}
+	return (ready & FG_SOC_READY) && !(batif & SMB5_BATTERY_MISSING) ? NULL : "gauge not ready or battery absent";
+}
 
+static const char *
+pmic_fg_read_temperature(uint32_t channel, int *degrees)
+{
+	uint8_t raw;
+	const char *error = spmi_read(channel, FG_RRADC_TEMP_REG, &raw, 1);
+
+	if (error != NULL) {
+		return error;
+	}
 	/* The Qualcomm FG Gen4 RRADC register reports signed whole degrees C. */
 	*degrees = (int8_t)raw;
 	return *degrees >= -40 && *degrees <= 100 ? NULL : "temperature out of range";
 }
 
 static void
-pmic_fg_temperature_thread(void *parameter, __unused wait_result_t result)
+pmic_fg_cache_value(struct pmic_fg_value *cache, uint32_t poll, int value)
+{
+	struct pmic_fg_value sample = { .sampled_at = mach_continuous_time(), .poll = poll, .value = value };
+
+	lck_spin_lock(&pmic_fg_lock);
+	*cache = sample;
+	lck_spin_unlock(&pmic_fg_lock);
+}
+
+static void
+pmic_fg_guard_thread(void *parameter, __unused wait_result_t result)
 {
 	const struct pmic_fg_channels *channels = parameter;
+	unsigned temp_failures = 0, current_failures = 0;
 
-	for (unsigned poll = 1, failures = 0, consecutive = 0;; poll++) {
-		int degrees;
-		const char *error = pmic_fg_read_temperature(channels, &degrees);
+	for (unsigned poll = 1;; poll++) {
+		int degrees, current;
+		const char *battery_error = pmic_fg_check_battery(channels);
+		const char *temp_error = battery_error;
+		const char *current_error = battery_error;
+		bool report = poll <= 6 || poll % 12 == 0;
 
-		if (error == NULL) {
-			uint64_t sampled_at = mach_continuous_time();
-
-			lck_spin_lock(&pmic_temperature_lock);
-			pmic_temperature.degrees = degrees;
-			pmic_temperature.sampled_at = sampled_at;
-			pmic_temperature.poll = poll;
-			lck_spin_unlock(&pmic_temperature_lock);
-			if (consecutive != 0 || poll <= 3 || poll % 12 == 0) {
-				say("pmic: fg: temperature poll %u: %d C (%u failed)\n", poll, degrees, failures);
+		if (battery_error == NULL) {
+			temp_error = pmic_fg_read_temperature(channels->rradc, &degrees);
+			current_error = pmic_fg_read_vi(channels->info, NULL, &current);
+		}
+		if (temp_error == NULL) {
+			pmic_fg_cache_value(&pmic_temperature, poll, degrees);
+			if (report) {
+				say("pmic: fg: temperature poll %u: %d C (%u failed)\n", poll, degrees, temp_failures);
 			}
-			consecutive = 0;
-		} else {
-			failures++;
-			if (++consecutive == 1 || poll % 12 == 0) {
-				say("pmic: fg: temperature poll %u: %s (%u failed)\n", poll, error, failures);
+		} else if (++temp_failures == 1 || report) {
+			say("pmic: fg: temperature poll %u: %s (%u failed)\n", poll, temp_error, temp_failures);
+		}
+		if (current_error == NULL) {
+			pmic_fg_cache_value(&pmic_current, poll, current);
+			if (report) {
+				say("pmic: fg: current poll %u: %d mA (%u failed)\n", poll, current, current_failures);
 			}
+		} else if (++current_failures == 1 || report) {
+			say("pmic: fg: current poll %u: %s (%u failed)\n", poll, current_error, current_failures);
 		}
 		delay_for_interval(5000, NSEC_PER_MSEC);
 	}
@@ -849,11 +913,11 @@ pmic_run(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	if (fg_mode != 0) {
 		static struct pmic_fg_channels fg_channels;
 		thread_t thread;
-		bool temperature_only = fg_mode == 2;
+		bool guards_only = fg_mode == 2;
 
-		if (!pmic_fg_channels(&fg_channels, temperature_only)) {
+		if (!pmic_fg_channels(&fg_channels, guards_only)) {
 			say("pmic: fg: required PM8150B peripherals unavailable\n");
-		} else if (kernel_thread_start(temperature_only ? pmic_fg_temperature_thread : pmic_fg_thread,
+		} else if (kernel_thread_start(guards_only ? pmic_fg_guard_thread : pmic_fg_thread,
 		    &fg_channels, &thread) == KERN_SUCCESS) {
 			thread_deallocate(thread);
 		} else {

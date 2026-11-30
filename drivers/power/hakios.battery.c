@@ -66,7 +66,8 @@ hakios_battery_guard_state(int *soc, int *present, int *charger, int *charging)
 	*soc = battery_soc_percent;
 	*present = battery_present;
 	*charger = battery_charger_present;
-	*charging = battery_charging;
+	/* A real net discharge overrides the firmware's charging hint. */
+	*charging = battery_charging && !hakios_pmic_battery_discharging();
 }
 
 SYSCTL_DECL(_kern_hakios);              /* the node is drivers/core/hakios.platform.c's: every driver hangs its sysctls there */

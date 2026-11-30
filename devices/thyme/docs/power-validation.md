@@ -2267,7 +2267,8 @@ verified all five P0 regression checks under ordinary DVFS:
 - **Native battery temperature (`pmic_fg=2`)**: With native UFS holding
   the controller for 110 s, the thermal trace used 22 distinct RRADC polls
   at 25–26 °C. The protections use the warmer of the firmware reading
-  and a fresh RRADC sample. State of charge still uses the firmware.
+  and a fresh RRADC sample. A fresh net-discharge sample also clears
+  the guard's charging hint. State of charge still uses the firmware.
 - **SM8250 `qcom,lpm-levels` hardware survey**: Stock thyme devicetree
   (`/sys/firmware/devicetree/base/soc/qcom,lpm-levels`) defines two core
   levels (`wfi`: `qcom,psci-cpu-mode=1`, latency `43 us`; `rail-pc`:
