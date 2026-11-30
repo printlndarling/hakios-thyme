@@ -64,6 +64,7 @@ bool hakios_virtio_blk_dev(__unused dev_t dev) { return false; }
 
 #ifndef HAKIOS_PMIC
 bool hakios_pmic_battery_temperature(__unused int *temperature, __unused uint32_t *poll) { return false; }
+bool hakios_pmic_battery_soc(__unused int *percent) { return false; }
 bool hakios_pmic_battery_discharging(void) { return false; }
 #endif
 

@@ -25,7 +25,7 @@
 | Wi-Fi（QCA6390） | **PASS** | 2.4/5 GHz WPA2、DHCP/TLS、国家码（`CN`）、65 s 锁屏唤醒、AP 踢下线与断电自动重连 |
 | 蓝牙（QCA6390） | **PASS** | 3 Mbaud H4、蓝牙耳机 A2DP 播放、手机配对与 BlueTool 休眠 |
 | 真机调试与 USB | **PARTIAL** | LAN SSH、WinUSB usbmux/Lockdown TLS、AFC 传输与截图已验证（见[调试说明](devices/thyme/docs/debug.md)）；USB 安装与助手识别待通 |
-| 电池与温控 | **PASS** | 电量计、PM8150B 原生温度与净电流、`bq25970`/`fsa4480` 遥测、渐进式 EPSS 调频及启动上限逐档释放、`CPU0` `WFE`（待机 `~40.5 °C`，桌面 `~50.2 °C`） |
+| 电池与温控 | **PASS** | 电量计、PM8150B 原生温度、净电流及低电量保护读数、`bq25970`/`fsa4480` 遥测、渐进式 EPSS 调频及启动上限逐档释放、`CPU0` `WFE`（待机 `~40.5 °C`，桌面 `~50.2 °C`） |
 | 传感器（SLPI） | **PASS** | LSM6DSO、50 Hz `mag_cal` 指南针、前 `TCS3701` + 后 `TSL2540` 光感、气压计、计步与朝向 |
 | CDSP / 红外 / RTC / WDT | **PASS** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗 |
 | NFC 与视频 VPU | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬解待通 |

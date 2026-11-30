@@ -8,8 +8,8 @@
  * goes back to Android, which charges it.
  *
  * What it believes. It asks the battery driver's own numbers (the loader's charger page or, with adsp=1, the audio DSP's battery
- * service) and acts only on a reading that is between 0 and 100 with a battery present and no effective charging. A cable alone is
- * not effective charging: if the charger is attached but the battery is still discharging, the guard treats the run as battery-only.
+ * service), optionally checked against a fresh native SOC sample. It acts only on a reading from 0 to 100 when the battery
+ * is present and is not charging. If an attached charger cannot prevent net discharge, the guard treats the run as battery-only.
  * An unknown charge (-1), no battery, or a battery that is actually taking current is never a reason to stop. It does not read
  * hardware itself.
  *
@@ -37,7 +37,7 @@ extern void hakios_var_save_on_return(void);
 extern void hakios_adreno_stop(void);
 extern void hakios_wifi_stop(void);
 extern void hakios_adsp_stop(void);
-extern void hakios_battery_guard_state(int *soc, int *present, int *charger, int *charging);
+extern const char *hakios_battery_guard_state(int *soc, int *present, int *charger, int *charging);
 
 static int say(const char *format, ...) __printflike(1, 2);
 
@@ -65,14 +65,14 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
 	int soc = -1, present = 0, charger = 0, charging = 0;
 	uint64_t deadline;
-	hakios_battery_guard_state(&soc, &present, &charger, &charging);
+	const char *source = hakios_battery_guard_state(&soc, &present, &charger, &charging);
 	bool effective_charger = charger && charging;
 	bool known = soc >= 0 && soc <= 100 && present && !effective_charger;
 	uint32_t minute = (uint32_t)(++looks * poll_seconds / 300);       /* a line every five minutes, and the first */
 
 	if (minute != last_said_minute || looks == 1) {
 		last_said_minute = minute;
-		say("battguard: charge %d%% (battery %s, charger %s, charging %s); stop at or below %u%%%s\n", soc,
+		say("battguard: charge %d%% (%s, battery %s, charger %s, charging %s); stop at or below %u%%%s\n", soc, source,
 		    present ? "present" : "not reported", charger ? "attached" : "not attached",
 		    charging ? "yes" : "no", stop_percent, known ? "" : " -- not a reading it acts on");
 	}
@@ -82,8 +82,8 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		if (!loader_return_claim_orderly()) {
 			return;
 		}
-		say("\n--- battguard: the charge is %d%%, at or below battery_stop=%u three looks in a row: back to the loader ---\n", soc,
-		    stop_percent);
+		say("\n--- battguard: the charge is %d%% (%s), at or below battery_stop=%u three looks in a row: back to the loader ---\n",
+		    soc, source, stop_percent);
 		hakios_var_save_on_return();
 		hakios_adreno_stop();
 		hakios_wifi_stop();

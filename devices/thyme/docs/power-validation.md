@@ -2268,7 +2268,8 @@ verified all five P0 regression checks under ordinary DVFS:
   the controller for 110 s, the thermal trace used 22 distinct RRADC polls
   at 25–26 °C. The protections use the warmer of the firmware reading
   and a fresh RRADC sample. A fresh net-discharge sample also clears
-  the guard's charging hint. State of charge still uses the firmware.
+  the guard's charging hint. At this stage the guard took its charge
+  estimate from firmware.
 - **SM8250 `qcom,lpm-levels` hardware survey**: Stock thyme devicetree
   (`/sys/firmware/devicetree/base/soc/qcom,lpm-levels`) defines two core
   levels (`wfi`: `qcom,psci-cpu-mode=1`, latency `43 us`; `rail-pc`:
@@ -2280,7 +2281,22 @@ verified all five P0 regression checks under ordinary DVFS:
   requires programming the SoC broadcast timer (`qcom,clstr-tmr-add`)
   and full EL1 context save/restore before enabling rail collapse.
 
+### Native state of charge for the low-battery guard
 
+`pmic_fg=2` samples the FG Gen4 SOC register and its shadow every five
+seconds after checking gauge readiness and battery presence. The guard uses
+the lower of the firmware and fresh native readings. Without a valid
+firmware reading, it also requires a fresh native net-discharge reading.
+The existing 15-second freshness limit applies. The same shadow check is
+used for diagnostic mode. [MiCode FG Gen4 driver](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/alioth-r-oss/drivers/power/supply/qcom/fg-util.c)
 
-
-
+On thyme, `ufs_native=1` recorded 220 native reads with zero errors and
+restored the firmware transfer list. The native SOC was 100%, so the
+battery guard retained the firmware's 99%. The chip rise guard ended the
+run at 58.0 °C during app startup and returned to Android. `logdump` matched
+before and after. See `logs/soak.XDHDcub6/kernel.log` (`2ac9fe1df23a`).
+A 65 s repeat returned on schedule with the same SOC observations and
+matching logdump hashes. See `logs/soak.cq7Fsot6/kernel.log` (`524f1ea8c77b`).
+Host cases verified use of a lower native reading, fallback after expiry,
+and rejection of unequal shadows. A trip driven by the native SOC still
+needs a low-charge hardware run.

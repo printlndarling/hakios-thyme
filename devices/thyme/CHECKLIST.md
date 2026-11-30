@@ -15,7 +15,7 @@ Status legend:
 | Component | Silicon / Device Tree | Priority | Status | Current Notes |
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz), thermal cap and staged startup-cap release |
-| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | UEFI still serves BlockIo, charger and watchdog. Mailbox SEV reduced CPU0 WFE calls by 96.86% in a paired thyme RAM test. XNU SMP takeover pending. |
+| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | UEFI still serves BlockIo fallback, charger polling and kernel return. Mailbox SEV reduced CPU0 WFE calls by 96.86% in a paired thyme RAM test. XNU SMP takeover pending. |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |
 | Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |
@@ -41,7 +41,7 @@ Status legend:
 | NFC Controller | `qcom,nq-nci` (`0x28` QUP1 `gpio4/5`) | P1 | 🚧 | `/dev/hakios-nfc` NCI 2.0 initialization and NFC-A polling start/stop verified with [the RAM scene](docs/ram-boot.md#nfc-a-passive-polling). Physical tag activation, NDEF and CoreNFC remain open. |
 | IR Blaster | `ir-spi@0` (`gpio116`) | P2 | ✅ | `/dev/hakios-ir` 38 kHz NEC TX ready |
 | Under-Display Fingerprint (FOD) | `goodix,fingerprint` | P1 | ❌ | GPIOs surveyed (`10/23/24`); SPI/BiometricKit HAL pending |
-| USB Charging & Fuel Gauge | `PM8150B` + gauge | P0 | ✅ | UEFI battery monitor and guard. [Native FG Gen4 temperature and discharge inputs](docs/power-validation.md#cpu0-uefi-decoupling-and-sm8250-psci_cpu_suspend-lpm-requirements) verified on USB |
+| USB Charging & Fuel Gauge | `PM8150B` + gauge | P0 | ✅ | UEFI battery monitor and guard. [Native FG Gen4 charge, temperature and discharge inputs](docs/power-validation.md#cpu0-uefi-decoupling-and-sm8250-psci_cpu_suspend-lpm-requirements) verified on USB |
 | 33W Wired Fast Charge | `bq25970@0x66` (`QUP15`) + `fsa4480@0x42` | P1 | 🚧 | Live 10 s I2C ADC & USB-C audio switch telemetry; active QC/PD pump control pending |
 | 30W Wireless / 10W Reverse Charge | `idt,p9415@0x3b` / `ln8282@0x55` (`QUP16`) | P1 | ❌ | QUP16 bus probed idle-high; active WLC power/pad bring-up pending |
 | Real-device debug bridge | Wi-Fi / OpenSSH, then USB | P0 | 🚧 | Key-only LAN shell and SFTP verified from native Windows and WSL2. Kernel logs and a deployed arm64 command verified from WSL2. See the [debug checklist](docs/debug.md). |
@@ -56,7 +56,7 @@ Status legend:
 
 | Capability | Priority | Status | Current Notes |
 |---|---|---|---|
-| All 8 CPU Cores Online | P1 | 🚧 | 7 cores in XNU (`bootcpu=7 cpus=7`); `CPU0` services UEFI `BlockIo`/PMIC/WDT in event-stream `WFE` low-power sleep (`logs/soak.joVqkgdf/kernel.log`) |
+| All 8 CPU Cores Online | P1 | 🚧 | 7 cores in XNU (`bootcpu=7 cpus=7`); `CPU0` handles UEFI `BlockIo` fallback, PMIC polling and kernel return in event-stream `WFE` (`logs/soak.joVqkgdf/kernel.log`) |
 | CPU Idle / Deep Sleep | P0 | 🚧 | All 7 XNU cores enter `WFI` (`99.86%` Gold idle residency, `0–27` WFI/s) and `CPU0` enters event-stream `WFE` (`40.5 °C` steady state); EL3 `PSCI_CPU_SUSPEND` rail collapse pending |
 | GPU Dynamic Frequency Scaling | P1 | ✅ | GMU HFI `305 / 400 / 441.6 / 525 / 587 MHz` runtime scaling verified |
 | VPU Hardware Video Decode | P0 | 🚧 | `venus=1` prepares firmware, `venus=2` cycles GCC/MVS0C power, `venus=3` verifies the reversible MVS0C XO clock path, and `venus=4` also verifies the AXI0 gate. `venus=5` surveyed the non-secure DMA stream on thyme. PAS execution, an owned SMMU mapping and HFI decode remain pending. |

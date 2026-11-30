@@ -41,7 +41,7 @@
  *   pmic_list=0       only the clock, not the inventory of every block
  *   pmic_charger=1    also dump the charger block's registers (slave 2, 0x1000..0x10ff), read only;
  *                     works without pmic=1
- *   pmic_fg=1        log PM8150B gauge and charger state. 2 feeds fresh temperature and net current to the guards
+ *   pmic_fg=1        log PM8150B gauge and charger state. 2 feeds fresh temperature, net current and SOC to the guards
  *   pmic_charge=1     the same dump, and then set the USB input current limit from the APSD result
  *                     as the vendor driver does (SDP 500 mA, CDP 1.5 A, DCP 1.6 A), and when it
  *                     writes, pet the watchdog once; no float voltage, no fast-charge current
@@ -569,31 +569,40 @@ pmic_fg_read_vi(uint32_t info, int *voltage_mv, int *current_ma)
 }
 
 static const char *
-pmic_fg_read(const struct pmic_fg_channels *ch, struct pmic_fg_sample *sample)
+pmic_fg_read_soc(uint32_t channel, int *percent)
 {
 	uint8_t soc[2];
-	const char *error;
 
 	for (unsigned attempt = 0; attempt < 3; attempt++) {
-		error = spmi_read(ch->soc, FG_SOC_REG, soc, sizeof(soc));
+		const char *error = spmi_read(channel, FG_SOC_REG, soc, sizeof(soc));
+
 		if (error != NULL) {
 			return error;
 		}
 		if (soc[0] == soc[1]) {
-			sample->soc = (soc[0] * 100 + 127) / 255;
-			if ((error = pmic_fg_read_vi(ch->info, &sample->voltage_mv, &sample->current_ma)) != NULL ||
-			    (error = spmi_read(ch->rradc, FG_RRADC_TEMP_REG, sample->temperature, 2)) != NULL ||
-			    (error = spmi_read(ch->soc, FG_SOC_RT_REG, &sample->soc_rt, 1)) != NULL ||
-			    (error = spmi_read(ch->charger, SMB5_PHASE_REG, &sample->phase, 1)) != NULL ||
-			    (error = spmi_read(ch->batif, SMB5_BATIF_RT_REG, &sample->batif, 1)) != NULL ||
-			    (error = spmi_read(ch->usbin, SMB5_USBIN_RT_REG, &sample->usbin, 1)) != NULL ||
-			    (error = spmi_read(ch->dcin, SMB5_DCIN_RT_REG, &sample->dcin, 1)) != NULL) {
-				return error;
-			}
+			*percent = (soc[0] * 100 + 127) / 255;
 			return NULL;
 		}
 	}
 	return "SOC shadow registers disagree";
+}
+
+static const char *
+pmic_fg_read(const struct pmic_fg_channels *ch, struct pmic_fg_sample *sample)
+{
+	const char *error;
+
+	if ((error = pmic_fg_read_soc(ch->soc, &sample->soc)) != NULL ||
+	    (error = pmic_fg_read_vi(ch->info, &sample->voltage_mv, &sample->current_ma)) != NULL ||
+	    (error = spmi_read(ch->rradc, FG_RRADC_TEMP_REG, sample->temperature, 2)) != NULL ||
+	    (error = spmi_read(ch->soc, FG_SOC_RT_REG, &sample->soc_rt, 1)) != NULL ||
+	    (error = spmi_read(ch->charger, SMB5_PHASE_REG, &sample->phase, 1)) != NULL ||
+	    (error = spmi_read(ch->batif, SMB5_BATIF_RT_REG, &sample->batif, 1)) != NULL ||
+	    (error = spmi_read(ch->usbin, SMB5_USBIN_RT_REG, &sample->usbin, 1)) != NULL ||
+	    (error = spmi_read(ch->dcin, SMB5_DCIN_RT_REG, &sample->dcin, 1)) != NULL) {
+		return error;
+	}
+	return NULL;
 }
 
 static void
@@ -629,7 +638,7 @@ struct pmic_fg_value {
 	uint32_t poll;
 	int value;
 };
-static struct pmic_fg_value pmic_temperature, pmic_current;
+static struct pmic_fg_value pmic_temperature, pmic_current, pmic_soc;
 
 static bool
 pmic_fg_fresh(const struct pmic_fg_value *cache, int *value, uint32_t *poll)
@@ -670,6 +679,12 @@ hakios_pmic_battery_discharging(void)
 
 	/* FG Gen4 reports positive current out of the battery. */
 	return pmic_fg_fresh(&pmic_current, &current, NULL) && current > 0;
+}
+
+bool
+hakios_pmic_battery_soc(int *percent)
+{
+	return pmic_fg_fresh(&pmic_soc, percent, NULL);
 }
 
 static const char *
@@ -713,18 +728,20 @@ static void
 pmic_fg_guard_thread(void *parameter, __unused wait_result_t result)
 {
 	const struct pmic_fg_channels *channels = parameter;
-	unsigned temp_failures = 0, current_failures = 0;
+	unsigned temp_failures = 0, current_failures = 0, soc_failures = 0;
 
 	for (unsigned poll = 1;; poll++) {
-		int degrees, current;
+		int degrees, current, soc;
 		const char *battery_error = pmic_fg_check_battery(channels);
 		const char *temp_error = battery_error;
 		const char *current_error = battery_error;
+		const char *soc_error = battery_error;
 		bool report = poll <= 6 || poll % 12 == 0;
 
 		if (battery_error == NULL) {
 			temp_error = pmic_fg_read_temperature(channels->rradc, &degrees);
 			current_error = pmic_fg_read_vi(channels->info, NULL, &current);
+			soc_error = pmic_fg_read_soc(channels->soc, &soc);
 		}
 		if (temp_error == NULL) {
 			pmic_fg_cache_value(&pmic_temperature, poll, degrees);
@@ -741,6 +758,14 @@ pmic_fg_guard_thread(void *parameter, __unused wait_result_t result)
 			}
 		} else if (++current_failures == 1 || report) {
 			say("pmic: fg: current poll %u: %s (%u failed)\n", poll, current_error, current_failures);
+		}
+		if (soc_error == NULL) {
+			pmic_fg_cache_value(&pmic_soc, poll, soc);
+			if (report) {
+				say("pmic: fg: SOC poll %u: %d%% (%u failed)\n", poll, soc, soc_failures);
+			}
+		} else if (++soc_failures == 1 || report) {
+			say("pmic: fg: SOC poll %u: %s (%u failed)\n", poll, soc_error, soc_failures);
 		}
 		delay_for_interval(5000, NSEC_PER_MSEC);
 	}

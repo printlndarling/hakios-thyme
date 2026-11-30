@@ -9586,3 +9586,10 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - XNU advertises mailbox SEV support so the loader can extend its
   timer fallback. Two 110 s thyme boots measured 1,638,528 vs. 51,531
   CPU0 WFE calls. Both returned to Android with logdump unchanged.
+
+### Native PM8150B charge input
+
+- The low-battery guard can use a fresh native FG Gen4 SOC reading with
+  pmic_fg=2. Thyme measured 100% natively and kept the lower firmware
+  reading of 99%. A 65 s timed run returned to Android with logdump
+  unchanged. Host checks covered the lower native reading and expiry.

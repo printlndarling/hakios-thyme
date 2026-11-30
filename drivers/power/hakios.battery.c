@@ -1,11 +1,10 @@
 /*
- * Battery monitor for Xiaomi redwood (POCO X5 Pro).
+ * Battery monitor for Xiaomi redwood and thyme.
  *
- * The phone selects PM7325B and qcom,battery-charger over PMIC GLINK/ADSP, not
- * the local PM7250B/QG layout.  The resident UEFI contains the matching
+ * Redwood selects PM7325B and qcom,battery-charger over PMIC GLINK/ADSP.  The resident UEFI contains the matching
  * Qualcomm charger drivers.  xnuloader owns that firmware context on core 0,
- * polls it, and publishes a read-only cache; XNU only consumes that cache.
- * Charger limits and JEITA protection therefore remain firmware-owned.
+ * polls it, and publishes a read-only cache. Thyme can add native PM8150B
+ * gauge samples to its guards. Charger limits and JEITA remain firmware-owned.
  */
 #include <kern/clock.h>
 #include <kern/thread.h>
@@ -60,14 +59,30 @@ hakios_battery_temperature(void)
 	return firmware;
 }
 
-void
+const char *
 hakios_battery_guard_state(int *soc, int *present, int *charger, int *charging)
 {
+	int native_soc;
+	bool discharging = hakios_pmic_battery_discharging();
+
 	*soc = battery_soc_percent;
 	*present = battery_present;
 	*charger = battery_charger_present;
 	/* A real net discharge overrides the firmware's charging hint. */
-	*charging = battery_charging && !hakios_pmic_battery_discharging();
+	*charging = battery_charging && !discharging;
+	/* A fresh gauge read may lower the charge used by the guard. With no
+	 * existing battery status, require native discharge before acting. */
+	bool known = *present && *soc >= 0 && *soc <= 100;
+	if ((known || discharging) && hakios_pmic_battery_soc(&native_soc) &&
+	    (!known || native_soc <= *soc)) {
+		*soc = native_soc;
+		*present = 1;
+		return "pmic-fg";
+	}
+	if (!known) {
+		return "unknown";
+	}
+	return battery_source_dsp ? "dsp" : "uefi";
 }
 
 SYSCTL_DECL(_kern_hakios);              /* the node is drivers/core/hakios.platform.c's: every driver hangs its sysctls there */

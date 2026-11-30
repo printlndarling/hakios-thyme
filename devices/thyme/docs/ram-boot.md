@@ -94,9 +94,10 @@ per-core busy-counter logs. `SOAK_THERMAL_STOP_C` can lower the existing
 thermal guard for that run. Use short guarded intervals and see the
 [matched-condition power procedure](power-validation.md). Set
 `SOAK_PMIC_FG=1` to log read-only PM8150B gauge and charger samples.
-`SOAK_PMIC_FG=2` adds five-second temperature and net-current samples
-to the guards. For 15 seconds each reading can raise the guarded
-temperature or clear the charging hint during net discharge.
+`SOAK_PMIC_FG=2` feeds five-second temperature, net-current and charge
+samples to the guards. For 15 seconds a fresh sample can raise the guarded
+temperature, clear a charging hint during net discharge, or lower the
+charge used by the low-battery guard.
 
 Set `SOAK_TOUCH_TRACE=0` for a quiet startup or idle measurement.
 This turns off the touch-latency instrumentation, including
