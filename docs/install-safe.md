@@ -28,7 +28,7 @@ A phone is bricked by writing the wrong thing to the chain it starts from, or by
 | 0 | **Preflight.** Two slots? Which one is Android on? Is the bootloader really unlocked? Battery over 60% and the cable good? `darwin` already there? | nothing; reads | `make doctor` does most of it. The charge itself is still a person's check; a run that nobody watches ends at `battery_stop` (verified on hardware 2026-11-11, `logs/134145-run.log`; see "The phone that went quiet") |
 | 1 | **Backup.** The boot-related partitions of both slots, `vbmeta*`, `persist`, `modemst1/2`, `fsg`, the partition tables, and with `--with-bootchain` the chain. Each copy is proven by three SHA-256s (the phone's before, the host's, the phone's after) | nothing; reads, as root | **written and tested** against a stand-in adb: `tools/backup-partitions.py` (`tools/backup-partitions-test.py`). A local thyme backup dated 2026-11-03 was rechecked offline on 2026-11-27: 40 partition files and 12 GPT records for six UFS logical units matched the manifest. All 12 GPT ranges also matched a read-only comparison against the connected thyme |
 | 2 | **Carve `darwin`** off the end of Android's userdata | An authorized resize moves F2FS data and changes both GPT copies. An independently recoverable Android user-data backup is required. | Host planner tested. The non-wipe path requires a matching F2FS readback before generating either GPT file. The attached thyme currently has no `darwin`. |
-| 3 | **Provision the system and data in `darwin`** | Writes to the approved `darwin` partition, followed by readback. | APFS and HFSX writers tested offline. QEMU verified HFSX data, metadata and SQLite WAL recovery. Phone provisioning pending. |
+| 3 | **Provision the system and data in `darwin`** | Writes to the approved `darwin` partition, followed by readback. | APFS and HFSX writers tested offline. QEMU verified HFSX data, metadata and SQLite WAL recovery after a forced VM stop. Phone provisioning pending. |
 | 4 | **Boot from the phone's storage, still from RAM.** `fastboot boot` the loader, and the kernel mounts its root from `darwin` (`root_apfs=`) instead of from an image uploaded to RAM | `fastboot boot` writes nothing; `ufs_write` stays 0 | QEMU mounted the root and both cryptexes from a read-only virtio disk and started SpringBoard. Thyme UFS and the physical boot arguments still need the stage 3 readback and three consecutive boots before stage 5. |
 | 5 | **The boot image into the inactive slot**, `fastboot set_active` to it, once | writes the inactive slot's `boot` (and what its recipe needs); the active slot is not touched | **not done, not tried**; whether Project Silicium's boot manager behaves from a boot slot, and what `vbmeta` says to a modified boot image, are unknown |
 | 6 | **A way back**, tested before it is needed: `fastboot set_active a` (or b) from the bootloader, and `userdata-carve.py --restore DIR` to remove `darwin` and restore `userdata`'s GPT | writes the slot flag / restores GPT | slot switch is standard fastboot; `userdata-carve.py --restore` is verified in `userdata-carve-test.py` |
@@ -141,6 +141,9 @@ provisioning gate.
 The second boot checks file contents, ownership, permissions, an
 extended attribute and exact database/WAL bytes before writing again.
 The host reads the volume with `7z` and verifies SQLite recovery.
+Add `HFS_TEST_CRASH_AFTER_SYNC=1` on boot 1 to kill QEMU after the
+guest completes `F_FULLFSYNC`. Boot 2 replays the journal and checks
+the same image.
 
 ```sh
 D=$(mktemp -d)

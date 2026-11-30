@@ -5,9 +5,10 @@
  * A static program with no libc, run as process 1 from a tiny APFS root that has /dev, /mnt and this as
  * /sbin/launchd (qemu/run-hfs-test.sh). It mounts the volume, reads its size, writes a megabyte, reads it back,
  * renames, counts its own boots in a file on the volume, unmounts, mounts again and checks everything is still
- * there. HFS_TEST_ORDERLY_RETURN mounts /private/var, leaves writes buffered,
- * and checks the previous boot's data and metadata without a user-space fsync.
+ * there. HFS_TEST_PERSISTENCE mounts /private/var and checks the previous boot.
+ * It leaves writes buffered for the timer or uses F_FULLFSYNC before a hard stop.
  */
+#include <fcntl.h>
 #include <sys/stat.h>
 
 typedef unsigned long u64;
@@ -32,16 +33,15 @@ sys6(long num, long a, long b, long c, long d, long e, long f)
 #define sys3(n, a, b, c) sys6(n, (long)(a), (long)(b), (long)(c), 0, 0, 0)
 
 enum { SYS_exit = 1, SYS_read = 3, SYS_write = 4, SYS_open = 5, SYS_close = 6, SYS_unlink = 10,
-       SYS_select = 93, SYS_fsync = 95,
+       SYS_fcntl = 92, SYS_select = 93, SYS_fsync = 95,
        SYS_fchown = 123, SYS_fchmod = 124, SYS_rename = 128, SYS_mkdir = 136, SYS_unmount = 159, SYS_mount = 167,
        SYS_fgetxattr = 235, SYS_fsetxattr = 237, SYS_fstat64 = 339, SYS_statfs64 = 345 };
-#define O_RDONLY 0
-#define O_RDWR   2
-#define O_CREAT  0x200
-#define O_TRUNC  0x400
 
-#ifndef HFS_TEST_ORDERLY_RETURN
-#define HFS_TEST_ORDERLY_RETURN 0
+#ifndef HFS_TEST_PERSISTENCE
+#define HFS_TEST_PERSISTENCE 0
+#endif
+#ifndef HFS_TEST_CRASH_AFTER_SYNC
+#define HFS_TEST_CRASH_AFTER_SYNC 0
 #endif
 #ifndef HFS_TEST_EXPECT_BOOT
 #define HFS_TEST_EXPECT_BOOT 0
@@ -49,7 +49,7 @@ enum { SYS_exit = 1, SYS_read = 3, SYS_write = 4, SYS_open = 5, SYS_close = 6, S
 #ifndef HFS_TEST_SQLITE
 #define HFS_TEST_SQLITE 0
 #endif
-#if HFS_TEST_ORDERLY_RETURN
+#if HFS_TEST_PERSISTENCE
 #define HFS_MOUNTPOINT "/private/var"
 #else
 #define HFS_MOUNTPOINT "/mnt"
@@ -200,6 +200,16 @@ check_metadata(const char *path, long boot)
 }
 
 static void
+full_fsync(long fd, const char *what)
+{
+	long r = sys3(SYS_fcntl, fd, F_FULLFSYNC, 0);
+
+	if (r < 0) {
+		fail(what, r);
+	}
+}
+
+static void
 sqlite_fixture(const char *source, const char *target, int verify)
 {
 	long count = read_all(source, buf, sizeof(buf)), r;
@@ -221,7 +231,10 @@ sqlite_fixture(const char *source, const char *target, int verify)
 	if ((r = sys3(SYS_write, fd, buf, count)) != count) {
 		fail("write SQLite file", r);
 	}
-	/* Keep the file open with the other dirty writes until the timer. */
+	if (HFS_TEST_CRASH_AFTER_SYNC) {
+		full_fsync(fd, "F_FULLFSYNC SQLite file");
+	}
+	/* Keep the file open until the timer or the hard stop. */
 }
 
 static void
@@ -270,7 +283,7 @@ _start(void)
 	if (HFS_TEST_EXPECT_BOOT && boots != HFS_TEST_EXPECT_BOOT - 1) {
 		fail("unexpected previous boot number", boots);
 	}
-	if (HFS_TEST_ORDERLY_RETURN && boots > 0) {
+	if (HFS_TEST_PERSISTENCE && boots > 0) {
 		fill(buf, (u32)boots);
 		r = read_all(HFS_MOUNTPOINT "/d/g", back, sizeof(back));
 		if (r != (long)sizeof(back) || !same(buf, back, sizeof(buf))) {
@@ -287,10 +300,11 @@ _start(void)
 	boots++;
 	if ((fd = sys3(SYS_open, HFS_MOUNTPOINT "/boots", O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0 ||
 	    sys3(SYS_write, fd, &boots, sizeof(boots)) != sizeof(boots) ||
-	    (!HFS_TEST_ORDERLY_RETURN && sys3(SYS_fsync, fd, 0, 0) < 0)) {
+	    (!HFS_TEST_PERSISTENCE && sys3(SYS_fsync, fd, 0, 0) < 0)) {
 		fail("write boot counter", fd);
 	}
-	if (!HFS_TEST_ORDERLY_RETURN) {
+	long boot_fd = fd;
+	if (!HFS_TEST_PERSISTENCE) {
 		sys3(SYS_close, fd, 0, 0);
 	}
 	say("hfs_test: this volume's boot number ");
@@ -299,19 +313,25 @@ _start(void)
 
 	sys3(SYS_mkdir, HFS_MOUNTPOINT "/d", 0755, 0);
 	fill(buf, (u32)boots);
-	const char *file = HFS_TEST_ORDERLY_RETURN ? HFS_MOUNTPOINT "/d/g" : HFS_MOUNTPOINT "/d/f";
+	const char *file = HFS_TEST_PERSISTENCE ? HFS_MOUNTPOINT "/d/g" : HFS_MOUNTPOINT "/d/f";
 	if ((fd = sys3(SYS_open, file, O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0) {
 		fail("create test file", fd);
 	}
 	if ((r = sys3(SYS_write, fd, buf, sizeof(buf))) != (long)sizeof(buf)) {
 		fail("write 1 MB", r);
 	}
-	if (HFS_TEST_ORDERLY_RETURN) {
+	if (HFS_TEST_PERSISTENCE) {
 		set_metadata(fd, boots);
 		if (HFS_TEST_SQLITE) {
 			sqlite_files(0);
 		}
-		say("hfs_test: buffered writes complete; waiting for loader return\n");
+		if (HFS_TEST_CRASH_AFTER_SYNC) {
+			full_fsync(fd, "F_FULLFSYNC data file");
+			full_fsync(boot_fd, "F_FULLFSYNC boot counter");
+			say("hfs_test: F_FULLFSYNC completed; waiting for hard stop\n");
+		} else {
+			say("hfs_test: buffered writes complete; waiting for loader return\n");
+		}
 		for (;;) {
 			struct { long sec; int usec; } timeout = { 1, 0 };
 			sys6(SYS_select, 0, 0, 0, 0, (long)&timeout, 0);

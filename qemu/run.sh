@@ -7,6 +7,7 @@
 #                           its boot-arg cpus=N says (CMDLINE="cpus=4" for run-darwin.sh), one without it
 #      QEMU_ESP=1           no loader device: the payload is the file \EFI\hakios\payload.bin on the ESP, which the loader
 #                           reads itself (UEFI-native boot; what a boot menu or a USB stick does)
+#      QEMU_STOP_AFTER_SERIAL  SIGKILL QEMU after this serial message (test only)
 #      QEMU_EFI, QEMU_VARS  the UEFI firmware for aarch64 guests (found by itself where Arch's edk2-aarch64
 #                           puts it, or Debian/Ubuntu's /usr/share/AAVMF/AAVMF_CODE.fd and AAVMF_VARS.fd)
 cd "$(dirname "$0")"
@@ -34,7 +35,11 @@ if [ -n "${QEMU_ESP:-}" ]; then
 	mkdir -p esp/EFI/hakios && cp payload.bin esp/EFI/hakios/payload.bin
 	PAYLOAD_DEVICE=()
 fi
-timeout "$T" qemu-system-aarch64 -M virt,gic-version=3 -cpu cortex-a76 -smp ${QEMU_SMP:-1} -m ${QEMU_MEM:-6G} \
+runner=(timeout "$T")
+if [ -n "${QEMU_STOP_AFTER_SERIAL:-}" ]; then
+	runner=(python3 ./hard-stop-on-serial.py "$T" "$QEMU_STOP_AFTER_SERIAL")
+fi
+"${runner[@]}" qemu-system-aarch64 -M virt,gic-version=3 -cpu cortex-a76 -smp ${QEMU_SMP:-1} -m ${QEMU_MEM:-6G} \
   -accel tcg,tb-size=${QEMU_TB_MB:-384} \
   -drive if=pflash,format=raw,readonly=on,file="$EFI" \
   -drive if=pflash,format=raw,file=vars.fd \

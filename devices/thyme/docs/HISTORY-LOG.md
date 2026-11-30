@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## HFSX recovery after a forced VM stop (2026-11-30)
+
+QEMU received SIGKILL after the guest completed `F_FULLFSYNC`.
+The next boot replayed the HFSX journal and matched the bytes and
+metadata. SQLite recovered the committed row and ignored the
+uncommitted row. Read-only fsck passed. Evidence:
+`out/thyme-boot/hfs-hard-stop.q0S0KrID/`.
+
 ## HFSX metadata and SQLite WAL recovery in QEMU (2026-11-30)
 
 Two boots of the same image verified journal replay, file contents,
