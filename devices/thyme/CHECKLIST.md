@@ -92,7 +92,7 @@ Status legend:
 | Layer | Status | Scope & Notes |
 |---|---|---|
 | Security & Privacy | 🚧 | TCC permission prompts work; Keychain persistence, passcode/FOD BiometricKit pending |
-| Install, Storage & Dual-Boot | 🚧 | RAM boot and archive restore verified on thyme. QEMU verified RAMFS xattrs, interrupted exports and two-slot archive recovery. QEMU flash-root passed. HFSX metadata and SQLite recovered after a forced VM stop. Device installation and dual-boot pending. See [install status](../../docs/install-safe.md). |
+| Install, Storage & Dual-Boot | 🚧 | RAM boot, large xattr restore and archive export CRC verified on thyme. QEMU verified interrupted exports and two-slot recovery. QEMU flash-root passed. HFSX metadata and SQLite recovered after a forced VM stop. Device installation and dual-boot pending. See [install status](../../docs/install-safe.md). |
 | Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; deep-sleep alarm/notifications pending |
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
 | System Interaction | 🚧 | zh-Hans UI, PingFang, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |

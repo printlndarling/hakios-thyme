@@ -37,7 +37,7 @@
 
 统一代码仓库（共享内核、驱动、框架与 `init`/`var_store`）长期维护两种正式模式：
 
-- **RAM 临时启动版（RAM Edition）**：电脑辅助 USB 启动，默认零分区修改、重启回 Android，支持可选电脑端 `/private/var` 归档保存与恢复（`var_store=1`，含扩展属性）。新归档同步完成后才替换旧文件。
+- **RAM 临时启动版（RAM Edition）**：电脑辅助 USB 启动，默认零分区修改、重启回 Android，支持可选电脑端 `/private/var` 归档保存与恢复（`var_store=1`，含扩展属性）。真机已验证大扩展属性恢复和新归档的校验。
 - **UFS 持久化安装版（Installed Edition，开发中）**：目标是在独立 `darwin` 分区上持久化数据、免电脑启动并与 Android 共存。见[安装进度](docs/install-safe.md)。
 
 ## 快速启动

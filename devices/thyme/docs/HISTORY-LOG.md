@@ -1,5 +1,14 @@
 ## Chronological Verification Logs & Evidence
 
+## RAM archive on Mi 10S (2026-11-30)
+
+Two RAM boots restored a v1 archive and verified a 768 KiB xattr,
+a symlink xattr, file bytes, owner and mode. The RAM export replaced
+the placeholder inode and passed both CRCs (13,059 entries).
+The first boot returned at the 58.8 °C rise guard. The 55 s timer
+returned the second boot. Android booted and `logdump` matched both times.
+Evidence: `logs/soak.Gm2xKjJq/kernel.log` and `logs/soak.lXZKniiR/kernel.log`.
+
 ## Two-slot archive fallback (2026-11-30)
 
 The writer checks the recovery slot's body and CRC before replacing a

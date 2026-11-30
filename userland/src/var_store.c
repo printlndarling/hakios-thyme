@@ -1009,9 +1009,11 @@ save(void)
 		    "(%llu seconds ago)\n", (unsigned long long)changed_entries,
 		    (unsigned long long)changed_bytes, (unsigned long long)(h.seconds - last_saved_at));
 	}
-	printf("var_store: %llu blocks into the flash, %llu left alone (they held this already)%s\n",
-	    (unsigned long long)written_blocks, (unsigned long long)skipped_blocks,
-	    unsorted_dirs ? " (a directory was too big to put in order)" : "");
+	if (!file_mode) {
+		printf("var_store: %llu blocks into the flash, %llu left alone (they held this already)%s\n",
+		    (unsigned long long)written_blocks, (unsigned long long)skipped_blocks,
+		    unsorted_dirs ? " (a directory was too big to put in order)" : "");
+	}
 	return 1;
 }
 
@@ -1115,6 +1117,9 @@ save_file(const char *target)
 	int result = close(fd);
 	fd = -1;
 	if (ok && result == 0 && rename(staged, target) == 0) {
+		printf("var_store: archive file saved (%llu data blocks)%s\n",
+		    (unsigned long long)written_blocks,
+		    unsorted_dirs ? " (a directory was too big to put in order)" : "");
 		return 1;
 	}
 	printf("var_store: %s: could not publish the archive\n", target);
