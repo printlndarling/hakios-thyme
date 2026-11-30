@@ -31,10 +31,9 @@
  * slot being written is never the one holding the newest good archive, and a header is written
  * last and over a zeroed one -- so the worst an interrupted or doubled save can do is lose itself.
  *
- * Two slots, written in turn: the one not holding the newest good archive is the one written, its
- * header first zeroed, the archive next, the header last. So a save that does not finish -- the
- * phone reset in the middle of it -- loses nothing: the other slot still holds the archive from
- * before, and `load` takes the newest slot whose header and contents both check out.
+ * Two slots, written in turn: verify the last recoverable archive before choosing the other slot.
+ * The writer clears the chosen slot's header and publishes it last. An interrupted save
+ * leaves the recovery slot intact. `load` checks both the header and the body.
  *
  * `load` reads the archive twice: once to see that its checksum is the one in the header, and only
  * then to make files. A store that was torn or is half a different archive therefore leaves
@@ -236,6 +235,7 @@ static uint64_t stream_left;            /* bytes of the archive still to come (l
 static off_t stream_limit;              /* the end of the slot: nothing is read or written past it */
 static uint32_t stream_crc;
 static uint64_t entries;
+static int archive_read_error;
 
 static off_t
 slot_at(int slot)
@@ -276,6 +276,7 @@ device_read(off_t where, void *data, uint64_t n)
 				memset(p, 0, (size_t)n);
 				return 1;
 			}
+			archive_read_error = 1;
 			printf("var_store: reading %llu bytes at %lld: %s\n", (unsigned long long)n,
 			    (long long)where, got == 0 ? "unexpected EOF" : strerror(errno));
 			return 0;
@@ -471,6 +472,58 @@ newest(struct head *out_head)
 		}
 	}
 	return best;
+}
+
+static int pass(const struct head *h, int make);
+
+/*
+ * A valid header can describe a damaged body. Verify the recovery copy
+ * before invalidating either slot. I/O errors leave both slots alone.
+ */
+static int
+select_save_slot(int *slot, int *preserved_slot, struct head *preserved, uint64_t *generation)
+{
+	struct head candidate;
+	int newest_slot;
+
+	*slot = 0;
+	*preserved_slot = -1;
+	*generation = 1;
+	if (file_mode) {
+		return 1;
+	}
+
+	archive_read_error = 0;
+	newest_slot = newest(&candidate);
+	if (archive_read_error) {
+		return 0;
+	}
+	if (newest_slot < 0) {
+		return 1;
+	}
+	if (candidate.generation == UINT64_MAX) {
+		printf("var_store: archive generation counter is exhausted\n");
+		return 0;
+	}
+	*generation = candidate.generation + 1;
+
+	int alternate = (newest_slot + 1) % SLOTS;
+	if (pass(&candidate, 0)) {
+		*slot = alternate;
+		*preserved_slot = newest_slot;
+		*preserved = candidate;
+		return 1;
+	}
+	if (archive_read_error) {
+		return 0;
+	}
+
+	*slot = newest_slot;
+	if (read_head(alternate, &candidate) && pass(&candidate, 0)) {
+		*preserved_slot = alternate;
+		*preserved = candidate;
+	}
+	return !archive_read_error;
 }
 
 /* ---- packing ---- */
@@ -895,11 +948,13 @@ save(void)
 {
 	struct head old, h;
 	int slot, best;
+	uint64_t generation;
 	static uint8_t block[BLOCK];
 
-	memset(&old, 0, sizeof(old));
-	best = file_mode ? -1 : newest(&old);
-	slot = best < 0 ? 0 : (best + 1) % SLOTS;
+	if (!select_save_slot(&slot, &best, &old, &generation)) {
+		printf("var_store: cannot choose a save slot; neither slot was changed\n");
+		return 0;
+	}
 	printf("var_store: saving into slot %d (slot %d holds generation %llu)\n", slot, best,
 	    best < 0 ? 0ULL : (unsigned long long)old.generation);
 
@@ -925,7 +980,7 @@ save(void)
 	memcpy(h.magic, HEAD_MAGIC, sizeof(h.magic));
 	h.version = HEAD_VERSION;
 	h.slot = (uint32_t)slot;
-	h.generation = (best < 0 ? 0 : old.generation) + 1;
+	h.generation = generation;
 	h.bytes = stream_bytes;
 	h.entries = entries;
 	{
@@ -1228,8 +1283,10 @@ unpack_one(int make)
 		}
 		return 0;
 	}
-	/* the contents */
-	if (e.kind == ENT_FILE) {
+	/* the validation pass can checksum file data directly from the input stream */
+	if (e.kind == ENT_FILE && !make) {
+		ok = in_skip(e.size);
+	} else if (e.kind == ENT_FILE) {
 		static uint8_t piece[256 * 1024];
 		uint64_t left = e.size, in_file = 0;
 

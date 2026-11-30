@@ -24,4 +24,5 @@ QEMU_STOP_AFTER_SERIAL="$marker" qemu/run.sh 35 > "$W/serial.log" || status=$?
 grep -aE 'var_store(_test)?:' "$W/serial.log" || tail -30 "$W/serial.log"
 [ "$status" = 0 ] && grep -aqF "$marker" "$W/serial.log" &&
     grep -aqF "could not restore attribute com.hakios.directory" "$W/serial.log" &&
-    grep -aqF "interrupted save preserved the previous archive" "$W/serial.log"
+    grep -aqF "interrupted save preserved the previous archive" "$W/serial.log" &&
+    grep -aqF "preserved the last valid slot through corruption, interruption and a read error" "$W/serial.log"

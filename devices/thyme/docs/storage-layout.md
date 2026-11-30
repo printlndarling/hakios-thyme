@@ -70,7 +70,9 @@ header locations before allowing a raw archive save or erase. Finding a
 header or failing to read it refuses the write claim. When init mounts
 persistent HFS+, it skips restoring a raw archive over that filesystem.
 
-The media checks and archive recovery fixtures passed on the host. The
+The writer verifies the newest recoverable archive before replacing a
+slot. A read error during slot selection stops the save. The media and
+archive recovery tests passed in QEMU and on the host. The
 attached thyme has no `darwin`; a physical save, reboot and restore
 remain pending. See the [installation verification record](../../../docs/install-safe.md).
 

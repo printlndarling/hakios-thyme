@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## Two-slot archive fallback (2026-11-30)
+
+The writer checks the recovery slot's body and CRC before replacing a
+slot. QEMU verified that a corrupt newer body, an interrupted repair
+and a read error all preserved the last recoverable generation.
+The same test failed with header-only selection.
+Evidence: `out/thyme-boot/var-store-dual.qphI815T/`.
+
 ## Interrupted RAM archive export (2026-11-30)
 
 A 64 KiB file limit interrupted `var_store save FILE` with SIGXFSZ.

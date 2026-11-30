@@ -1,6 +1,11 @@
 /* QEMU process 1 for the RAMFS archive round trip. */
 #include "mini.h"
 
+/* Exercise the production slot writer against sparse RAMFS files. */
+#define main var_store_command
+#include "var_store.c"
+#undef main
+
 static const char archive[] = "/archive/data.store";
 static uint8_t expected[768 * 1024], actual[768 * 1024];
 
@@ -113,6 +118,81 @@ attrs(int restoring)
 	}
 }
 
+static struct head
+expect_slot(int slot, uint64_t generation)
+{
+	struct head h;
+
+	require(read_head(slot, &h) && h.generation == generation && pass(&h, 0),
+	    "expected valid archive generation");
+	return h;
+}
+
+static void
+damage_slot(int slot, uint64_t generation)
+{
+	struct head h = expect_slot(slot, generation);
+	off_t offset = slot_at(slot) + BLOCK + (off_t)h.bytes - 1;
+	uint8_t byte;
+
+	require(pread(fd, &byte, 1, offset) == 1, "read last archive byte");
+	byte ^= 0x80;
+	require(pwrite(fd, &byte, 1, offset) == 1 &&
+	    read_head(slot, &h) && h.generation == generation && !pass(&h, 0),
+	    "damage body while preserving its valid header");
+}
+
+static void
+two_slot_recovery(void)
+{
+	uint64_t limit = (uint64_t)slot_at(0) + BLOCK;
+	int status;
+
+	crc_init();
+	fd = open("/archive/two-slot.store", O_CREAT | O_EXCL | O_RDWR, 0600);
+	require(fd >= 0 && ftruncate(fd, slot_at(SLOTS - 1) + SLOT_BYTES) == 0, "create sparse two-slot store");
+	buffer = mmap(NULL, BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	already = mmap(NULL, BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	links = mmap(NULL, LINKS * sizeof(*links), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	require(buffer != MAP_FAILED && already != MAP_FAILED && links != MAP_FAILED, "archive buffers");
+
+	require(save() && save(), "write two generations");
+	damage_slot(1, 2);
+	require(save(), "replace corrupt newest slot");
+	expect_slot(0, 1);
+	expect_slot(1, 3);
+	require(save(), "write next generation in the other slot");
+	damage_slot(0, 4);
+
+	pid_t child = fork();
+	require(child >= 0, "fork interrupted slot writer");
+	if (child == 0) {
+		struct { uint64_t current, maximum; } rlimit = { limit, limit };
+
+		if (mini_syscall(195, 1, (long)&rlimit, 0, 0, 0, 0) != 0) {
+			_exit(125);
+		}
+		_exit(save() ? 0 : 1);
+	}
+	require(wait4(child, &status, 0, NULL) == child &&
+	    (WTERMSIG(status) == 25 || (WIFEXITED(status) && WEXITSTATUS(status) == 1)), "interrupt slot save");
+	struct head absent;
+	require(!read_head(0, &absent), "interrupted save left the overwritten header uncommitted");
+	expect_slot(1, 3);
+	require(save() && save(), "retry and advance both slots");
+	expect_slot(0, 4);
+	struct head newest = expect_slot(1, 5);
+
+	require(ftruncate(fd, slot_at(1) + BLOCK + BLOCK) == 0, "simulate unreadable slot body");
+	require(!save() && archive_read_error, "read error refuses save");
+	expect_slot(0, 4);
+	require(read_head(1, &absent) && memcmp(&absent, &newest, sizeof(newest)) == 0,
+	    "I/O failure preserves the newest header");
+	close(fd);
+	fd = -1;
+	printf("var_store_test: preserved the last valid slot through corruption, interruption and a read error\n");
+}
+
 int
 main(int argc, char **argv, char **envp)
 {
@@ -176,6 +256,7 @@ main(int argc, char **argv, char **envp)
 	attrs(1);
 	require(readlink("/private/var/link", target, sizeof(target)) == 4 &&
 	    memcmp(target, "file", 4) == 0, "restored link target");
+	two_slot_recovery();
 	printf("var_store_test: xattr round trip and failure reporting passed\n");
 	for (;;) {
 		usleep(1000000);
