@@ -93,6 +93,13 @@ For power diagnosis, `SOAK_POWER_TRACE=1` enables early temperature and
 per-core busy-counter logs. `SOAK_THERMAL_STOP_C` can lower the existing
 thermal guard for that run. Use short guarded intervals and see the
 [matched-condition power procedure](power-validation.md).
+
+For a staged startup measurement, `SOAK_POWER_PROFILE=startup-ramp`
+keeps the daily hardware settings and requests at most 1200 MHz for
+the first 60 seconds of EPSS initialization. The effective cap is
+the lower of the startup and thermal ceilings. A kernel log marker
+records expiry. Use post-expiry samples for comparison and confirm
+the screen state separately.
 `SOAK_POWER_PROFILE=isolated` selects independent CPUs, firmware
 DDR requests, and a skipped SDX55 startup. `equal-quantum` enables
 the first-quantum trial on the same profile. Use the standard

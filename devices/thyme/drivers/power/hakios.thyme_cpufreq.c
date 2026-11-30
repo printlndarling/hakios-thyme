@@ -97,6 +97,11 @@ static int epss_top[EPSS_DOMAINS] = { -1, -1, -1 };
 static int epss_thermal_cap[EPSS_DOMAINS] = { -1, -1, -1 };
 static int epss_cur_row[EPSS_DOMAINS] = { -1, -1, -1 };
 static uint32_t epss_khz[EPSS_DOMAINS][EPSS_TABLE_ROWS];
+#define STARTUP_MAX_KHZ 1200000u
+#define STARTUP_DURATION_S 60u
+
+static int epss_startup_cap[EPSS_DOMAINS];
+static uint64_t epss_startup_deadline;
 static bool cpufreq_dvfs_active;
 static int cpu_dvfs_switches;
 
@@ -107,6 +112,29 @@ static LCK_MTX_DECLARE(epss_lock, &epss_group);
 SYSCTL_INT(_kern_hakios, OID_AUTO, cpu_dvfs_switches,
     CTLFLAG_RD | CTLFLAG_ANYBODY, &cpu_dvfs_switches, 0,
     "Number of runtime SM8250 EPSS CPU DVFS transitions");
+
+static int
+startup_row(uint32_t domain, int top)
+{
+	while (top > 0 && epss_khz[domain][top] > STARTUP_MAX_KHZ) {
+		top--;
+	}
+	return top;
+}
+
+static bool
+startup_active(uint64_t now)
+{
+	return epss_startup_deadline != 0 && now < epss_startup_deadline;
+}
+
+/* The startup ceiling can only tighten the thermal governor's request. */
+static int
+effective_cap(uint32_t domain, uint64_t now)
+{
+	const int thermal_cap = epss_thermal_cap[domain];
+	return startup_active(now) ? MIN(thermal_cap, epss_startup_cap[domain]) : thermal_cap;
+}
 
 static void
 raise_domain(uint32_t domain, uint32_t cores)
@@ -129,12 +157,14 @@ raise_domain(uint32_t domain, uint32_t cores)
 	epss_base[domain] = base;
 	epss_top[domain] = (int)top;
 	epss_thermal_cap[domain] = (int)top;
-	epss_cur_row[domain] = (int)top;
+	epss_startup_cap[domain] = startup_row(domain, (int)top);
+	int target = effective_cap(domain, mach_absolute_time());
+	epss_cur_row[domain] = target;
 	was = *(volatile uint32_t *)(base + EPSS_PERF_STATE);
-	*(volatile uint32_t *)(base + EPSS_PERF_STATE) = top;
+	*(volatile uint32_t *)(base + EPSS_PERF_STATE) = (uint32_t)target;
 	delay_for_interval(20, NSEC_PER_MSEC);
-	tell("cpufreq: group %u (%u of our cores): row %u -> %u of the frequency table, %u MHz\n", domain, cores, was, top,
-	    top_khz / 1000);
+	tell("cpufreq: group %u (%u of our cores): row %u -> %d of the frequency table, %u MHz\n", domain, cores, was, target,
+	    epss_khz[domain][target] / 1000);
 }
 
 /*
@@ -181,8 +211,9 @@ hakios_cpufreq_cap(uint32_t domain, int row)
 	}
 	lck_mtx_lock(&epss_lock);
 	epss_thermal_cap[domain] = row;
-	if (!cpufreq_dvfs_active || epss_cur_row[domain] > row) {
-		epss_set_row_locked(domain, row);
+	int target = effective_cap(domain, mach_absolute_time());
+	if (!cpufreq_dvfs_active || epss_cur_row[domain] > target) {
+		epss_set_row_locked(domain, target);
 	}
 	lck_mtx_unlock(&epss_lock);
 }
@@ -243,6 +274,7 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 	struct cpu_idle_sample idle_before[MAX_CPUS] = { 0 };
 	uint64_t then = mach_absolute_time();
 	uint32_t quiet_ticks[EPSS_DOMAINS] = { 0 };
+	bool startup_pending = epss_startup_deadline != 0;
 
 	for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
 		idle_before[i].valid = ml_cpu_idle_time((int)i, &idle_before[i].idle);
@@ -256,6 +288,10 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 		now = mach_absolute_time();
 		dt = now > then ? now - then : 1;
 		then = now;
+		if (startup_pending && !startup_active(now)) {
+			startup_pending = false;
+			tell("cpufreq: startup ceiling expired; ordinary DVFS with thermal limits\n");
+		}
 
 		for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
 			uint32_t pct, domain = domain_of(topology->cpus[i].phys_id);
@@ -274,7 +310,7 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 			}
 
 			lck_mtx_lock(&epss_lock);
-			const int cap = epss_thermal_cap[d];
+			const int cap = effective_cap(d, now);
 			const int idle_r = cpufreq_idle_row(d, cap);
 			const int mid_r = (idle_r + cap) / 2;
 			int target = epss_cur_row[d];
@@ -760,6 +796,7 @@ hakios_cpufreq_init(void)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	uint32_t enabled = 0, membench = 0, cores[EPSS_DOMAINS] = { 0 }, before, here;
+	uint32_t dvfs = 1, startup = 0;
 
 	load_start();
 	enabled = 2;
@@ -777,6 +814,11 @@ hakios_cpufreq_init(void)
 	for (unsigned int i = 0; i < topology->num_cpus; i++) {
 		cores[domain_of(topology->cpus[i].phys_id)]++;
 	}
+	PE_parse_boot_argn("cpufreq_dvfs", &dvfs, sizeof(dvfs));
+	if (dvfs != 0 && PE_parse_boot_argn("cpufreq_startup", &startup, sizeof(startup)) && startup == 1) {
+		clock_interval_to_deadline(STARTUP_DURATION_S, NSEC_PER_SEC, &epss_startup_deadline);
+		tell("cpufreq: startup ceiling %u MHz for %u s\n", STARTUP_MAX_KHZ / 1000, STARTUP_DURATION_S);
+	}
 	/* (whichever core this thread happens to be on, and stays on or not: it only goes to the log) */
 	here = (uint32_t)(__builtin_arm_rsr64("MPIDR_EL1") >> 8) & 0xff;
 	before = loop_speed();
@@ -786,18 +828,22 @@ hakios_cpufreq_init(void)
 		}
 	}
 	printf("cpufreq: on core %u a loop ran at %u, now at %u\n", here, before, loop_speed());
-	{
-		uint32_t dvfs = 1;
+	if (dvfs != 0) {
+		thread_t dvfs_thread;
 
-		PE_parse_boot_argn("cpufreq_dvfs", &dvfs, sizeof(dvfs));
-		if (dvfs != 0) {
-			thread_t dvfs_thread;
-
-			cpufreq_dvfs_active = true;
-			if (kernel_thread_start(cpufreq_dvfs_thread, NULL, &dvfs_thread) == KERN_SUCCESS) {
-				thread_deallocate(dvfs_thread);
-			} else {
-				cpufreq_dvfs_active = false;
+		cpufreq_dvfs_active = true;
+		if (kernel_thread_start(cpufreq_dvfs_thread, NULL, &dvfs_thread) == KERN_SUCCESS) {
+			thread_deallocate(dvfs_thread);
+		} else {
+			cpufreq_dvfs_active = false;
+			if (epss_startup_deadline != 0) {
+				epss_startup_deadline = 0;
+				for (uint32_t domain = 0; domain < EPSS_DOMAINS; domain++) {
+					if (epss_top[domain] >= 0) {
+						hakios_cpufreq_cap(domain, epss_thermal_cap[domain]);
+					}
+				}
+				tell("cpufreq: DVFS worker unavailable; startup ceiling released\n");
 			}
 		}
 	}

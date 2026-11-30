@@ -60,6 +60,7 @@ pcie2_bhi=2
 pcie2_mhi=2
 case "${SOAK_POWER_PROFILE:-daily}" in
 daily) ;;
+startup-ramp) ARGS="$ARGS cpufreq_startup=1" ;;
 isolated|equal-quantum)
 	pcie2_test=0
 	pcie2_bhi=0
@@ -70,7 +71,7 @@ isolated|equal-quantum)
 	fi
 	ARGS="$ARGS small_cores=0 ddr=0 sched_equal_quantum=$equal_quantum"
 	;;
-*) echo "soak: SOAK_POWER_PROFILE must be daily, isolated, or equal-quantum" >&2; exit 1 ;;
+*) echo "soak: SOAK_POWER_PROFILE must be daily, startup-ramp, isolated, or equal-quantum" >&2; exit 1 ;;
 esac
 export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=$pcie2_test pcie2_bhi=$pcie2_bhi ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=$pcie2_mhi pcie2_nr=0"
 case "${SOAK_TURNSTILE_BATCH:-0}" in

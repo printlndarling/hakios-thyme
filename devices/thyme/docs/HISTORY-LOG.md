@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Protected startup with a temporary EPSS ceiling (2026-11-30)
+
+- The opt-in startup ramp capped requests at 1200 MHz for 60 s,
+  with the normal thermal guard active. Thyme reached SpringBoard,
+  configd and an OpenSSH listening socket. The WSL client did not
+  complete SSH authentication.
+- The governor resumed ordinary DVFS. The minute sample read
+  44.8 °C 1.686 s after expiry and the rise guard triggered
+  at 58.4 °C after 4.443 s. Android boot and `logdump` digest
+  comparison passed. Initial Android readings were cooler
+  than the comparison, and settled power remains unmeasured.
+- The arm64 kernel built and 22 soak tests passed. Console
+  `logs/soak.23DlIXBj/kernel.log`, SHA-256
+  `a3c7b336ee172f2814780c07a173698a47e9a304c599178306dd0496b2137df7`.
+
 ## Final kernel log retained during live polling (2026-11-30)
 
 - Both EFI loaders built and the thyme RAM image passed preflight.

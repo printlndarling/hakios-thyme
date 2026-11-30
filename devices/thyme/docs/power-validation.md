@@ -308,6 +308,46 @@ Console `logs/soak.ieCv5XQe/kernel.log`, SHA-256
 The host transcript with the injected terminal log request and the
 Android readings are under `out/thyme-boot/live-log-return-run.b5mgnxdJ/`.
 
+### Temporary startup EPSS ceiling
+
+The optional `SOAK_POWER_PROFILE=startup-ramp` retains the daily
+hardware and protective arguments. EPSS requests use the highest
+available row up to 1200 MHz for the first 60 seconds from CPU
+frequency setup. The effective ceiling is always the lower of the
+startup and thermal caps. At expiry ordinary DVFS resumes. A host
+fixture checked expiry and thermal override, including the emergency
+lowest-row request. Arm64 linked with the expected kext symbol-set
+failures, and 22 host soak tests passed.
+
+Kernel `8bf0ff20f827` used the same `37ff878d159c` companion and
+`4e08e6434faf` loader. Android Dozing started at 26.8 °C maximum
+CPU/GPU and 23.7 °C battery. This was cooler than the daily profile
+comparison at 31.1 °C and 28.5 °C. The initial EPSS requests were
+1171, 1171 and 1190 MHz. WLAN associated, SpringBoard and configd
+started, and OpenSSH reported a listening socket. The host got
+a route error on the first attempt and a closed SSH connection on
+retry. No authenticated HDB metrics or desktop screenshot were
+captured. The local pre-handoff snapshot reported 35.0 °C.
+
+The startup limit expired at monotonic time 191.750645 s. The
+minute sample read 44.8 °C at 193.436591 s. The sustained-rise
+guard triggered at 58.4 °C at 196.193458 s, 4.443 s after expiry,
+and handoff took 1.630 s. The battery read 25 °C at the trip.
+Android boot and the `logdump` digest comparison passed.
+
+The run reached the startup deadline and gave a short ordinary
+DVFS window. The cooler start prevents a direct thermal comparison
+between profiles. Service activity and a GPU frequency transition
+also occurred between expiry and return. Capture matched CPU time,
+idle residency, and power before drawing a causal conclusion from
+the expiry. A usable screen-on desktop, locked standby and metered
+input power remain open.
+
+Console `logs/soak.23DlIXBj/kernel.log`, SHA-256
+`a3c7b336ee172f2814780c07a173698a47e9a304c599178306dd0496b2137df7`.
+Android and host evidence are under
+`out/thyme-boot/startup-ramp-run.U3TyNUgE/`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

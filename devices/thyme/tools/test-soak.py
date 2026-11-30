@@ -140,8 +140,12 @@ case "$1" in
             *) exit 1 ;;
         esac
         case "$TEST_POWER_PROFILE" in
-            daily)
+            daily|startup-ramp)
                 profile_args="pcie2_test=1 pcie2_bhi=2 pcie2_mhi=2"
+                case " $XL_CMDLINE :$TEST_POWER_PROFILE" in
+                    *" cpufreq_startup=1 "*":startup-ramp") ;;
+                    *" cpufreq_startup="*|*":startup-ramp") exit 1 ;;
+                esac
                 case " $XL_CMDLINE " in
                     *" ddr=0 "*|*" small_cores=0 "*|*" sched_equal_quantum="*) exit 1 ;;
                 esac
@@ -211,6 +215,10 @@ esac
     def test_explicit_dual_sim_registration_probe(self):
         result = self.soak(SOAK_DSDS_PROBE="1", TEST_DSDS_PROBE="1",
                            SOAK_UIM_READONLY="1", TEST_UIM_READONLY="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_startup_ramp_keeps_daily_hardware_and_guards(self):
+        result = self.soak(SOAK_POWER_PROFILE="startup-ramp", TEST_POWER_PROFILE="startup-ramp")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_isolated_power_profiles_keep_guards(self):
