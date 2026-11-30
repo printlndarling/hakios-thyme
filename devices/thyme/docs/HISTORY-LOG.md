@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## Non-wipe F2FS shrink on a Linux scratch disk (2026-12-01)
+
+The resize ioctl accepted the section-aligned target. Both checksummed
+superblocks retained the volume UUID and matched the planned geometry.
+Applying the generated GPTs preserved the shrunk userdata bytes and the
+test file. A corrupt backup superblock stopped planning
+(`f9294cec8740` verified plan log).
+
 ## GPT rollback from the saved carve plan (2026-12-01)
 
 Eight write states each on the verified thyme GPT backup and a synthetic

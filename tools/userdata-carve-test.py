@@ -59,14 +59,15 @@ def table_images(directory, overlapping=False, disk=DISK):
     (directory / "gpt-tail.bin").write_bytes(tail)
 
 
-def superblock(path, blocks, segments, magic=0xf2f52010):
+def superblock(path, blocks, segments, magic=0xf2f52010, volume=20, copies=2, segs_per_sec=1):
     sb = bytearray(BS)
     struct.pack_into("<I", sb, 1024, magic)
-    struct.pack_into("<II", sb, 1024 + 16, 12, 9)
-    struct.pack_into("<Q", sb, 1024 + 36, blocks)
+    struct.pack_into("<III", sb, 1024 + 16, 12, 9, segs_per_sec)
+    struct.pack_into("<QII", sb, 1024 + 36, blocks, segments // segs_per_sec, segments + 8)
     struct.pack_into("<I", sb, 1024 + 68, segments)
     struct.pack_into("<I", sb, 1024 + 92, MAIN_BLOCK)
-    path.write_bytes(sb)
+    sb[1024 + 108:1024 + 124] = uuid.UUID(int=volume).bytes
+    path.write_bytes(sb * copies)
 
 
 class Carve(unittest.TestCase):
@@ -76,8 +77,11 @@ class Carve(unittest.TestCase):
         self.directory = Path(tmp)
         table_images(self.directory)
         superblock(self.directory / "userdata-meta-before.bin", FS_BLOCKS, SEGMENTS)
-        entries = ["0|1"] + ["0|0"] * (SEGMENTS - 1)
-        text = "".join(f"{i} {' '.join(entries[i:i + 10])}\n" for i in range(0, SEGMENTS, 10))
+        self.segment_info(SEGMENTS)
+
+    def segment_info(self, segments):
+        entries = ["0|1"] + ["0|0"] * (segments - 1)
+        text = "".join(f"{i} {' '.join(entries[i:i + 10])}\n" for i in range(0, segments, 10))
         (self.directory / "segment_info-before.txt").write_text(text, encoding="utf-8")
 
     def run_plan(self, size="1", *names):
@@ -112,6 +116,75 @@ class Carve(unittest.TestCase):
         superblock(self.directory / "sb-after.bin", FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS, magic=0)
         result = self.run_plan()
         self.assertNotEqual(result.returncode, 0)
+        self.assert_no_gpt()
+
+    def test_readback_with_the_right_size_from_a_different_volume_refuses(self):
+        superblock(self.directory / "sb-after.bin", FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS, volume=21)
+        result = self.run_plan()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("resize readback belongs to a different F2FS volume", result.stderr)
+        self.assert_no_gpt()
+
+    def test_torn_resize_readback_refuses(self):
+        after = self.directory / "sb-after.bin"
+        superblock(after, FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS, copies=1)
+        with after.open("ab") as dst:
+            dst.write((self.directory / "userdata-meta-before.bin").read_bytes()[BS:])
+        result = self.run_plan()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("F2FS superblocks disagree", result.stderr)
+        self.assert_no_gpt()
+
+    def test_one_old_superblock_can_preview_but_cannot_emit_gpt(self):
+        superblock(self.directory / "userdata-meta-before.bin", FS_BLOCKS, SEGMENTS, copies=1)
+        self.assertEqual(self.run_plan().returncode, 0)
+        self.assert_no_gpt()
+        superblock(self.directory / "sb-after.bin", FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS)
+        result = self.run_plan()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("both F2FS superblocks", result.stderr)
+        self.assert_no_gpt()
+
+    def test_target_and_readback_use_whole_sections(self):
+        per_section = 3 * SEGMENT_BLOCKS
+        segments = SEGMENTS // 3 * 3
+        block_count = MAIN_BLOCK + segments * SEGMENT_BLOCKS + 90
+        cut = CUT // per_section * per_section
+        superblock(self.directory / "userdata-meta-before.bin", block_count, segments, segs_per_sec=3)
+        self.segment_info(segments)
+        target = (block_count - cut) // per_section * per_section
+        result = self.run_plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"F2FS resize target: {target} blocks", result.stdout)
+        superblock(self.directory / "sb-after.bin", block_count - cut, segments - cut // SEGMENT_BLOCKS,
+                   segs_per_sec=3)
+        result = self.run_plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        head = (self.directory / "gpt-head.new").read_bytes()
+        self.assertEqual(struct.unpack_from("<Q", head, 2*BS + 40)[0], FIRST + block_count - cut - 1)
+
+    def test_checksummed_superblocks_with_bad_checksums_refuse(self):
+        after = self.directory / "sb-after.bin"
+        superblock(after, FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS)
+        data = bytearray(after.read_bytes())
+        for base in (1024, BS + 1024):
+            struct.pack_into("<I", data, base + 32, BS - 1024 - 4)
+            struct.pack_into("<I", data, base + 2180, 0x0800)
+        after.write_bytes(data)
+        result = self.run_plan()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bad F2FS superblock checksum", result.stderr)
+        self.assert_no_gpt()
+
+    def test_duplicate_segment_info_cannot_hide_a_used_tail_segment(self):
+        superblock(self.directory / "sb-after.bin", FS_BLOCKS - CUT, SEGMENTS - CUT // SEGMENT_BLOCKS)
+        snapshot = self.directory / "segment_info-before.txt"
+        used_tail = snapshot.read_text().rstrip()
+        self.assertTrue(used_tail.endswith("0|0"))
+        snapshot.write_text(used_tail[:-3] + f"0|1\n{SEGMENTS - 1} 0|0\n")
+        result = self.run_plan()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid segment_info record", result.stderr)
         self.assert_no_gpt()
 
     def test_overlapping_gpt_refuses_even_when_crcs_match(self):

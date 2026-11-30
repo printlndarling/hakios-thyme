@@ -12,10 +12,10 @@ the checks of the old and the new table, two entries changed and nothing more --
   DIR   what was saved from the phone under Android (adb's root shell), all read only:
           gpt-head.bin             the first 8 blocks of LUN 0 (dd if=/dev/block/sda bs=4096 count=8)
           gpt-tail.bin             its last 8 blocks (... skip=BLOCKS-8 count=8)
-          userdata-meta-before.bin at least the first block of userdata (its f2fs superblock)
+          userdata-meta-before.bin the first two blocks of userdata (both F2FS superblocks)
           segment_info-before.txt  /proc/fs/f2fs/sda33/segment_info
-          sb-after.bin             (once the f2fs is shrunk) the first block of userdata again
-  GIB   how much to take off the end of userdata, in GiB (a whole number of f2fs segments)
+          sb-after.bin             the first two blocks of userdata after a successful shrink
+  GIB   how much to take off the end of userdata, in GiB (rounded down to whole F2FS sections)
   NAME  the new partition's name (default darwin)
 
 Android's userdata on this phone is a plain f2fs (no metadata encryption: its superblock lies on the
@@ -25,7 +25,7 @@ on the phone: first the filesystem is shrunk in place, by Android's own kernel
 GPT this makes: userdata ends exactly where the shrunk f2fs ends, and a new partition NAME (of the
 APFS container type) has the rest from the next 2 MB on. The kernel takes whole sections off the
 main area and leaves the filesystem's own slack at its end (the blocks past the last whole segment)
-as it was, so the shrunk f2fs is the old size less GIB, not the size it was asked for.
+as it was, so the shrunk f2fs keeps its old remainder after removing the requested whole sections.
 
 Both steps belong to one session of Android, with no reboot between them: at every boot fs_mgr
 runs resize.f2fs on userdata, which grows the filesystem to whatever its partition is -- a shrunk
@@ -35,7 +35,7 @@ name, no attribute -- and both copies of the table (the primary one at the start
 backup at its end) are made, each with its CRC-32s, then read back here and checked the same way a
 firmware would.
 
-Without sb-after.bin, the non-wipe plan prints the requested f2fs size only. With a matching
+Without sb-after.bin, the non-wipe plan prints the requested f2fs size only. With matching UUID and geometry in both copies of
 sb-after.bin (or in the explicit --wipe mode), it writes gpt-head.new and gpt-tail.new into DIR
 and prints the commands for those files. It refuses unless the old GPT checks out, userdata
 is last, and the proposed shrink removes no f2fs segment that holds valid blocks.
@@ -49,6 +49,8 @@ import re
 import struct
 import sys
 import uuid
+import zlib
+from typing import NamedTuple
 
 from gpt import APFS_CONTAINER, BS, check, entries_of, read_pair, read_snapshots, seal
 
@@ -115,57 +117,113 @@ def main():
           f'entry {slot} (sda{slot + 1} under Android), type APFS container')
     if not wipe and not verified:
         print(f'F2FS resize target: {shrink_blocks} blocks of {BS} bytes')
-        print('To generate the GPT files, save the resized filesystem’s first block as sb-after.bin')
+        print('To generate the GPT files, save both resized F2FS superblocks as sb-after.bin (the first two blocks)')
         print('and rerun this plan before reboot. No GPT files were generated.')
         return
     make_table(d, head, tail, disk, ph, bh, entries, u, slot, name, new_first, new_last, part_end, wipe)
 
 
+F2FS_MAGIC = 0xf2f52010
+F2FS_SB_OFFSET = 1024
+F2FS_SB_CHECKSUM = 0x0800
+
+
+class F2FSGeometry(NamedTuple):
+    log_bps: int
+    segments_per_section: int
+    blocks: int
+    sections: int
+    segments: int
+    main_segments: int
+    main_start: int
+    volume_id: bytes
+    features: int
+
+
+def f2fs_superblock(block, path):
+    # Offsets in the packed f2fs_super_block from include/linux/f2fs_fs.h.
+    sb = block[F2FS_SB_OFFSET:]
+    magic, = struct.unpack_from('<I', sb, 0)
+    log_bs, log_bps, per_section = struct.unpack_from('<III', sb, 16)
+    blocks, sections, segments = struct.unpack_from('<QII', sb, 36)
+    main_segments, = struct.unpack_from('<I', sb, 68)
+    main_start, = struct.unpack_from('<I', sb, 92)
+    volume_id = sb[108:124]
+    features, = struct.unpack_from('<I', sb, 2180)
+    multi_device = sb[2201] != 0  # devs[0].path starts here
+    if magic != F2FS_MAGIC or log_bs != 12 or not 1 <= log_bps < 32 or multi_device:
+        sys.exit(f'userdata-carve.py: {path} does not contain single-device F2FS with 4 KiB blocks')
+    if (not any(volume_id) or not 0 < main_segments <= segments or not per_section or
+            sections * per_section != main_segments):
+        sys.exit(f'userdata-carve.py: invalid F2FS volume identity or section geometry in {path}')
+    if features & F2FS_SB_CHECKSUM:
+        offset, = struct.unpack_from('<I', sb, 32)
+        if offset != len(sb) - 4:
+            sys.exit(f'userdata-carve.py: invalid F2FS superblock checksum offset in {path}')
+        stored, = struct.unpack_from('<I', sb, offset)
+        actual = zlib.crc32(sb[:offset], F2FS_MAGIC ^ 0xffffffff) ^ 0xffffffff
+        if stored != actual:
+            sys.exit(f'userdata-carve.py: bad F2FS superblock checksum in {path}')
+    return F2FSGeometry(log_bps, per_section, blocks, sections, segments, main_segments, main_start, volume_id, features)
+
+
 def f2fs_geometry(path):
     with open(path, 'rb') as source:
-        sb = source.read(BS)[1024:2048]
-    if len(sb) != 1024:
-        sys.exit(f'userdata-carve.py: truncated F2FS superblock in {path}')
-    magic, = struct.unpack_from('<I', sb, 0)
-    log_bs, log_bps = struct.unpack_from('<II', sb, 16)
-    if magic != 0xf2f52010 or log_bs != 12 or not 1 <= log_bps < 32:
-        sys.exit(f'userdata-carve.py: {path} does not contain plain F2FS with 4 KiB blocks')
-    blocks, = struct.unpack_from('<Q', sb, 36)
-    segments, = struct.unpack_from('<I', sb, 68)
-    main_block, = struct.unpack_from('<I', sb, 92)
-    return log_bps, blocks, segments, main_block
-
+        snapshot = source.read(2 * BS)
+    if len(snapshot) not in (BS, 2 * BS):
+        sys.exit(f'userdata-carve.py: truncated F2FS superblock snapshot in {path}')
+    primary = f2fs_superblock(snapshot[:BS], path)
+    both = len(snapshot) == 2 * BS
+    if both and primary != f2fs_superblock(snapshot[BS:], path):
+        sys.exit(f'userdata-carve.py: F2FS superblocks disagree in {path}')
+    return primary, both
 
 def carve_f2fs(d, gib, entries, u, name):
     """Plan the shrink and compare a post-shrink superblock when available."""
-    log_bps, block_count, segs_main, main_blkaddr = f2fs_geometry(f'{d}/userdata-meta-before.bin')
-    per_seg = 1 << log_bps
+    before, before_both = f2fs_geometry(f'{d}/userdata-meta-before.bin')
+    block_count, segs_main, main_blkaddr = before.blocks, before.main_segments, before.main_start
+    per_seg = 1 << before.log_bps
+    per_section = before.segments_per_section * per_seg
     part_blocks = entries[u]['last'] - entries[u]['first'] + 1
     if not (0 < main_blkaddr < block_count <= part_blocks and main_blkaddr + segs_main * per_seg <= block_count):
         sys.exit('userdata-carve.py: the original F2FS geometry does not fit userdata')
-    cut = gib * 2**30 // BS // per_seg            # segments taken off the end
-    if not 0 < cut < segs_main:
-        sys.exit('userdata-carve.py: requested shrink must leave at least one F2FS segment')
-    new_segs = segs_main - cut
-    new_blocks = main_blkaddr + new_segs * per_seg  # what F2FS_IOC_RESIZE_FS is asked for
-    fs_blocks = block_count - cut * per_seg         # what the f2fs is then: its slack stays
+    cut_sections = gib * 2**30 // BS // per_section
+    if not 0 < cut_sections < before.sections:
+        sys.exit('userdata-carve.py: requested shrink must leave at least one F2FS section')
+    cut_segs = cut_sections * before.segments_per_section
+    new_segs = segs_main - cut_segs
+    fs_blocks = block_count - cut_sections * per_section
+    # The ioctl input must be section-aligned. The kernel truncates the
+    # quotient of the requested reduction and preserves the old remainder.
+    new_blocks = fs_blocks // per_section * per_section
     try:
-        after = f2fs_geometry(f'{d}/sb-after.bin')
+        after, after_both = f2fs_geometry(f'{d}/sb-after.bin')
     except FileNotFoundError:
         after = None
     if after is not None:
-        if after != (log_bps, fs_blocks, new_segs, main_blkaddr):
-            sys.exit(f'userdata-carve.py: expected {fs_blocks} blocks and {new_segs} segments '
-                     'with the same main-area start and segment size after the shrink')
-        print(f'F2FS readback: {fs_blocks} blocks, {new_segs} segments in the main area')
+        if not before_both or not after_both:
+            sys.exit('userdata-carve.py: capture both F2FS superblocks before and after the shrink')
+        if before.volume_id != after.volume_id:
+            sys.exit('userdata-carve.py: resize readback belongs to a different F2FS volume')
+        expected = before._replace(blocks=fs_blocks, sections=before.sections - cut_sections,
+                                   segments=before.segments - cut_segs, main_segments=new_segs)
+        if after != expected:
+            sys.exit(f'userdata-carve.py: expected {fs_blocks} blocks and {new_segs} main segments '
+                     'with the planned F2FS section geometry after the shrink')
+        print(f'F2FS readback: both copies match {fs_blocks} blocks and {new_segs} main segments')
     part_end = entries[u]['first'] + fs_blocks                                        # userdata: exactly the f2fs
     new_start = (part_end + per_seg - 1) // per_seg * per_seg                          # 2 MB from the unit's start
     valid = {}
-    for line in open(f'{d}/segment_info-before.txt'):
-        m = re.match(r'^(\d+)\s+(.*)$', line)
-        if m:
-            for k, e in enumerate(m[2].split()):
-                valid[int(m[1]) + k] = int(e.split('|')[1])
+    with open(f'{d}/segment_info-before.txt') as source:
+        for line in source:
+            m = re.match(r'^(\d+)\s+(.*)$', line)
+            if m:
+                for k, e in enumerate(m[2].split()):
+                    index = int(m[1]) + k
+                    used = int(e.split('|', 1)[-1])
+                    if '|' not in e or index in valid or not 0 <= used <= per_seg:
+                        sys.exit(f'userdata-carve.py: invalid segment_info record for segment {index}')
+                    valid[index] = used
     if len(valid) != segs_main or any(not 0 <= n < segs_main for n in valid):
         sys.exit(f'userdata-carve.py: segment_info has {len(valid)} segments, the superblock {segs_main}')
     in_tail = [s for s in range(new_segs, segs_main) if valid[s]]

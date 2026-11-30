@@ -71,11 +71,17 @@ main(int argc, char **argv)
 		blocks = (u64)1 << 40;
 	} else {
 		for (const char *p = argv[2]; *p; p++) {
-			if (*p < '0' || *p > '9') {
-				say("f2fs-resize: BLOCKS is a number of 4 KB blocks\n");
+			u64 digit = (u64)(*p - '0');
+
+			if (digit > 9 || blocks > (~(u64)0 - digit) / 10) {
+				say("f2fs-resize: BLOCKS must be a positive 64-bit count\n");
 				return 2;
 			}
-			blocks = blocks * 10 + (u64)(*p - '0');
+			blocks = blocks * 10 + digit;
+		}
+		if (blocks == 0) {
+			say("f2fs-resize: BLOCKS must be a positive 64-bit count\n");
+			return 2;
 		}
 	}
 	fd = sys(56, AT_FDCWD, (long)argv[1], O_RDONLY_DIRECTORY, 0);   /* openat */

@@ -27,7 +27,7 @@ A phone is bricked by writing the wrong thing to the chain it starts from, or by
 |---|---|---|---|
 | 0 | **Preflight.** Two slots? Which one is Android on? Is the bootloader really unlocked? Battery over 60% and the cable good? `darwin` already there? | nothing; reads | `make doctor` does most of it. The charge itself is still a person's check; a run that nobody watches ends at `battery_stop` (verified on hardware 2026-11-11, `logs/134145-run.log`; see "The phone that went quiet") |
 | 1 | **Backup.** The boot-related partitions of both slots, `vbmeta*`, `persist`, `modemst1/2`, `fsg`, the partition tables, and with `--with-bootchain` the chain. Each copy is proven by three SHA-256s (the phone's before, the host's, the phone's after) | nothing; reads, as root | **written and tested** against a stand-in adb: `tools/backup-partitions.py` (`tools/backup-partitions-test.py`). A local thyme backup dated 2026-11-03 was rechecked offline on 2026-11-27: 40 partition files and 12 GPT records for six UFS logical units matched the manifest. All 12 GPT ranges also matched a read-only comparison against the connected thyme |
-| 2 | **Carve `darwin`** off the end of Android's userdata | An authorized resize moves F2FS data and changes both GPT copies. An independently recoverable Android user-data backup is required. | Host planner tested. The non-wipe path requires a matching F2FS readback before generating either GPT file. The attached thyme currently has no `darwin`. |
+| 2 | **Carve `darwin`** off the end of Android's userdata | An authorized resize moves F2FS data and changes both GPT copies. An independently recoverable Android user-data backup is required. | Host planner tested. The non-wipe path requires matching UUID and geometry in both F2FS superblocks before generating GPT files. The attached thyme currently has no `darwin`. |
 | 3 | **Provision the system and data in `darwin`** | Writes to the approved `darwin` partition, followed by readback. | APFS and HFSX writers tested offline. QEMU verified HFSX data, metadata and SQLite WAL recovery after a forced VM stop. Phone provisioning pending. |
 | 4 | **Boot from the phone's storage, still from RAM.** `fastboot boot` the loader, and the kernel mounts its root from `darwin` (`root_apfs=`) instead of from an image uploaded to RAM | `fastboot boot` writes nothing; `ufs_write` stays 0 | QEMU booted SpringBoard from read-only virtio and native UFS disks, mounting the root and both cryptexes. Stage 5 still needs the stage 3 readback and three consecutive boots on thyme. |
 | 5 | **The boot image into the inactive slot**, `fastboot set_active` to it, once | writes the inactive slot's `boot` (and what its recipe needs); the active slot is not touched | **not done, not tried**; whether Project Silicium's boot manager behaves from a boot slot, and what `vbmeta` says to a modified boot image, are unknown |
@@ -69,8 +69,15 @@ CRCs passed. The exercise used the planner's wipe mode on host files to
 validate GPT geometry. A separate read-only F2FS snapshot put the non-wipe
 candidate on `sda36` as well and found no valid blocks beyond the proposed
 segment limit at the time of the snapshot. The planner emitted the resize
-target and no GPT files. A device F2FS shrink and Android recovery remain
-unverified. Partition provisioning requires the owner's explicit authorization.
+target and no GPT files. A Linux scratch disk passed a non-wipe
+`F2FS_IOC_RESIZE_FS` shrink and GPT readback with the test file intact.
+The phone's Android resize and boot remain unverified.
+
+Save the first two 4 KiB blocks of userdata before and after the ioctl as
+`userdata-meta-before.bin` and `sb-after.bin`. The planner checks both
+copies, UUID, section geometry and checksums when enabled. A legacy
+one-block capture can still preview the target. Keep the resized
+filesystem and the GPT update in the same Android session.
 
 ## Plan a GPT rollback
 

@@ -92,7 +92,7 @@ Status legend:
 | Layer | Status | Scope & Notes |
 |---|---|---|
 | Security & Privacy | 🚧 | TCC permission prompts work; Keychain persistence, passcode/FOD BiometricKit pending |
-| Install, Storage & Dual-Boot | 🚧 | RAM boot, large xattr restore and archive export CRC verified on thyme. QEMU verified interrupted exports and two-slot recovery. QEMU booted SpringBoard from native UFS. HFSX replay restored file data, metadata and SQLite WAL after SIGKILL. Offline GPT rollback preserved F2FS data. Device installation and dual-boot pending. See [install status](../../docs/install-safe.md). |
+| Install, Storage & Dual-Boot | 🚧 | RAM boot, large xattr restore and archive export CRC verified on thyme. QEMU verified interrupted exports and two-slot recovery. QEMU booted SpringBoard from native UFS. HFSX replay restored file data, metadata and SQLite WAL after SIGKILL. Offline F2FS shrink and GPT rollback preserved the test data. Device installation and dual-boot pending. See [install status](../../docs/install-safe.md). |
 | Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; deep-sleep alarm/notifications pending |
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
 | System Interaction | 🚧 | zh-Hans UI, PingFang, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |
