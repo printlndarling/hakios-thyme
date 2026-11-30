@@ -550,6 +550,52 @@ Native output
 SHA-256
 `c9287388967b2e75a87b3535a6d9b1c58e265ee9260f75938743b1c9812f9c3c`.
 
+### System-volume APFS timing during application registration
+
+Native Windows HDB collected two reads of the existing
+`kern.apfs_stats` system-volume counters around six task-time
+intervals. The path-sampling probe was disabled. The run reused
+kernel `4e3d697d9641`, companion `49d2476ed3f4` and the startup
+ceiling. Android Dozing started at 31.5 °C CPU/GPU maximum and
+28.5 °C battery.
+
+| Measurement | Change within the sampled window |
+|---|---:|
+| Sampled task CPU over 12.031 s | 19.251 core-s |
+| `lsd` and `containermanagerd` task CPU | About 7.52 and 4.23 core-s |
+| Task sampler CPU | 6.876 ms |
+| APFS lookups by name hash and by directory scan | 7097 and 0 |
+| APFS lock time waiting and held | 13 ms and 190 ms |
+| APFS decompression | 666 calls, 124 ms |
+| `lsd` system-volume lock wait recorded over 10 µs per acquisition | 2 ms |
+| `lsd` system-volume `read(2)` | 7159 calls, 219 ms |
+
+APFS timings accumulate elapsed time across calls. They can overlap
+and do not account for APFS-independent VFS work, user-space CPU or
+operations on the separate RAM data volume. The startup window
+shows little system-volume lock wait and no directory-scan fallback.
+Keep that lookup path at its current priority and investigate the
+amount of application registration and container initialization
+work performed each time the RAM data volume starts fresh.
+
+After the second APFS read, the same HDB command counted 151
+immediate application data directories, 16 shared app group
+directories and 4 system data directories. The legacy
+`/private/var/containers/Bundle/Application` directory was absent
+at that time. These counts describe the partial startup state.
+
+The phone returned on the 55 s RAM timer with thermal protections
+enabled. Android completed boot and the `logdump` digest matched.
+Desktop idle, locked standby, idle residency and metered input
+power remain unmeasured.
+
+Console `logs/soak.njpFhcaU/kernel.log`, SHA-256
+`d606b77f0d1dfb47db04101f429ccdd020ed0202358253faa101c44a6e650a99`.
+Native output
+`out/thyme-boot/apfs-startup-profile-run.mfoiDtBq/native-apfs-startup.txt`,
+SHA-256
+`72b3cae7a1b63f56d40b1215b9eab6821ab42fc87ff7cbd1b84008430f0027f7`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

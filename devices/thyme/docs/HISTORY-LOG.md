@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## System-volume APFS timing during guarded startup (2026-11-30)
+
+- Windows-native HDB captured two system-volume APFS endpoints and
+  six task-time intervals. Over the 12.031 s task profile, `lsd`
+  used about 7.52 core-s. The APFS counters recorded 7097 hashed
+  lookups, zero directory-scan fallbacks and 13 ms aggregate lock
+  wait. `lsd` accounted for 2 ms of measured lock wait.
+- HDB counted 151 application data, 16 shared app group and 4
+  system data directories on the RAM data volume. The 55 s timer
+  returned to Android before the startup ceiling expired.
+  Android boot and `logdump` digest checks passed.
+- `logs/soak.njpFhcaU/kernel.log`, SHA-256
+  `d606b77f0d1dfb47db04101f429ccdd020ed0202358253faa101c44a6e650a99`.
+
 ## Startup application and container path categories (2026-11-30)
 
 - Native Windows HDB retrieved two sample endpoints and six
