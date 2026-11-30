@@ -76,5 +76,5 @@ remain pending. See the [installation verification record](../../../docs/install
 
 ## Dual-mode storage backend (2026-11-30)
 
-- **RAM Edition**: `/private/var` is `ramfs` (zero UFS writes); with `var_store=1`, `init` restores `/redwood/share/var.store` if present, and `var_store save FILE` exports live state.
+- **RAM Edition**: `/private/var` is `ramfs` (zero UFS writes); with `var_store=1`, `init` restores `/redwood/share/var.store` if present, and `var_store save FILE` exports live state. The export replaces an existing archive after the new file is synced.
 - **Installed Edition**: `/private/var` uses the `darwin` UFS partition (journaled HFS+ at block `2042368` or `var_store` slots at block `2097152` with `ufs_write=1`), preserving all user-data directories.

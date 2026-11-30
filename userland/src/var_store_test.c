@@ -13,19 +13,59 @@ require(int ok, const char *what)
 	}
 }
 
-static void
-store(const char *mode, int expected_status)
+static int
+run_store(const char *mode, const char *destination, uint64_t limit)
 {
 	int status = 0;
 	pid_t pid = fork();
+
 	require(pid >= 0, "fork var_store");
 	if (pid == 0) {
-		char *args[] = { "var_store", (char *)mode, (char *)archive, NULL };
+		if (limit != 0) {
+			struct { uint64_t current, maximum; } rlimit = { limit, limit };
+
+			/* Darwin setrlimit(RLIMIT_FSIZE, ...). */
+			if (mini_syscall(195, 1, (long)&rlimit, 0, 0, 0, 0) != 0) {
+				_exit(125);
+			}
+		}
+		char *args[] = { "var_store", (char *)mode, (char *)destination, NULL };
+
 		execve("/sbin/var_store", args, environ);
 		_exit(127);
 	}
-	require(wait4(pid, &status, 0, NULL) == pid && WIFEXITED(status) &&
-	    WEXITSTATUS(status) == expected_status, mode);
+	require(wait4(pid, &status, 0, NULL) == pid, "wait var_store");
+	return status;
+}
+
+static void
+store(const char *mode, const char *destination, int expected_status)
+{
+	int status = run_store(mode, destination, 0);
+
+	require(WIFEXITED(status) && WEXITSTATUS(status) == expected_status, mode);
+}
+
+static void
+source_body(const char *expected, int replace)
+{
+	char bytes[5];
+	int fd = open("/private/var/file", replace ? O_WRONLY : O_RDONLY, 0);
+
+	require(fd >= 0, "open data file");
+	if (replace) {
+		require(write(fd, expected, 4) == 4, "update source data");
+	} else {
+		require(read(fd, bytes, sizeof(bytes)) == 4 && memcmp(bytes, expected, 4) == 0,
+		    "restored file body");
+	}
+	close(fd);
+}
+
+static void
+unmount_data(void)
+{
+	require(mini_syscall(159, (long)"/private/var", 0, 0, 0, 0, 0) == 0, "unmount source ramfs");
 }
 
 static void
@@ -76,7 +116,8 @@ attrs(int restoring)
 int
 main(int argc, char **argv, char **envp)
 {
-	char data[5], target[5];
+	char target[5];
+	struct stat original, got;
 	int console = open("/dev/console", O_RDWR, 0);
 
 	(void)argc;
@@ -95,16 +136,44 @@ main(int argc, char **argv, char **envp)
 		expected[i] = (uint8_t)(i * 31 + (i >> 8));
 	}
 	attrs(0);
-	store("save", 0);
-	require(mini_syscall(159, (long)"/private/var", 0, 0, 0, 0, 0) == 0, "unmount source ramfs");
-	store("load", 1);
+	store("save", archive, 0);
+	require(chmod(archive, 0640) == 0 && chown(archive, 501, 20) == 0 && stat(archive, &original) == 0,
+	    "prepare existing archive");
+	require(original.st_size > 65536, "archive larger than failure limit");
+
+	const char inside[] = "/private/var/archive.store";
+	store("save", inside, 0);
+	store("save", inside, 0);
+	require(stat(inside, &got) == 0 && got.st_size == original.st_size && unlink(inside) == 0,
+	    "archive excludes its own staging and destination files");
+
+	source_body("next", 1);
+	int status = run_store("save", archive, 65536);
+	printf("var_store_test: capped save wait status %d\n", status);
+	require(WTERMSIG(status) == 25 || (WIFEXITED(status) && WEXITSTATUS(status) == 1),
+	    "save interrupted by file size limit");
+	require(stat(archive, &got) == 0 && got.st_ino == original.st_ino && got.st_size == original.st_size,
+	    "old archive survives interrupted save");
+	unmount_data();
+	store("load", archive, 1);
 	require(mount("ramfs", "/private/var", 0, NULL) == 0, "mount fresh ramfs");
-	store("load", 0);
+	store("load", archive, 0);
+	source_body("data", 0);
+	printf("var_store_test: interrupted save preserved the previous archive\n");
+
+	source_body("next", 1);
+	const char archive_link[] = "/archive/latest.store";
+	require(symlink("data.store", archive_link) == 0, "create archive symlink");
+	store("save", archive_link, 0);
+	require(lstat(archive_link, &got) == 0 && (got.st_mode & S_IFMT) == S_IFLNK,
+	    "save through symlink preserves the link");
+	require(stat(archive, &got) == 0 && got.st_ino != original.st_ino &&
+	    got.st_uid == 501 && got.st_gid == 20 && (got.st_mode & 0777) == 0640, "atomic replacement and archive permissions");
+	unmount_data();
+	require(mount("ramfs", "/private/var", 0, NULL) == 0, "mount fresh ramfs for replacement");
+	store("load", archive, 0);
+	source_body("next", 0);
 	attrs(1);
-	fd = open("/private/var/file", O_RDONLY, 0);
-	require(fd >= 0 && read(fd, data, sizeof(data)) == 4 && memcmp(data, "data", 4) == 0,
-	    "restored file body");
-	close(fd);
 	require(readlink("/private/var/link", target, sizeof(target)) == 4 &&
 	    memcmp(target, "file", 4) == 0, "restored link target");
 	printf("var_store_test: xattr round trip and failure reporting passed\n");

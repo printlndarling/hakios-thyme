@@ -1,5 +1,12 @@
 ## Chronological Verification Logs & Evidence
 
+## Interrupted RAM archive export (2026-11-30)
+
+A 64 KiB file limit interrupted `var_store save FILE` with SIGXFSZ.
+The previous archive still restored. Retrying replaced it atomically
+and preserved its owner, mode and an existing symlink to it.
+Evidence: `out/thyme-boot/var-store-atomic.AlrdtZzH/`.
+
 ## RAMFS archive extended attributes (2026-11-30)
 
 `qemu/run-var-store-test.sh` verified 165 xattrs across save and load,

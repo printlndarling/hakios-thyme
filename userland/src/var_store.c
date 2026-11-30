@@ -224,6 +224,7 @@ head_checksum(const struct head *h)
 
 static int fd = -1;
 static int file_mode;                   /* 1 when reading or writing a standalone single-slot archive file */
+static struct stat output_archive, previous_archive;
 static uint8_t *buffer;
 static uint8_t *already;                /* what the slot holds there now, to not write it again */
 static uint64_t skipped_blocks, written_blocks;
@@ -818,7 +819,19 @@ pack_tree(const char *relative)
 	int dir_fd, ok = 1;
 
 	if (lstat(path, &st) != 0) {
-		return 1;
+		if (relative[0] != 0) {
+			return 1;
+		}
+		printf("var_store: could not read the source directory %s: %s\n", path, strerror(errno));
+		return 0;
+	}
+	if (relative[0] == 0 && (st.st_mode & S_IFMT) != S_IFDIR) {
+		printf("var_store: %s is not a directory\n", path);
+		return 0;
+	}
+	if (file_mode && ((st.st_dev == output_archive.st_dev && st.st_ino == output_archive.st_ino) ||
+	    (previous_archive.st_ino != 0 && st.st_dev == previous_archive.st_dev && st.st_ino == previous_archive.st_ino))) {
+		return 1;               /* never archive the output or the file it will replace */
 	}
 	if (relative[0] != 0 && !pack_one(relative, &st)) {
 		return 0;
@@ -831,7 +844,11 @@ pack_tree(const char *relative)
 		return 1;
 	}
 	if ((dir_fd = open(path, O_RDONLY | O_DIRECTORY, 0)) < 0) {
-		return 1;
+		if (relative[0] != 0) {
+			return 1;
+		}
+		printf("var_store: could not open the source directory %s: %s\n", path, strerror(errno));
+		return 0;
 	}
 	depth++;
 	{
@@ -941,6 +958,113 @@ save(void)
 	    (unsigned long long)written_blocks, (unsigned long long)skipped_blocks,
 	    unsorted_dirs ? " (a directory was too big to put in order)" : "");
 	return 1;
+}
+
+/* Build a private staging name in the destination's own directory. */
+static int
+archive_stage_name(const char *target, char staged[MAX_PATH])
+{
+	static const char prefix[] = ".var-store-";
+	static const char hex[] = "0123456789abcdef";
+	struct timeval tv = { 0, 0 };
+	size_t directory = 0;
+
+	for (size_t i = 0; target[i] != 0; i++) {
+		if (target[i] == '/') {
+			directory = i + 1;
+		}
+	}
+	if (target[directory] == 0 || directory + sizeof(prefix) + 24 > MAX_PATH) {
+		return 0;
+	}
+	gettimeofday(&tv, NULL);
+	uint64_t when = (uint64_t)tv.tv_sec * 1000000 + (uint32_t)tv.tv_usec;
+	uint32_t pid = (uint32_t)getpid();
+	memcpy(staged, target, directory);
+	memcpy(staged + directory, prefix, sizeof(prefix) - 1);
+	size_t next = directory + sizeof(prefix) - 1;
+	for (int shift = 60; shift >= 0; shift -= 4) {
+		staged[next++] = hex[(when >> shift) & 15];
+	}
+	for (int shift = 28; shift >= 0; shift -= 4) {
+		staged[next++] = hex[(pid >> shift) & 15];
+	}
+	staged[next] = 0;
+	return 1;
+}
+
+static int
+save_file(const char *target)
+{
+	char staged[MAX_PATH], resolved[MAX_PATH];
+	struct stat dst;
+	int existing = lstat(target, &dst) == 0;
+
+	if (!existing && errno != 2) {               /* ENOENT: a new archive path */
+		printf("var_store: %s: %s\n", target, strerror(errno));
+		return 0;
+	}
+	if (existing) {
+		int symlink_destination = (dst.st_mode & S_IFMT) == S_IFLNK;
+		int flags = O_WRONLY | O_NONBLOCK;
+
+		if ((symlink_destination && stat(target, &dst) != 0) || (dst.st_mode & S_IFMT) != S_IFREG) {
+			printf("var_store: %s: archive destination must be a regular file\n", target);
+			return 0;
+		}
+		if (!symlink_destination) {
+			flags |= O_NOFOLLOW;
+		}
+		int check_fd = open(target, flags, 0);
+		if (check_fd < 0) {
+			printf("var_store: %s: %s\n", target, strerror(errno));
+			return 0;
+		}
+		/* F_GETPATH preserves an existing symlink by replacing its referent. */
+		int valid = fstat(check_fd, &previous_archive) == 0 && (previous_archive.st_mode & S_IFMT) == S_IFREG &&
+		    (!symlink_destination || mini_syscall(SYS_fcntl, check_fd, F_GETPATH, (long)resolved, 0, 0, 0) == 0);
+		close(check_fd);
+		if (!valid) {
+			printf("var_store: %s: could not resolve a regular archive file\n", target);
+			return 0;
+		}
+		if (symlink_destination) {
+			target = resolved;
+		}
+	}
+	if (!archive_stage_name(target, staged)) {
+		printf("var_store: %s: invalid archive destination\n", target);
+		return 0;
+	}
+	fd = open(staged, O_RDWR | O_CREAT | O_EXCL, 0600);
+	if (fd < 0) {
+		printf("var_store: %s: could not create a staging file: %s\n", target, strerror(errno));
+		return 0;
+	}
+	file_mode = 1;
+	int ok = fstat(fd, &output_archive) == 0 && save();
+	if (ok && existing) {
+		/* Preserve the permissions of an archive being replaced. */
+		if ((output_archive.st_uid != previous_archive.st_uid ||
+		    output_archive.st_gid != previous_archive.st_gid) &&
+		    mini_syscall(SYS_fchown, fd, previous_archive.st_uid, previous_archive.st_gid, 0, 0, 0) != 0) {
+			ok = 0;
+		}
+		if (ok && mini_syscall(SYS_fchmod, fd, previous_archive.st_mode & 07777, 0, 0, 0, 0) != 0) {
+			ok = 0;
+		}
+	}
+	if (ok && fsync(fd) != 0) {
+		ok = 0;
+	}
+	int result = close(fd);
+	fd = -1;
+	if (ok && result == 0 && rename(staged, target) == 0) {
+		return 1;
+	}
+	printf("var_store: %s: could not publish the archive\n", target);
+	unlink(staged);
+	return 0;
 }
 
 /* ---- unpacking ---- */
@@ -1508,16 +1632,16 @@ main(int argc, char **argv, char **envp)
 		}
 		return watch(argc > 2 ? (int)parse_number(argv[2]) : 0) ? 0 : 1;
 	}
+	if (argc > 2 && strcmp(what, "save") == 0) {
+		return save_file(argv[2]) ? 0 : 1;
+	}
 	{
 		const char *target = DEVICE;
 		int open_flags = strcmp(what, "load") == 0 || strcmp(what, "show") == 0 ? O_RDONLY : O_RDWR;
 
-		if (argc > 2 && (strcmp(what, "save") == 0 || strcmp(what, "load") == 0 || strcmp(what, "show") == 0)) {
+		if (argc > 2 && (strcmp(what, "load") == 0 || strcmp(what, "show") == 0)) {
 			file_mode = 1;
 			target = argv[2];
-			if (strcmp(what, "save") == 0) {
-				open_flags = O_RDWR | O_CREAT | O_TRUNC;
-			}
 		}
 		fd = open(target, open_flags, 0600);
 		if (fd < 0) {
@@ -1527,14 +1651,10 @@ main(int argc, char **argv, char **envp)
 		}
 	}
 	if (strcmp(what, "save") == 0 || strcmp(what, "erase") == 0) {
-		if (file_mode) {
-			ok = save();
-		} else {
-			ok = claim();
-			if (ok) {
-				ok = strcmp(what, "save") == 0 ? save() : erase();
-				release();
-			}
+		ok = claim();
+		if (ok) {
+			ok = strcmp(what, "save") == 0 ? save() : erase();
+			release();
 		}
 	} else if (strcmp(what, "load") == 0) {
 		ok = load();
