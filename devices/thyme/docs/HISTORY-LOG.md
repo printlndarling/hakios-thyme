@@ -9434,5 +9434,23 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 | `out/thyme-boot/wfe-loader.fUyeCxFe/loader-thyme.efi` (`CPU0` event-stream `WFE`) | `3a25dbfac8e8475db7673a9a62a8c749f70b99e020b918091852da9b2349c165` |
 | `out/thyme-boot/wfe-loader.fUyeCxFe/xnu-usb.img` | `daeb86303d5879113a3b9a7096cf52a60d102826e44d7e6b55e6a4653075ce7c` |
 
+### Stepwise EPSS DVFS State Machine & Unlocked Home-Screen Desktop Regression under Normal DVFS (2026-11-30)
+
+- **Stepwise EPSS DVFS Ramp & De-escalation Fix (`PASS`)** (`devices/thyme/drivers/power/hakios.thyme_cpufreq.c`):
+  - Fixed `cpufreq_dvfs_thread()` jumping directly from `idle_r` to `cap` (`3.19 GHz` Prime / `2.42 GHz` Gold) on a single 200 ms window `>= 65%` and staying pinned at `cap` while load was `15%–64%`.
+  - Placed `mid_r` at `idle_r + (cap - idle_r) / 3`, stepping to `mid_r` on bursts `>= 35%`, climbing `+1` row per window only after `>= 4` consecutive windows `>= 85%`, and stepping back toward `mid_r` whenever load falls below `85%`.
+- **Comprehensive 155 s P0 Regression Run (`PASS`)** (`logs/soak.vinWxGRV/kernel.log`):
+  - Verified multi-restore `/private/var/hakios-stamp` (`1796016202`, `1796023287`, `1796031300`), directory/file permissions and `uid:gid` (`501:501`, `64:0`, `25:25`, `0:0`), and `SQLite format 3` headers across `Photos.sqlite`, `healthdb.sqlite`, `Data-local.sqlite`, `Calendar.sqlitedb`, `chrono.sql`, and `containers.sqlite3`.
+  - Verified live UFS reads (`kern.hakios.ufs_requests: 214 -> 218`, `ufs_errors: 0`) alongside `2,465,664` `CPU0` `WFE` sleeps.
+  - Verified locked standby (`43.6 °C`), screen wake + swipe-to-unlock into the SpringBoard home-screen desktop (`1080×2340` PNG with rendered Weather and Calendar widgets), 90 Hz unlocked desktop idle (`48%–50%` total CPU: `backboardd` `44%–46%`, `SpringBoard` `2%`, temperature `50.2–51.4 °C`, `slowed 0 times`), and full 16,453-entry generation-3 `var_store save/show` (`224,549,784` B, CRC `0x548dc78e`). Clean return to Android with `logdump` SHA-256 unchanged.
+
+| File | SHA-256 |
+|---|---|
+| `out/thyme-boot/startup-paths.0xz6mAE4/hakios-kernel` (stepwise EPSS DVFS + UFS `SEV` + BT FIFO drain) | `be5e23bfbb1c38603cd47f0dd73bb8899f50a1a69f11e477d4e3a139eaff440a` |
+| `logs/soak.vinWxGRV/kernel.log` (155 s P0 regression run) | `5b848abd5bce8524678d8c45e2a590d96daae7558f305beac4cabc870c1629ca` |
+| `out/thyme-boot/p0-power-regression.I9gP35JD/native-p0-regression.txt` | `7a5e6f120dcf8923da1d4da32ab6cfc3a8d2fd090d4fd955d79ad79a3503355d` |
+| `out/thyme-boot/p0-power-regression.I9gP35JD/desktop-screen.png` (1080×2340 unlocked home screen) | `3de34d11634634aef19137a07a02ada8756fe13ea2596a90701eefe859ecc144` |
+
+
 
 

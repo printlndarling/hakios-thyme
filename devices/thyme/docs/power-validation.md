@@ -2184,5 +2184,64 @@ Both `CPU0` (via `CNTKCTL_EL1` event-stream `WFE`) and `CPU1..7` (via
 XNU `cpu_idle()` `WFI`) now enter hardware clock-gated sleep when idle;
 deeper EL3 `PSCI_CPU_SUSPEND` power-rail collapse remains a future item.
 
+## Stepwise DVFS ramp and unlocked home-screen desktop regression under normal DVFS
+
+When waking the blanked 90 Hz OLED panel and swiping up to unlock into
+SpringBoard (`logs/soak.NqSta15b/kernel.log`), a single 200 ms interval
+above 65% load caused `cpufreq_dvfs_thread()` to jump `domain 1` (Gold)
+and `domain 2` (Prime, 3.19 GHz) directly from `idle_r` to `cap` and
+remain pinned at `cap` whenever load stayed between 15% and 64%, raising
+`cpu-1-3` from `44 °C` to `56.1 °C` within 2 s and tripping the
+`55.0 °C` `thermal_rise_stop` gradient guard.
+
+`devices/thyme/drivers/power/hakios.thyme_cpufreq.c` was updated so
+`cpufreq_dvfs_thread()` uses a symmetric stepwise state machine:
+- `mid_r` is placed at `idle_r + (cap - idle_r) / 3` (`~1.05 GHz` Silver,
+  `~1.28 GHz` Gold, `~1.53 GHz` Prime);
+- bursts `>= 35%` step immediately to `mid_r`, while sustained heavy
+  load (`>= 85%` for `>= 4` consecutive 200 ms windows) climbs `+1` row
+  per window toward `cap`;
+- moderate load (`35%–84%`) steps down `-1` row per window toward
+  `mid_r` when above `mid_r`, and light load (`< 35%`) drops back to
+  `mid_r` and then `idle_r`, preventing high-voltage top-row lock-in.
+
+A 155 s hardware regression run (`logs/soak.vinWxGRV/kernel.log`, SHA-256
+`5b848abd5bce8524678d8c45e2a590d96daae7558f305beac4cabc870c1629ca`,
+kernel `be5e23bfbb1c`, loader `3a25dbfac8e8`, companion `c43fb00c9764`)
+verified all five P0 regression checks under ordinary DVFS:
+
+1. **Multi-restore data integrity, ownership, permissions, and SQLite headers**:
+   `/private/var/hakios-stamp` retained both prior boot stamps
+   (`1796016202`, `1796023287`); directory/file permissions and `uid:gid`
+   matched (`mobile` `501:501` `0711`, `Keychains` `64:0` `0755`,
+   `wireless` `25:25` `0755`, `containers.sqlite3` `0:0` `0644`); all
+   six SQLite databases (`PhotoData/Photos.sqlite`, `Syndication.../Photos.sqlite`,
+   `healthdb.sqlite`, `Reminders/.../Data-local.sqlite`,
+   `Calendar.sqlitedb`, `chrono.sql`, `containers.sqlite3`) verified
+   `SQLite format 3` headers.
+2. **UFS communication & `CPU0` `WFE`/`SEV` wake**:
+   `kern.hakios.ufs_requests` advanced `214 -> 218` on live
+   `/dev/rufs_persist` reads (`16,384` B) with `kern.hakios.ufs_errors: 0`,
+   and `CPU0` logged `2,465,664` `WFE` sleeps.
+3. **Locked standby under ordinary DVFS**:
+   First-minute report logged `45.1 °C` (`cpu-1-5`, `slowed 0 times`),
+   and pre-unlock snapshot read `43.6 °C` (`436`), battery `26 °C`,
+   GPU `305 MHz`.
+4. **Screen wake, swipe-to-unlock, and home-screen desktop idle under ordinary DVFS**:
+   `rwtouch tap 0.5 0.5 wait 1 swipe 0.5 0.985 0.5 0.2 300` woke the
+   panel and unlocked into the SpringBoard home screen (verified by the
+   1080×2340 framebuffer capture showing live Weather and Calendar
+   widgets and all home-screen icons). After widget timeline completion,
+   90 Hz active-display desktop idle settled at `48%–50%` total CPU
+   (`backboardd` `44%–46%` for 90 Hz composition, `SpringBoard` `2%`,
+   all other 153 processes `0%–2%`), and hotspot temperature stayed at
+   `50.2–51.4 °C` (`slowed 0 times`).
+5. **Generation-3 `var_store` round-trip save & verification**:
+   Production `var_store` appended run stamp `1796031300`, packed all
+   `16,453` entries (`224,549,784` B, CRC `0x548dc78e`), and verified
+   `header right`. Clean return to Android with `logdump` SHA-256
+   unchanged.
+
+
 
 
