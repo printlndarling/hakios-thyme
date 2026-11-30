@@ -163,6 +163,10 @@ case "$1" in
         for arg in $profile_args; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
+        case " $XL_CMDLINE :${TEST_STARTUP_SYSCALLS:-0}" in
+            *" startup_syscalls=1 "*":1") ;;
+            *" startup_syscalls="*|*":1") exit 1 ;;
+        esac
         case " $XL_CMDLINE :$TEST_DISABLE_AUTO_UNLOCK" in
             *" autounlock=0 "*":1") ;;
             *" autounlock="*|*":1") exit 1 ;;
@@ -220,6 +224,16 @@ esac
     def test_startup_ramp_keeps_daily_hardware_and_guards(self):
         result = self.soak(SOAK_POWER_PROFILE="startup-ramp", TEST_POWER_PROFILE="startup-ramp")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_startup_syscalls_are_opt_in(self):
+        result = self.soak(SOAK_STARTUP_SYSCALLS="1", TEST_STARTUP_SYSCALLS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_startup_syscalls_fail_before_upload(self):
+        result = self.soak(SOAK_STARTUP_SYSCALLS="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SOAK_STARTUP_SYSCALLS", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
 
     def test_isolated_power_profiles_keep_guards(self):
         for profile in ("isolated", "equal-quantum"):

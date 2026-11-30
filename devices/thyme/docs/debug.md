@@ -125,6 +125,28 @@ guard markers. Processes that exit between reads can be missing
 from the ranking. Use one-shot `--snapshot` measurements for quiet
 desktop and standby when process attribution is unnecessary.
 
+### Targeted startup syscall counts
+
+Use `SOAK_STARTUP_SYSCALLS=1` for a guarded RAM Boot that needs
+to correlate the startup work of `lsd` and `containermanagerd`
+with their CPU time. After pinned HDB authentication, read both
+endpoints from the same boot.
+
+```sh
+python3 tools/hdb.py --host PHONE_LAN_IP shell /var/jb/usr/sbin/sysctl -n kern.hakios.startup_syscalls > calls-start.txt
+python3 tools/hdb.py --host PHONE_LAN_IP shell /redwood/bin/cputop --profile 2 8 > cpu-profile.txt
+python3 tools/hdb.py --host PHONE_LAN_IP shell /var/jb/usr/sbin/sysctl -n kern.hakios.startup_syscalls > calls-end.txt
+```
+
+The rows contain the process name, BSD syscall number and name,
+then cumulative counts for all dispatched calls, errors,
+`ENOENT`, and `EACCES` or `EPERM`. The interface requires root
+and the explicit boot option. The counters omit arguments, file
+paths, Mach messages, and calls rejected before dispatch.
+Read the rows as live cumulative samples and use the task CPU
+profile for CPU time. A return count provides no time or energy
+measurement.
+
 ## Windows-native OpenSSH
 
 Generate a separate client key with Windows OpenSSH in your Windows

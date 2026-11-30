@@ -445,6 +445,60 @@ Native profile `out/thyme-boot/startup-task-profile-run.lt3hGjHh/native-cpu-prof
 SHA-256
 `b8a40c36f167ccecac7b79baa9e77b9a49d6328554fdf46cc14cf6776123b212`.
 
+### BSD startup workload of LaunchServices and the container manager
+
+The opt-in `SOAK_STARTUP_SYSCALLS=1` reads root-only cumulative BSD
+call counters for `lsd` and `containermanagerd`. The disabled kernel
+path skips collection. No per-call formatting, argument copying or
+path logging runs during collection. Counts describe dispatches that
+completed and provide no per-call CPU time.
+
+Kernel `4c77e2404d33` ran companion `49d2476ed3f4` with the same
+ramp, hardware and safety limits. Android Dozing began at 30.3 °C
+CPU/GPU maximum and 27.5 °C battery. Authenticated Windows HDB
+captured two counter endpoints around eight complete two-second
+task intervals. Those intervals covered 16.042862 s and
+32.642357 core-s of sampled task CPU. `lsd` contributed about
+9.95 core-s and `containermanagerd` about 5.47 core-s. The
+`cputop` task used 8.472 ms of CPU. This observer figure excludes
+kernel accounting or SSH overhead.
+
+| Process | Completed BSD calls | Errors | Missing paths or objects | Access denied |
+|---|---:|---:|---:|---:|
+| `lsd` | 113693 | 12798 | 8931 | 0 |
+| `containermanagerd` | 50068 | 2618 | 2609 | 2 |
+
+`lsd` completed 18793 `getattrlist`, 8916 `open_nocancel`,
+7351 `open` and 5508 `getdirentries64` calls. The two open
+variants contributed 6265 `ENOENT` returns. The container
+manager completed 7740 `lstat64` calls, including 2601
+`ENOENT` returns. It also completed 2284 calls to `mkdirat`
+and 2284 to `chown`, with no errors in either group. These
+associate the task CPU evidence with metadata queries, directory
+enumeration and successful setup operations. Their specific paths
+and the cause of repeated operations remain unverified. The RAM
+boot mounts a fresh `/private/var` before applying the existing
+skeleton. Keep that boot phase separate from recurring daily use.
+
+Ordinary DVFS resumed at monotonic time 191.721047 s. The rise guard
+triggered at 63.1 °C and 28 °C battery after 4.409 s. The handoff
+marker came 1.601 s later. Android boot and the `logdump` digest
+comparison passed. The 60 °C absolute guard uses consecutive
+qualifying readings, and the reported sensor transition activated
+the rise guard while that confirmation window was still pending.
+Desktop idle and input power remain open.
+
+The host fixture covered feature gating, root-only access, process
+matching, syscall bounds and error classes. Arm64 linked with
+the established kext symbol-set failures. All 24 soak tests passed.
+
+Console `logs/soak.WQzhPY2x/kernel.log`, SHA-256
+`f60f298240bc9c8a2124c5bad8bc35c73424678442d9fd247853c2043674470e`.
+Native output
+`out/thyme-boot/startup-syscalls-run.iN4HAnll/native-startup-syscalls.txt`,
+SHA-256
+`17e664ee7bd0b14e901a9e06eda87aa2a4c263c151e63c4ec674a1ad3a5599b7`.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

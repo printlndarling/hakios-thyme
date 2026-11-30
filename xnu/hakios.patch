@@ -318,10 +318,19 @@ index fd7a94b..dcd2518 100644
  			console_write((char *)buf, cc);
  		} else {
 diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
-index 7fd9be1a5f38..0d035255b030 100644
+index 7fd9be1a5f38..25b8f38b6b00 100644
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
-@@ -36,6 +36,92 @@
+@@ -25,6 +25,8 @@
+ #include <sys/user.h>
+ #include <sys/errno.h>
+ #include <sys/kdebug.h>
++#include <os/atomic_private.h>
++#include <sys/sysctl.h>
+ #include <sys/sysent.h>
+ #include <sys/sysproto.h>
+ #include <sys/kauth.h>
+@@ -36,6 +38,168 @@
  #include <security/mac_framework.h>
  #endif
  
@@ -335,6 +344,82 @@ index 7fd9be1a5f38..0d035255b030 100644
 +static TUNABLE(uint32_t, systrace_level, "systrace", 0);
 +static TUNABLE_STR(systrace_name, MAXCOMLEN + 1, "systrace_name", "");
 +extern const char *syscallnames[];
++
++/* Optional startup measurement. Only named BSD calls and error classes are counted. */
++static TUNABLE(uint32_t, startup_syscalls, "startup_syscalls", 0);
++static const char *const startup_services[] = { "lsd", "containermanagerd" };
++#define STARTUP_SERVICE_COUNT (sizeof(startup_services) / sizeof(startup_services[0]))
++
++struct startup_syscall_counter {
++	uint64_t calls;
++	uint64_t errors;
++	uint64_t missing;
++	uint64_t denied;
++};
++
++static struct startup_syscall_counter startup_counts[STARTUP_SERVICE_COUNT][SYS_MAXSYSCALL];
++
++static void
++startup_count_syscall(struct proc *proc, unsigned short code, int error)
++{
++	const char *name = proc_best_name(proc);
++	for (size_t i = 0; i < STARTUP_SERVICE_COUNT; i++) {
++		if (strcmp(name, startup_services[i]) != 0) {
++			continue;
++		}
++		if (code >= SYS_MAXSYSCALL) {
++			return;
++		}
++		struct startup_syscall_counter *count = &startup_counts[i][code];
++		os_atomic_inc(&count->calls, relaxed);
++		if (error != 0 && error != ERESTART && error != EJUSTRETURN) {
++			os_atomic_inc(&count->errors, relaxed);
++			if (error == ENOENT) {
++				os_atomic_inc(&count->missing, relaxed);
++			} else if (error == EACCES || error == EPERM) {
++				os_atomic_inc(&count->denied, relaxed);
++			}
++		}
++		return;
++	}
++}
++
++static int
++startup_syscall_snapshot SYSCTL_HANDLER_ARGS
++{
++	if (startup_syscalls != 1) {
++		return ENOTSUP;
++	}
++	if (suser(kauth_cred_get(), NULL) != 0) {
++		return EPERM;
++	}
++	static const char header[] = "startup_syscalls 1\n";
++	int error = SYSCTL_OUT(req, header, sizeof(header) - 1);
++	for (size_t i = 0; i < STARTUP_SERVICE_COUNT && error == 0; i++) {
++		for (unsigned code = 0; code < SYS_MAXSYSCALL && error == 0; code++) {
++			const struct startup_syscall_counter *count = &startup_counts[i][code];
++			const uint64_t calls = os_atomic_load(&count->calls, relaxed);
++			if (calls == 0) {
++				continue;
++			}
++			char row[128];
++			int size = snprintf(row, sizeof(row), "%s %u %s %llu %llu %llu %llu\n",
++			    startup_services[i], code, syscallnames[code], calls,
++			    os_atomic_load(&count->errors, relaxed), os_atomic_load(&count->missing, relaxed),
++			    os_atomic_load(&count->denied, relaxed));
++			if (size < 0 || (size_t)size >= sizeof(row)) {
++				return EOVERFLOW;
++			}
++			error = SYSCTL_OUT(req, row, (size_t)size);
++		}
++	}
++	return error != 0 ? error : SYSCTL_OUT(req, "", 1);
++}
++
++SYSCTL_DECL(_kern_hakios);
++SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_syscalls,
++    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_syscall_snapshot, "A",
++    "Optional startup BSD syscall counters for LaunchServices and the mobile container manager");
 +
 +static void
 +systrace_report(struct proc *proc, unsigned short syscode, struct uthread *uthread, int error)
@@ -414,10 +499,13 @@ index 7fd9be1a5f38..0d035255b030 100644
  #if CONFIG_DTRACE
  extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
  extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
-@@ -181,6 +267,10 @@ unix_syscall(
+@@ -181,6 +345,13 @@ unix_syscall(
  	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
  	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
  
++	if (__improbable(startup_syscalls == 1)) {
++		startup_count_syscall(proc, syscode, error);
++	}
 +	if (__improbable(systrace_level != 0)) {
 +		systrace_report(proc, syscode, uthread, error);
 +	}

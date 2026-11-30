@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## Targeted BSD startup call counts over HDB (2026-11-30)
+
+- Pinned Windows HDB captured two counter endpoints and eight
+  timed process intervals with the guarded ramp. `lsd` completed
+  113693 BSD calls and `containermanagerd` completed 50068.
+  The latter recorded 2284 successful `mkdirat` and 2284
+  successful `chown` calls. `lsd` returned `ENOENT` 8931 times.
+- The rise guard triggered at 63.1 °C with the battery at 28 °C.
+  Handoff took 1.601 s. Android boot and `logdump` digest checks
+  passed. The workloads still lack path-level attribution, a
+  settled desktop window and measured input power.
+- Arm64 linked and all 24 soak tests passed. Console
+  `logs/soak.WQzhPY2x/kernel.log`, SHA-256
+  `f60f298240bc9c8a2124c5bad8bc35c73424678442d9fd247853c2043674470e`.
+
 ## Timed startup task CPU sampling over native HDB (2026-11-30)
 
 - The arm64 profiler records monotonic scan times, task CPU totals,
