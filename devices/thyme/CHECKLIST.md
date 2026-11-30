@@ -15,7 +15,7 @@ Status legend:
 | Component | Silicon / Device Tree | Priority | Status | Current Notes |
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz), thermal cap and staged startup-cap release |
-| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | UEFI still serves BlockIo fallback, charger polling and kernel return. Mailbox SEV reduced CPU0 WFE calls by 96.86% in a paired thyme RAM test. CPU0 return self-test and fixed checkpoint 10 passed on thyme. Full direct boot still loses USB. [Probe](docs/power-validation.md#cpu0-direct-entry-experiment). |
+| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | UEFI still serves BlockIo fallback, charger polling and kernel return. Mailbox SEV reduced CPU0 WFE calls by 96.86% in a paired thyme RAM test. CPU0 checkpoint 10 returned with the APSS watchdog armed. A minimal one-core direct boot still lost USB. [Probe](docs/power-validation.md#cpu0-direct-entry-experiment). |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |
 | Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |

@@ -1,5 +1,11 @@
 ## Chronological Verification Logs & Evidence
 
+## APSS watchdog before CPU0 entry (2026-12-01)
+
+Mu-Silicium armed and petted the counter. CPU0 checkpoint 10 returned to
+the loader and disarmed it. Android booted with the same `logdump` hash.
+A minimal one-core boot still lost USB. See the [CPU0 record](power-validation.md#apss-watchdog-before-cpu0-entry).
+
 ## Installed Edition on native UFS in QEMU (2026-12-01)
 
 The same virtual UFS disk supplied the APFS root, both cryptexes and

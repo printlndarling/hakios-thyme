@@ -2694,6 +2694,63 @@ wdt_arm(void)
 	wdt_armed = (r_pet == 0);
 }
 
+/* Thyme's APSS watchdog can protect a CPU0 handoff before XNU maps it. */
+#define APSS_WDT_PA    0x17c10000ULL
+#define APSS_WDT_RST   (0x04 / sizeof(uint32_t))
+#define APSS_WDT_CTL   (0x08 / sizeof(uint32_t))
+#define APSS_WDT_BARK  (0x10 / sizeof(uint32_t))
+#define APSS_WDT_BITE  (0x14 / sizeof(uint32_t))
+
+static volatile uint32_t *const apss_wdt = (volatile uint32_t *)(uintptr_t)APSS_WDT_PA;
+
+static int
+apss_wdt_ready(void)
+{
+	if (PLAT != &platform_thyme || (READ_SYSREG(CurrentEL) >> 2) != 1) {
+		return 0;
+	}
+
+	uint64_t saved_par = READ_SYSREG(PAR_EL1), read_par, write_par;
+	__asm__ volatile ("at s1e1r, %2\nisb\nmrs %0, par_el1\n"
+	    "at s1e1w, %2\nisb\nmrs %1, par_el1\nmsr par_el1, %3\nisb"
+	    : "=&r"(read_par), "=&r"(write_par) : "r"(APSS_WDT_PA), "r"(saved_par) : "memory");
+
+	/* Require an identity Device mapping with both permissions. */
+	const uint64_t pa_mask = 0x0000fffffffff000ULL;
+	if ((read_par & 1) || (write_par & 1) || (read_par >> 56) > 0xf || (write_par >> 56) > 0xf ||
+	    (read_par & pa_mask) != APSS_WDT_PA || (write_par & pa_mask) != APSS_WDT_PA) {
+		return 0;
+	}
+	/* Leave firmware's watchdog alone if it is active or has a different timeout. */
+	return apss_wdt[APSS_WDT_CTL] == 0 &&
+	       apss_wdt[APSS_WDT_BARK] == 524287u && apss_wdt[APSS_WDT_BITE] == 1048575u;
+}
+
+static int
+apss_wdt_start(void)
+{
+	if (!apss_wdt_ready()) {
+		return 0;
+	}
+	apss_wdt[APSS_WDT_RST] = 1;
+	apss_wdt[APSS_WDT_CTL] = 1;
+	__asm__ volatile ("dsb sy" : : : "memory");
+	return (apss_wdt[APSS_WDT_CTL] & 1u) != 0;
+}
+
+static void
+apss_wdt_stop(void)
+{
+	apss_wdt[APSS_WDT_CTL] = 0;
+	apss_wdt[APSS_WDT_RST] = 1;
+	__asm__ volatile ("dsb sy" : : : "memory");
+	if (apss_wdt[APSS_WDT_CTL] != 0) {
+		print("APSS watchdog: failed to disarm on return, resetting\n");
+		reboot();
+	}
+	print("APSS watchdog: disarmed after loader return\n");
+}
+
 /* ------------------------------------------------------------------------ */
 /* UEFI exception hook: put the fault into the log instead of on the screen  */
 
@@ -3229,6 +3286,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	uint64_t this_mpidr = READ_SYSREG(MPIDR_EL1) & 0xFFFFFF, kernel_mpidr = this_mpidr;
 	/* "cpus=N" or "cpumask=M" there too: the kernel may have more cores than the one it starts on */
 	int more_cores = 0, battery_requested = 0, watchdog_requested = 0, ufs_requested = 0;
+	int apss_wdt_boot = 0;
 	/* "torch=N" (not 0) there too: the phone's flashlight is the kernel's (drivers/camera/hakios.torch.c) */
 	int torch_requested = 0;
 	/* "cam=5" there too: the phone's wide camera is Darwin's (drivers/camera/hakios.camera.c) */
@@ -3257,6 +3315,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 		    (c[9] == 0 || c[9] == ' ');
 		watchdog_requested |= starts_with(c, "wdt=1") && (c == pi.cmdline || c[-1] == ' ') &&
 		    (c[5] == 0 || c[5] == ' ');
+		apss_wdt_boot |= starts_with(c, "apss_wdt_boot=1") && (c == pi.cmdline || c[-1] == ' ') &&
+		    (c[15] == 0 || c[15] == ' ');
 		torch_requested |= starts_with(c, "torch=") && (c == pi.cmdline || c[-1] == ' ') && c[6] >= '1' && c[6] <= '9';
 		camera_requested |= starts_with(c, "cam=5") && (c == pi.cmdline || c[-1] == ' ') && (c[5] == 0 || c[5] == ' ');
 		baseband_requested |= (starts_with(c, "pcie2_mhi=2") && (c == pi.cmdline || c[-1] == ' ') &&
@@ -3327,6 +3387,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	    !battery_requested || !charger_enabled || block_write_requested || kernel_budget == 0 ||
 	    kernel_budget > 999999 || kernel_live == NULL || !has_return_stub)) {
 		print("usb: handoff requires a timed, read-only run with its watcher, wdt=1 and battery=1\n");
+		return 0;
+	}
+
+	if (apss_wdt_boot && (kernel_mpidr != this_mpidr || usb_handoff || block_write_requested ||
+	    !has_return_stub || (checkpoint == 0 &&
+	    (!watchdog_requested || kernel_budget == 0 || kernel_budget > 999999)))) {
+		print("APSS watchdog: requires a timed, read-only CPU0 run with wdt=1 or a checkpoint\n");
 		return 0;
 	}
 
@@ -3519,6 +3586,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	dt_prop_str(&w, "hakios-board", plat->name);
 	if (usb_handoff) {
 		dt_prop_u32(&w, "hakios-usb-handoff", 1);
+	}
+	if (apss_wdt_boot) {
+		dt_prop_u32(&w, "hakios-apss-wdt-loader", 1);
 	}
 	/* how the kernel is to ask the firmware for more cores (PSCI) */
 	dt_prop_str(&w, "psci-method", plat->psci_hvc ? "hvc" : "smc");
@@ -3755,6 +3825,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	if (kernel_mpidr != this_mpidr) {
 		print("the kernel will run on core %x (this is core %x)\n", kernel_mpidr, this_mpidr);
 	}
+	if (apss_wdt_boot) {
+		if (!apss_wdt_start()) {
+			print("APSS watchdog: unavailable or already armed, CPU0 experiment refused\n");
+			return 0;
+		}
+		print("APSS watchdog: armed before CPU0 handoff (32 s)\n");
+	}
 	print("jumping to %x\n", entry_va + slide);
 	flush_log();
 	if (usb_handoff) {
@@ -3898,6 +3975,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 		} else {
 			set_result("returned", klog_len, 0);
 		}
+	}
+	if (apss_wdt_boot) {
+		apss_wdt_stop();
 	}
 	write_logs(klog, klog_len);
 	return 1;

@@ -117,6 +117,8 @@ static uint16_t pon_apid = UMI_NO_APID, gpio_apid = UMI_NO_APID, rtc_apid = UMI_
 static bool keys_started, rtc_ready;
 static int keys_sleep_chan, qrng_ready, hall_closed;
 static int wdt_ctl, wdt_sts, wdt_armed, wdt_pets;
+static bool wdt_from_loader;
+static uint64_t wdt_pet_deadline;
 static int venus_fw_size, cdsp_fw_size, venus_ready, venus_segments, cdsp_ready, cdsp_segments;
 static int cdsp_smp2p_state = -1, cdsp_smp2p_fresh_ready;
 static unsigned cdsp_probe_ticks, cdsp_glink_ticks;
@@ -653,7 +655,8 @@ keys_thread(__unused void *arg, __unused wait_result_t result)
 		}
 		thyme_cdsp_poll();
 		thyme_cdsp_glink_poll();
-		if (wdt_armed && wdt_base != 0 && ++wdt_ticks >= 200u) {
+		if (wdt_armed && wdt_base != 0 && ++wdt_ticks >= 200u &&
+		    (!wdt_from_loader || mach_absolute_time() < wdt_pet_deadline)) {
 			wdt_ticks = 0;
 			uint32_t sts_before = keys_reg(wdt_base, UMI_WDT_STS);
 
@@ -2097,6 +2100,12 @@ hakios_wdt_quiesce(void)
 		}
 	}
 	if (wdt_base != 0 && wdt_armed) {
+		if (wdt_from_loader) {
+			wdt_armed = 0;
+			keys_write(wdt_base, UMI_WDT_RST, 1u);
+			hakios_tl("UMI wdt: left armed for CPU0 loader return (pets=%d)\n", wdt_pets);
+			return;
+		}
 		keys_write(wdt_base, UMI_WDT_CTL, 0u);
 		keys_write(wdt_base, UMI_WDT_RST, 1u);
 		uint32_t ctl = keys_reg(wdt_base, UMI_WDT_CTL);
@@ -2124,6 +2133,27 @@ thyme_wdt_probe(void)
 	wdt_ctl = (int)ctl;
 	wdt_sts = (int)sts;
 	hakios_tl("UMI wdt: 0x17c10000 ctl=%#x sts=%#x bark=%u bite=%u\n", ctl, sts, bark, bite);
+
+	DTEntry chosen;
+	const void *inherited;
+	unsigned int size;
+	if (ctl == 1u && bark == 524287u && bite == 1048575u &&
+	    SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+	    SecureDTGetProperty(chosen, "hakios-apss-wdt-loader", &inherited, &size) == kSuccess &&
+	    size == sizeof(uint32_t) && *(const uint32_t *)inherited == 1u) {
+		uint32_t seconds = 0;
+		if (PE_parse_boot_argn("loader_return_after", &seconds, sizeof(seconds)) &&
+		    seconds > 0 && seconds <= 999999) {
+			/* Bound pets even if the timed return cannot get out of XNU. */
+			clock_interval_to_deadline(seconds + 10u, NSEC_PER_SEC, &wdt_pet_deadline);
+			keys_write(wdt_base, UMI_WDT_RST, 1u);
+		}
+		wdt_from_loader = true;
+		wdt_armed = 1;
+		hakios_tl("UMI wdt: inherited from the CPU0 loader (bark=16s bite=32s, window=%u s)\n",
+		    wdt_pet_deadline != 0 ? seconds + 10u : 0u);
+		return;
+	}
 
 	uint32_t wdt_en = 0;
 	if (PE_parse_boot_argn("wdt", &wdt_en, sizeof(wdt_en)) && wdt_en == 1) {

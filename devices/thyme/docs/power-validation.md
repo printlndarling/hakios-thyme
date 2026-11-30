@@ -2341,3 +2341,17 @@ The complete direct path remains experimental on thyme.
 The seven-core regression returned on schedule after 45 s with 220 native
 reads and zero errors. Android booted and logdump matched
 (`9ba13c9645b8`).
+
+### APSS watchdog before CPU0 entry
+
+The experimental `apss_wdt_boot=1` arms thyme's APSS watchdog before
+the jump into XNU, using the firmware's 16 s bark and 32 s bite settings.
+XNU can take over the pets for the timed run and leaves the watchdog
+armed until the loader returns. QEMU rejected the option outside thyme.
+
+On thyme, the counter advanced and reset on a pet. Checkpoint 10 returned
+and the loader disarmed it. Android booted and `logdump` matched
+(console `04e01e86bf75`). A later 38 s one-core RAM run lost USB and
+did not return automatically in its observation window. The follow-up
+limits XNU's pet window to the requested run time plus 10 s. The new pet
+deadline and recovery after a hardware watchdog bite remain unverified on thyme.
