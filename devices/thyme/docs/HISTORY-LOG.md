@@ -9478,3 +9478,6 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - Added `plan-system` and `write-system` for the three-container APFS prefix.
   Offline tests passed, including validation of the 8,365,539,328-byte
   build image. Physical provisioning remains pending.
+- HFSX provisioning replayed the built sparse image on a local block
+  file. All 11 written ranges matched by SHA-256, sentinels in the APFS
+  prefix and skipped blocks matched, and read-only `fsck.hfsplus` passed.

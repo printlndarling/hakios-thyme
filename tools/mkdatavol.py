@@ -20,6 +20,8 @@ including both volume headers, the allocation bitmap, trees and the journal.
 Case-sensitive (HFSX), as Darwin's own data volume is, and journaled.
 """
 import argparse
+from dataclasses import dataclass
+import hashlib
 import os
 import struct
 import subprocess
@@ -95,6 +97,68 @@ def used_blocks(img, blocks):
     if not used(0) or not used(blocks - 1):
         raise ValueError('the primary and alternate header blocks must be marked in use')
     return used
+
+
+@dataclass(frozen=True)
+class DataExtent:
+    first: int
+    blocks: int
+    staged_block: int | None
+    digest: str | None
+
+
+def stage_sparse_data(source, bundle, darwin_blocks):
+    """Validate a mkdatavol image and stage its RAW blocks contiguously."""
+    header = source.read(28)
+    if len(header) != 28:
+        raise ValueError('truncated sparse data header')
+    magic, major, minor, header_size, chunk_size, bs, blocks, chunks, checksum = struct.unpack(
+        '<IHHHHIIII', header)
+    if (magic, major, minor, header_size, chunk_size, bs, blocks, checksum) != (
+            MAGIC, 1, 0, 28, 12, BS, darwin_blocks, 0) or not 0 < chunks <= blocks:
+        raise ValueError('sparse data header does not match the approved darwin geometry')
+
+    first = 0
+    extents = []
+    for _ in range(chunks):
+        header = source.read(12)
+        if len(header) != 12:
+            raise ValueError('truncated sparse data chunk header')
+        kind, reserved, count, size = struct.unpack('<HHII', header)
+        if reserved or not 0 < count <= blocks - first:
+            raise ValueError(f'invalid sparse data chunk at darwin block {first}')
+        if kind == DONT_CARE and size == 12:
+            first += count
+            continue
+        if first < DATA_FIRST:
+            raise ValueError(f'sparse data writes before the HFSX boundary at block {DATA_FIRST}')
+        if kind == RAW and size == 12 + count * BS:
+            staged_block = bundle.tell() // BS
+            digest = hashlib.sha256()
+            remaining = count * BS
+            while remaining:
+                data = source.read(min(remaining, 1 << 20))
+                if not data:
+                    raise ValueError(f'truncated RAW chunk at darwin block {first}')
+                bundle.write(data)
+                digest.update(data)
+                remaining -= len(data)
+            extents.append(DataExtent(first, count, staged_block, digest.hexdigest()))
+        elif kind == FILL and size == 16 and source.read(4) == bytes(4):
+            extents.append(DataExtent(first, count, None, None))
+        else:
+            raise ValueError(f'unsupported sparse data chunk at darwin block {first}')
+        first += count
+
+    if first != blocks or source.read(1):
+        raise ValueError('sparse data chunks do not exactly cover the declared image')
+    for block, within_block in ((DATA_FIRST, 1024), (blocks - 1, BS - 1024)):
+        extent = next((e for e in extents if e.first <= block < e.first + e.blocks), None)
+        if extent is None or extent.staged_block is None:
+            raise ValueError(f'expected a RAW HFSX volume header at darwin block {block}')
+        byte = (extent.staged_block + block - extent.first) * BS + within_block
+        volume_header(bundle, byte, blocks - DATA_FIRST)
+    return extents
 
 
 def main():

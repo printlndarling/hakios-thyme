@@ -6,6 +6,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import uuid
 
 from apfs.apfs import NX_MAGIC, fletcher64
 from gpt import APFS_CONTAINER, BS, crc, seal
-from mkdatavol import DATA_FIRST, MIN_DARWIN_BLOCKS
+from mkdatavol import DATA_FIRST, DONT_CARE, FILL, HFS_JOURNALED, MAGIC, MIN_DARWIN_BLOCKS, RAW, chunk
 
 spec = importlib.util.spec_from_file_location('darwin_write', Path(__file__).with_name('darwin-write.py'))
 writer = importlib.util.module_from_spec(spec)
@@ -243,6 +244,105 @@ dd() {{
             self.assertIn(f'of={writer.DEV} bs={BS} seek=0 count=6 conv=notrunc,fsync', guarded)
             readback.assert_called_once_with(0, 6, self.target)
 
+
+    def data_image(self, front=None, fill=bytes(4), volume_blocks=None):
+        expected_blocks = self.target.blocks - DATA_FIRST
+        volume_blocks = expected_blocks if volume_blocks is None else volume_blocks
+        primary, alternate = bytearray(BS), bytearray(BS)
+        for header, at in ((primary, 1024), (alternate, BS - 1024)):
+            header[at:at + 2] = b'HX'
+            struct.pack_into('>I', header, at + 4, HFS_JOURNALED)
+            struct.pack_into('>II', header, at + 40, BS, volume_blocks)
+        chunks = [chunk(DONT_CARE, DATA_FIRST, 0) if front is None else front,
+                  chunk(RAW, 1, BS) + primary,
+                  chunk(FILL, 1, 4) + fill,
+                  chunk(DONT_CARE, expected_blocks - 3, 0),
+                  chunk(RAW, 1, BS) + alternate]
+        self.image.write_bytes(struct.pack('<IHHHHIIII', MAGIC, 1, 0, 28, 12, BS, self.target.blocks,
+                                         len(chunks), 0) + b''.join(chunks))
+        return primary, alternate
+
+    def test_malformed_data_images_are_refused_before_android_contact(self):
+        with patch.object(writer, 'identity') as identity:
+            for options, reason in (
+                ({'front': chunk(DONT_CARE, DATA_FIRST - 1, 0)}, 'before the HFSX boundary'),
+                ({'front': chunk(RAW, 1, BS) + bytes(BS)}, 'before the HFSX boundary'),
+                ({'fill': b'1234'}, 'unsupported sparse data chunk'),
+                ({'volume_blocks': 1}, 'wrong geometry'),
+            ):
+                with self.subTest(reason=reason):
+                    self.data_image(**options)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        writer.cmd_data(str(self.image), self.target)
+            self.data_image()
+            self.image.write_bytes(self.image.read_bytes()[:-BS])
+            with self.assertRaisesRegex(ValueError, 'truncated RAW chunk'):
+                writer.cmd_data(str(self.image), self.target)
+            identity.assert_not_called()
+
+    def test_data_install_writes_only_raw_and_fill_extents(self):
+        primary, alternate = self.data_image()
+        darwin, staged = self.image.with_name('mock-darwin'), self.image.with_name('staging')
+        sentinel = b'keep'
+        untouched = (0, DATA_FIRST - 1, DATA_FIRST + 2, self.target.blocks - 2)
+        with darwin.open('wb') as disk:
+            disk.truncate(self.target.blocks * BS)
+            for block in untouched + (DATA_FIRST + 1,):
+                disk.seek(block * BS)
+                disk.write(sentinel)
+        run_real = subprocess.run
+
+        def upload(args, **kwargs):
+            self.assertEqual(args[:2], ['adb', 'push'])
+            self.assertEqual(args[3], str(staged))
+            shutil.copyfile(args[2], args[3])
+            self.assertEqual(staged.read_bytes(), primary + alternate)
+            return subprocess.CompletedProcess(args, 0, '', '')
+
+        fail_alternate = False
+
+        def android(script):
+            if fail_alternate:
+                script = f"""
+dd() {{
+    case " $* " in
+        *" seek={self.target.blocks - 1} "*) return 1 ;;
+    esac
+    command dd "$@"
+}}
+""" + script
+            return run_real(['bash'], input=script, capture_output=True, text=True, check=True).stdout
+
+        with (patch.object(writer, 'identity', return_value='mock identity'),
+              patch.object(writer, 'planned_guard', return_value='set -e\nset -o pipefail\n'),
+              patch.object(writer, 'DEV', str(darwin)), patch.object(writer, 'staged_path', return_value=str(staged)),
+              patch.object(writer, 'phone', side_effect=android), patch.object(writer, 'log'),
+              patch.object(writer.subprocess, 'run', side_effect=upload) as push):
+            writer.cmd_data(str(self.image), self.target)
+            with patch.dict(os.environ, {'DARWIN_WRITE': ''}):
+                with self.assertRaisesRegex(writer.Refused, 'DARWIN_WRITE=yes is not set'):
+                    writer.cmd_data(str(self.image), self.target, write=True)
+            push.assert_not_called()
+            with patch.dict(os.environ, {'DARWIN_WRITE': 'yes'}):
+                fail_alternate = True
+                with self.assertRaises(subprocess.CalledProcessError):
+                    writer.cmd_data(str(self.image), self.target, write=True)
+                self.assertFalse(staged.exists())
+                with darwin.open('rb') as disk:
+                    disk.seek(DATA_FIRST * BS)
+                    self.assertEqual(disk.read(BS), bytes(BS))
+                fail_alternate = False
+                writer.cmd_data(str(self.image), self.target, write=True)
+            self.assertEqual(push.call_count, 2)
+        self.assertFalse(staged.exists())
+        with darwin.open('rb') as disk:
+            for block, value in ((DATA_FIRST, primary), (DATA_FIRST + 1, bytes(BS)),
+                                 (self.target.blocks - 1, alternate)):
+                disk.seek(block * BS)
+                self.assertEqual(disk.read(BS), value)
+            for block in untouched:
+                disk.seek(block * BS)
+                self.assertEqual(disk.read(len(sentinel)), sentinel)
 
 if __name__ == '__main__':
     unittest.main()

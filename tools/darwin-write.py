@@ -10,6 +10,8 @@ Commands:
   darwin-write.py write IMAGE BLOCK     with DARWIN_WRITE=yes: IMAGE at darwin's block BLOCK, read back and compared
   darwin-write.py --gpt HEAD TAIL plan-system IMAGE   check a packed APFS prefix and show the write
   darwin-write.py --gpt HEAD TAIL write-system IMAGE  with DARWIN_WRITE=yes: write and verify that prefix
+  darwin-write.py --gpt HEAD TAIL plan-data IMAGE     check a sparse HFSX image and its write ranges
+  darwin-write.py --gpt HEAD TAIL write-data IMAGE    with DARWIN_WRITE=yes: initialize and verify HFSX
   darwin-write.py zero  BLOCK COUNT     with DARWIN_WRITE=yes: zeros over COUNT blocks, read back and compared
   darwin-write.py selftest              the refusals, against this tool's own checks and a GPT read now (writes nothing)
 
@@ -19,7 +21,8 @@ Both copies must validate and match the current phone byte for byte. The
 partition node, number, name, start and size must also agree. This mode
 allows regular writes only from the data boundary at block 2042368.
 The system commands accept three packed APFS containers and always start
-at block 0, ending before the data boundary.
+at block 0, ending before the data boundary. The data commands accept
+mkdatavol.py images and write only their RAW and zero FILL chunks.
 Without --gpt the tool retains the legacy sda34 identity and its original
 write range, including the cryptexes from block 1374208 onward.
 
@@ -31,6 +34,7 @@ Every attempt, refused or done, goes into logs/darwin-write.log.
 """
 import argparse
 import binascii
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import os
@@ -38,11 +42,12 @@ import shlex
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
 from gpt import BS, read_pair
-from mkdatavol import DATA_FIRST, darwin_entry
+from mkdatavol import DATA_FIRST, darwin_entry, stage_sparse_data
 from mkflashroot import inspect_prefix
 
 NAME = 'darwin'
@@ -312,16 +317,12 @@ def cmd_system(image, target, write=False):
     copy_image(image, 0, count, digest, target, identity(target), write)
 
 
-def copy_image(image, block, count, digest, target, who, write):
-    temporary = '/data/local/tmp/darwin-write-' + uuid.uuid4().hex + '.img'
-    dd = 'dd if=%s of=%s bs=%d seek=%d count=%d conv=notrunc,fsync' % (temporary, DEV, BS, block, count)
-    log('%s: %s (%d blocks, sha256 %s) at darwin blocks %d..%d (bytes %d..%d); %s; would run: %s' % (
-        'write' if write else 'plan', image, count, digest, block, block + count - 1, block * BS,
-        (block + count) * BS - 1, who, dd))
-    if not write:
-        return
-    if os.environ.get('DARWIN_WRITE') != 'yes':
-        raise Refused('DARWIN_WRITE=yes is not set: nothing written')
+def staged_path():
+    return '/data/local/tmp/darwin-write-' + uuid.uuid4().hex + '.img'
+
+
+@contextmanager
+def staged_image(image, temporary, digest):
     try:
         r = subprocess.run(['adb', 'push', image, temporary], capture_output=True, text=True)
         if r.returncode != 0:
@@ -329,6 +330,26 @@ def copy_image(image, block, count, digest, target, who, write):
         there = phone('sha256sum %s\n' % shlex.quote(temporary)).split()
         if not there or there[0] != digest:
             raise Refused('the staged image digest differs from the approved input')
+        yield
+    finally:
+        phone('rm -f %s\n' % shlex.quote(temporary))
+
+
+def require_write_authorization():
+    if os.environ.get('DARWIN_WRITE') != 'yes':
+        raise Refused('DARWIN_WRITE=yes is not set: nothing written')
+
+
+def copy_image(image, block, count, digest, target, who, write):
+    temporary = staged_path()
+    dd = 'dd if=%s of=%s bs=%d seek=%d count=%d conv=notrunc,fsync' % (temporary, DEV, BS, block, count)
+    log('%s: %s (%d blocks, sha256 %s) at darwin blocks %d..%d (bytes %d..%d); %s; would run: %s' % (
+        'write' if write else 'plan', image, count, digest, block, block + count - 1, block * BS,
+        (block + count) * BS - 1, who, dd))
+    if not write:
+        return
+    require_write_authorization()
+    with staged_image(image, temporary, digest):
         identity(target)
         out = phone(guarded(dd, target))
         log('dd: ' + ' '.join(out.split()))
@@ -337,8 +358,42 @@ def copy_image(image, block, count, digest, target, who, write):
                                                           'the same' if back == digest else 'DIFFERENT'))
         if back != digest:
             raise Refused('what was read back is not what was written')
-    finally:
-        phone('rm -f %s\n' % shlex.quote(temporary))
+
+
+def cmd_data(image, target, write=False):
+    if target is None:
+        raise Refused('data provisioning requires --gpt HEAD TAIL')
+    with tempfile.TemporaryDirectory() as work:
+        bundle_path = os.path.join(work, 'data.raw')
+        with open(image, 'rb') as source, open(bundle_path, 'w+b') as bundle:
+            extents = stage_sparse_data(source, bundle, target.blocks)
+        for extent in extents:
+            blocks_ok(extent.first, extent.blocks, target)
+        who = identity(target)
+        block_count = sum(extent.blocks for extent in extents)
+        log(f'{"write-data" if write else "plan-data"}: {image}: {len(extents)} ranges, '
+            f'{block_count} blocks of HFSX initialization data; {who}')
+        if not write:
+            return
+        require_write_authorization()
+
+        temporary = staged_path()
+        with staged_image(bundle_path, temporary, sha256_file(bundle_path)):
+            # Write the primary header's extent last. A failed run still requires a complete retry.
+            commands = []
+            for extent in (*extents[1:], extents[0]):
+                if extent.staged_block is None:
+                    data = '/dev/zero'
+                else:
+                    data = f'{temporary} skip={extent.staged_block}'
+                commands.append(f'dd if={data} of={DEV} bs={BS} seek={extent.first} '
+                                f'count={extent.blocks} conv=notrunc,fsync')
+            phone(guarded('\n'.join(commands), target))
+            for extent in extents:
+                digest = extent.digest or sha256_zeros(extent.blocks * BS)
+                if phone_sum(extent.first, extent.blocks, target) != digest:
+                    raise Refused(f'HFSX readback differs at darwin block {extent.first}')
+        log(f'write-data: SHA-256 readback matched all {len(extents)} ranges')
 
 
 def cmd_zero(block, count, target=None):
@@ -346,8 +401,7 @@ def cmd_zero(block, count, target=None):
     who = identity(target)
     dd = 'dd if=/dev/zero of=%s bs=%d seek=%d count=%d conv=notrunc,fsync' % (DEV, BS, block, count)
     log('zero: darwin blocks %d..%d; %s; runs: %s' % (block, block + count - 1, who, dd))
-    if os.environ.get('DARWIN_WRITE') != 'yes':
-        raise Refused('DARWIN_WRITE=yes is not set: nothing written')
+    require_write_authorization()
     out = phone(guarded(dd, target))
     log('dd: ' + ' '.join(out.split()))
     back, want = phone_sum(block, count, target), sha256_zeros(count * BS)
@@ -411,7 +465,8 @@ def cmd_selftest():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--gpt', nargs=2, metavar=('HEAD', 'TAIL'), help='approved paired GPT snapshots of UFS LUN 0')
-    parser.add_argument('command', choices=('check', 'sum', 'plan', 'write', 'plan-system', 'write-system', 'zero', 'selftest'))
+    parser.add_argument('command', choices=('check', 'sum', 'plan', 'write', 'plan-system', 'write-system',
+                                            'plan-data', 'write-data', 'zero', 'selftest'))
     parser.add_argument('args', nargs='*')
     args = parser.parse_args()
     command, a = args.command, args.args
@@ -429,6 +484,8 @@ def main():
             cmd_plan(a[0], number(a[1]), target, write=(command == 'write'))
         elif command in ('plan-system', 'write-system') and len(a) == 1:
             cmd_system(a[0], target, write=(command == 'write-system'))
+        elif command in ('plan-data', 'write-data') and len(a) == 1:
+            cmd_data(a[0], target, write=(command == 'write-data'))
         elif command == 'zero' and len(a) == 2:
             cmd_zero(number(a[0]), number(a[1]), target)
         elif command == 'selftest' and not a and target is None:
