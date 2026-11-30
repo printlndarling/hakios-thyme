@@ -31,7 +31,19 @@
 | NFC 与视频 VPU | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 握手就绪；Venus 固件准备与 MVS0C 核心时钟和 AXI0 门控可逆启停已验证，VPU 硬解待通 |
 | 中文界面与日常应用 | **PASS** | 开机默认简体中文界面、苹方字体及拼音输入法。百度地图需单独安装测试。 |
 | Sileo 与巨魔商店 | **PASS** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
-| 持久化存储 | **TODO** | 默认纯内存启动。`modem_a` 只读 VFAT 就绪，按 GPT 生成的 HFSX 数据卷通过 QEMU 重启保留测试，[真机安装与持久化](docs/install-safe.md)待验收 |
+| 持久化存储与双模式交付 | **PARTIAL** | **RAM 临时启动版（RAM Edition）**（`PASS`）：默认零物理分区修改，重启回 Android，支持可选电脑端 `/private/var` 归档保存与恢复（`var_store save/load FILE`，`var_store=1`）。**UFS 持久化安装版（Installed Edition）**（真机 `TODO`）：独立内部存储空间（`darwin`）完整数据持久化与免电脑独立启动，与原 Android 双系统隔离共存。QEMU 下已完成 HFSX 重启保留及 flash-root + cryptex 引导验证，真机安装受 [安全安装规范](docs/install-safe.md) 门禁保护 |
+
+## 正式交付模式（双模式长期并存）
+
+本项目采用**统一代码仓库**（共享同一套内核、驱动、系统框架与 `init`/`var_store`），通过启动参数、存储后端、构建配置及初始化策略长期维护以下两种正式运行模式（实现独立安装后绝不淘汰 RAM Boot）：
+
+1. **RAM 临时启动版（RAM Edition）**
+   - 支持通过电脑辅助（USB Fastboot）临时启动 HakiOS，默认不修改手机物理分区、原 Android 系统及其用户数据，重启后正常恢复原 Android 系统。
+   - 支持可选的电脑端数据归档保存与恢复（`var_store save/load FILE` 及 `/redwood/share/var.store` 配合 `var_store=1`），不强制依赖 UFS 持久化。
+   - 主要用于日常体验、开发、调试、自动化测试及安全验证。
+2. **UFS 持久化安装版（Installed Edition）**
+   - 将 HakiOS 系统及完整用户数据（含 `Photos`、`Health`、`Reminders`、`Application Support`、应用容器、钥匙串与偏好设置，不裁切任何用户数据目录）安装至独立的内部存储空间（`darwin` 分区），支持完整数据持久化及无需电脑辅助的独立启动。
+   - 与原 Android 系统及用户数据完全隔离共存，支持双系统启动选择与切换，并提供完备的安全安装、分区备份、卸载、恢复及回滚机制（见 [`docs/install-safe.md`](docs/install-safe.md)）。
 
 ## 快速启动
 

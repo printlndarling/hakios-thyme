@@ -3,6 +3,30 @@
 [install.md](install.md) is the design and its rules. This is the order of work that follows from them, with a gate between
 every two steps, and an honest account of how far it has got. The first two stages use read-only tools; the rest is a plan for a person at the desk.
 
+## Dual-mode delivery architecture: RAM Edition and Installed Edition
+
+The repository permanently supports two official operating modes from one
+unified codebase (shared kernel, drivers, frameworks, and `init`/`var_store`),
+without splitting into separate trees or retiring RAM Boot once standalone
+boot is complete:
+
+1. **RAM Edition (Computer-Assisted Temporary Boot)**:
+   - Boots over USB (`fastboot boot`) with zero writes to phone UFS partitions,
+     leaving stock Android and its user data untouched and returning to Android
+     on reboot.
+   - Supports optional host-side data archive save and restore (`var_store save/load FILE`
+     and `/redwood/share/var.store` when `var_store=1` and `/dev/rufs_darwin`
+     is absent), used for daily evaluation, development, debugging, automated
+     testing, and safety validation.
+2. **Installed Edition (Standalone UFS Persistent Dual-Boot)**:
+   - Provisions HakiOS system volumes and full persistent user data into an
+     isolated `darwin` partition (HFSX data volume or full `var_store` slots,
+     never excluding user-data directories such as `Photos`, `PhotoData`,
+     `Health`, `Reminders`, or `Application Support`).
+   - Coexists with stock Android in a dual-boot configuration with isolated
+     storage spaces, slot/boot-manager selection, and verified backup,
+     uninstall, recovery, and rollback gates below.
+
 ## Why this order
 
 A phone is bricked by writing the wrong thing to the chain it starts from, or by leaving it with no slot that starts. So:

@@ -32,7 +32,19 @@ Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM
 | Localization & UI | **PASS** | Boots directly in Simplified Chinese with PingFang fonts and Pinyin keyboard |
 | Baidu Maps compatibility | **PARTIAL** | Roads and labels verified with [app-only Metal](devices/thyme/docs/ram-boot.md#app-only-metal). Install the app separately to test compatibility. |
 | Sileo & TrollStore | **PASS** | Sileo (11 CN/rootless repos, no Canister nag), TrollStore (`ldid` ready), TrollApps (6 CN sources) |
-| Persistent Storage | **TODO** | RAM Boot by default. `modem_a` read-only VFAT verified. The GPT-sized HFSX image retained data across two QEMU boots. QEMU also booted Darwin and both cryptexes from a read-only disk with the audio, graphics and Bluetooth build options enabled. The Android data writer accepts paired GPT readbacks for the planned layout. Physical provisioning remains open in the [installation plan](docs/install-safe.md). |
+| Persistent Storage & Dual-Mode Delivery | **PARTIAL** | **RAM Edition** (`PASS`): zero-UFS-write RAM boot with optional host-archived `/private/var` save/restore (`var_store save/load FILE`, `var_store=1`). **Installed Edition** (`TODO` on device): standalone UFS `darwin` installation coexisting with stock Android (dual-boot). `modem_a` read-only VFAT, GPT-sized HFSX across two QEMU boots, and flash-root + cryptex QEMU boots verified. Physical provisioning remains gated by the [installation plan](docs/install-safe.md). |
+
+## Supported Delivery Modes
+
+HakiOS on `thyme` permanently maintains two official operating modes from a single unified codebase (shared kernel, drivers, frameworks, and `init`/`var_store`), selected by boot arguments, storage backend, and build configuration:
+
+1. **RAM Edition (Computer-Assisted Temporary Boot)**
+   - Boots HakiOS into RAM over USB without modifying phone partitions, the stock Android installation, or Android user data; restarting the phone returns cleanly to Android.
+   - Supports optional host-backed `/private/var` data archive save and restore (`var_store save/load FILE` and `/redwood/share/var.store` with `var_store=1`) without requiring UFS writes.
+   - Permanently retained alongside the Installed Edition for evaluation, development, debugging, testing, and safety verification.
+2. **Installed Edition (Standalone UFS Persistent Dual-Boot)**
+   - Installs HakiOS system volumes and full persistent user data (`Photos`, `Health`, `Reminders`, `Application Support`, containers, keychain, preferences) into an isolated internal storage partition (`darwin`), enabling standalone boot without a PC.
+   - Coexists with the original Android system and its user data, with strict storage isolation, dual-boot selection/switching, and verified backup, uninstall, recovery, and rollback mechanisms ([`docs/install-safe.md`](docs/install-safe.md)).
 
 ## Quick Start
 

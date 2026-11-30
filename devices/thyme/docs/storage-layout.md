@@ -73,3 +73,22 @@ persistent HFS+, it skips restoring a raw archive over that filesystem.
 The media checks and archive recovery fixtures passed on the host. The
 attached thyme has no `darwin`; a physical save, reboot and restore
 remain pending. See the [installation verification record](../../../docs/install-safe.md).
+
+## Dual-mode storage backend: RAM Edition vs. Installed Edition (2026-11-30)
+
+Both official delivery modes share `userland/src/init.c` and
+`userland/src/var_store.c`:
+
+- **RAM Edition**: `/private/var` is mounted as `ramfs` with zero UFS writes.
+  When `var_store=1` is passed and `/dev/rufs_darwin` is absent, `init`
+  automatically checks for an optional seed archive at `/redwood/share/var.store`
+  and runs `var_store load /redwood/share/var.store` before starting `launchd`.
+  Live state can be exported at any time via `var_store save FILE` over HDB.
+- **Installed Edition**: `/private/var` uses the dedicated `darwin` UFS
+  partition (either mounted directly as persistent journaled HFS+ from block
+  `2042368`, or backed by the two 2 GiB `var_store` slots at block `2097152`
+  with `ufs_write=1`). Production `var_store` preserves all user-data
+  directories (`Photos`, `PhotoData`, `Health`, `Reminders`,
+  `Application Support`, `Calendar`, `chronod`, containers, keychain, and
+  preferences), skipping only ephemeral runtime directories (`tmp`, `run`, `vm`,
+  `log`, `logs`, `db/diagnostics`, `db/uuidtext`, `jb`).
