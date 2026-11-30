@@ -3,14 +3,8 @@
  * UFS (/dev/ufs_NAME and /dev/rufs_NAME, NAME as the partition table has it). Read only, but for
  * the one place the data of Darwin lives (ufs_write=1, below).
  *
- * There is no UFS driver here, and none is needed. UEFI never exits on this port: Qualcomm's own
- * UFS driver (UFSDxe) has brought up the controller, its PHY, its clocks and power, and stays
- * resident, and xnuloader keeps serving the kernel from core 0 while the kernel runs on another
- * core (it already does for the battery). So with ufs=2 on its command line the loader publishes a
- * page (ufs_shared_pa=) with the table of partitions, a request and an answer, and a buffer; this
- * driver writes a request -- which partition, which blocks -- and core 0 reads them with that
- * driver's ReadBlocks into the buffer (xnuloader/loader.c, block_poll). Nothing in this kernel
- * touches the storage controller.
+ * UEFI initializes the controller and publishes the block mailbox. XNU can use
+ * that mailbox or the native transfer list in hakios.ufshc.c.
  *
  * Read only wherever a write could do harm, by construction. The block devices never write: the
  * strategy routine refuses, so no filesystem mounted from one can write, and opening one for
@@ -30,10 +24,8 @@
  *
  * The data volume of Darwin (HFS Plus, built into this kernel: bsd/hfs) is /dev/ufs_darwin_data: darwin from
  * UFS_WRITE_FIRST to its end, a block device of its own that reads and writes, there with ufs_write=1 only. Its
- * writes go the same way as /dev/rufs_darwin's -- through the loader, which flushes and reads every one back before it
- * answers -- so a write that has come back is on the flash, which is what the file system's journal counts on. The
- * one and the other are not used in the same run: once the data volume has been opened for writing, the packed store
- * (var_store) is refused, and while a saver holds the store the data volume does not open for writing.
+ * write path serializes cache barriers with writes. The raw var archive and
+ * writable HFS+ data volume are mutually exclusive.
  *
  * ufs_check=1 reads, once at start, the partitions there are images of in the ROM's
  * firmware-update/ (bluetooth, xbl, tz, ...) through the same path and prints an FNV-1a hash of
@@ -181,10 +173,12 @@ static uint32_t ufs_native_luns;                /* how many units are mapped (LU
 static volatile bool ufs_native_on;
 static uint64_t ufs_native_fallbacks, ufs_mailbox_refused;
 static struct ufs_gpt_range ufs_native_data_range;
+static bool ufs_native_write_active, ufs_native_write_failed;
+static uint64_t ufs_native_write_requests;
 
 static LCK_GRP_DECLARE(ufs_lck_grp, "hakios-ufs");
 static LCK_MTX_DECLARE(ufs_lock, &ufs_lck_grp);
-/* One writer at a time; never held while the mailbox is, nor while user memory is touched. */
+/* Serialize writes and flushes. When nested, acquire ufs_lock after ufs_write_mtx. */
 static LCK_MTX_DECLARE(ufs_write_mtx, &ufs_lck_grp);
 
 /*
@@ -241,13 +235,15 @@ SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_wait_us, CTLFLAG_RD | CTLFLAG_LOCKED, &u
 SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_copy_us, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_copy_us,
     "microseconds spent copying out of the loader's buffer");
 SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_writes,
-    "requests written into darwin and read back by the loader");
+    "successful write requests to darwin");
 SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_bytes,
     "bytes written into darwin");
 SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_write_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_errors,
-    "writes the loader refused or did not finish");
+    "write or cache synchronization errors on darwin");
 SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_write_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_refused,
     "writes refused here: not darwin, or not past what the build writes");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_native_write_requests,
+    "successful native write requests to darwin");
 
 /* The handshake: 1 to register as the saver, 3 to say the volume is in the flash. 2 is the kernel's. */
 static int
@@ -581,8 +577,9 @@ ufs_read(uint32_t part, uint64_t offset, uint8_t *dst, uint64_t len)
 	if (ufs_native_on && ufs_lun[part] != 0xff) {
 		int error = ufs_read_native(part, offset, dst, len);
 
-		if (error == 0) {
-			return 0;
+		if (error == 0 || ufs_native_write_active) {
+			/* Native-write boots keep controller ownership until shutdown. */
+			return error;
 		}
 		if (ufs_write_busy) {
 			/* the list is out for a write of ours, not broken: this read goes the other way */
@@ -615,14 +612,19 @@ ufs_archive_check(void)
 	return error;
 }
 
-/*
- * Whole blocks [offset, offset + len) of the one partition that takes writes, from src, through
- * the loader. This kernel's own driver never writes -- its whitelist of commands has no write in
- * it -- so for the length of a write its transfer list goes out and UEFI's driver, which the
- * loader calls, has the controller again; reads meanwhile go through the loader too (ufs_read),
- * which is slower and right. Nothing of Darwin waits on this but the writer itself: the data volume
- * is in memory (ramfs) and only its copy for the next boot is written here.
- */
+/* Write completion is final for the chosen backend. Never replay a native error through UEFI. */
+static int
+ufs_native_write_result(int error)
+{
+	if (error != 0 && !ufs_native_write_failed) {
+		ufs_native_write_failed = true;
+		printf("ufs: native: darwin write or cache sync failed (%d); further writes disabled for this boot\n",
+		    error);
+	}
+	return error;
+}
+
+/* Whole blocks of the data region, serialized with HFS+ cache barriers. */
 static int
 ufs_write(uint32_t op, uint32_t part, uint64_t offset, const uint8_t *src, uint64_t len)
 {
@@ -645,6 +647,17 @@ ufs_write(uint32_t op, uint32_t part, uint64_t offset, const uint8_t *src, uint6
 	}
 	per = ufs_buffer_size / nbs;
 	lck_mtx_lock(&ufs_write_mtx);
+	if (ufs_native_write_active) {
+		uint64_t lba = ufs_native_data_range.first + (offset / nbs - UFS_WRITE_FIRST);
+
+		error = ufs_native_write_failed ? EIO : ufshc_write(lba, len / nbs, src, op == BLOCK_OP_WRITE);
+		if (ufs_native_write_result(error) == 0) {
+			ufs_native_write_requests++;
+			ufs_writes++;
+			ufs_write_bytes += len;
+		}
+		goto done;
+	}
 	/*
 	 * The list goes out once, at the first write, and comes back when the device is closed: a
 	 * whole data volume is written a bufferful at a time, and switching the controller's list
@@ -680,10 +693,11 @@ ufs_write(uint32_t op, uint32_t part, uint64_t offset, const uint8_t *src, uint6
 		src += count * nbs;
 		len -= count * nbs;
 	}
-	lck_mtx_unlock(&ufs_write_mtx);
+done:
 	if (error != 0) {
 		ufs_write_errors++;
 	}
+	lck_mtx_unlock(&ufs_write_mtx);
 	return error;
 }
 
@@ -716,15 +730,12 @@ ufs_data_bytes(void)
 	return ufs_part_bytes((uint32_t)ufs_write_part) - UFS_WRITE_FIRST * 4096;
 }
 
-/*
- * How the data volume writes: only written, when the loader can (BLOCK_CAN_FAST), the flash's cache flushed when the
- * file system asks (DKIOCSYNCHRONIZE: HFS Plus's journal, where the order of what reaches the flash matters); else as
- * /dev/rufs_darwin writes, each flushed and read back, which is safe and slow.
- */
+/* HFS+ may use writes without readback. Its cache barriers are still honored. */
 static uint32_t
 ufs_data_op(void)
 {
-	return (ufs_page->write_caps & BLOCK_CAN_FAST) ? BLOCK_OP_WRITE_FAST : BLOCK_OP_WRITE;
+	return (ufs_native_write_active || (ufs_page->write_caps & BLOCK_CAN_FAST)) ?
+	       BLOCK_OP_WRITE_FAST : BLOCK_OP_WRITE;
 }
 
 static int
@@ -732,15 +743,26 @@ ufs_data_flush(void)
 {
 	int error;
 
+	lck_mtx_lock(&ufs_data_mtx);
 	if (ufs_data_op() != BLOCK_OP_WRITE_FAST) {
+		lck_mtx_unlock(&ufs_data_mtx);
 		return 0;               /* every write was flushed already */
 	}
 	lck_mtx_lock(&ufs_write_mtx);
-	lck_mtx_lock(&ufs_lock);
-	/* one block in bounds, for the loader's checks; nothing of it is touched */
-	error = ufshc_list_in() ? EIO : ufs_request(BLOCK_OP_FLUSH, (uint32_t)ufs_write_part, UFS_WRITE_FIRST, 1, NULL, NULL);
-	lck_mtx_unlock(&ufs_lock);
+	if (ufs_native_write_active) {
+		error = ufs_native_write_result(ufs_native_write_failed ? EIO : ufshc_flush());
+		if (error != 0) {
+			ufs_write_errors++;
+		}
+	} else {
+		lck_mtx_lock(&ufs_lock);
+		/* One block in bounds for the loader's checks. The flush carries no data. */
+		error = ufshc_list_in() ? EIO :
+		    ufs_request(BLOCK_OP_FLUSH, (uint32_t)ufs_write_part, UFS_WRITE_FIRST, 1, NULL, NULL);
+		lck_mtx_unlock(&ufs_lock);
+	}
 	lck_mtx_unlock(&ufs_write_mtx);
+	lck_mtx_unlock(&ufs_data_mtx);
 	return error;
 }
 
@@ -1766,6 +1788,9 @@ ufs_sysctl_native(__unused struct sysctl_oid *oidp, __unused void *arg1, __unuse
 	if (error != 0 || !changed) {
 		return error;
 	}
+	if (ufs_native_write_active) {
+		return value != 0 ? 0 : EBUSY;
+	}
 	if (value != 0) {
 		if (!(ufs_native_mapped && ufshc_available()) || ufs_native_in(true) != 0) {
 			return ENXIO;
@@ -1882,7 +1907,7 @@ void
 hakios_ufs_init(void)
 {
 	uint64_t pa = 0, buffer_pa;
-	uint32_t check = 0, made = 0;
+	uint32_t check = 0, made = 0, native_write = 0;
 	vm_offset_t base;
 
 	if (!PE_parse_boot_argn("ufs_shared_pa", &pa, sizeof(pa)) || pa == 0) {
@@ -1946,6 +1971,8 @@ hakios_ufs_init(void)
 	 * has to be the partition the port was set up with, in everything the loader's table says of
 	 * it; the loader looks at its GUIDs besides, and refuses the same bounds of its own accord.
 	 */
+	/* Experimental native writes opt in separately from the loader's existing write gate. */
+	PE_parse_boot_argn("ufs_native_write", &native_write, sizeof(native_write));
 	check = 0;
 	if (PE_parse_boot_argn("ufs_write", &check, sizeof(check)) && check == 1) {
 		uint32_t offered = ufs_page->write_part_plus_one;
@@ -1981,18 +2008,8 @@ hakios_ufs_init(void)
 			}
 			ufs_write_part = (int)i;
 		}
-		if (ufs_write_part >= 0) {
-			printf("ufs: /dev/rufs_darwin takes writes, whole blocks from %llu on (%llu MB of it); "
-			    "everything else of the storage is read only\n", UFS_WRITE_FIRST,
-			    (ufs_page->part[ufs_write_part].blocks - UFS_WRITE_FIRST) * 4096 >> 20);
-			if (devfs_make_node(makedev(ufs_bmajor, UFS_DATA_MINOR), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0640,
-			    "ufs_darwin_data") != NULL) {
-				printf("ufs: /dev/ufs_darwin_data: the same %llu MB as a block device, for the data volume; "
-				    "%s\n", ufs_data_bytes() >> 20, ufs_data_op() == BLOCK_OP_WRITE_FAST ?
-				    "writes flushed when the file system asks" : "every write flushed and read back (an older loader)");
-			}
-		} else {
-			printf("ufs: nothing takes writes: darwin is not among the partitions\n");
+		if (ufs_write_part < 0) {
+			printf("ufs: nothing takes writes: the loader did not offer darwin\n");
 		}
 	}
 
@@ -2040,6 +2057,9 @@ hakios_ufs_init(void)
 			}
 			if (mode == 1 && ufs_write_part >= 0) {
 				ufs_native_verify_data_range();
+				if (native_write == 1) {
+					ufs_native_write_active = ufshc_enable_writes(&ufs_native_data_range);
+				}
 			}
 			ufs_native_on = true;
 			compare = 0;
@@ -2052,6 +2072,22 @@ hakios_ufs_init(void)
 			    "controller (kern.hakios.ufs_native=0: through the loader)\n", ufs_native_luns - 1);
 		} else {
 			printf("ufs: this kernel's own UFS driver is not used: through the loader\n");
+		}
+	}
+
+	if (native_write != 0 && !ufs_native_write_active) {
+		printf("ufs: requested native write backend unavailable; darwin stays read only\n");
+		ufs_write_part = -1;
+	}
+	if (ufs_write_part >= 0) {
+		printf("ufs: darwin data writes through %s, starting at partition block %llu\n",
+		    ufs_native_write_active ? "native UFS" : "the loader", UFS_WRITE_FIRST);
+		if (devfs_make_node(makedev(ufs_bmajor, UFS_DATA_MINOR), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0640,
+		    "ufs_darwin_data") != NULL) {
+			printf("ufs: /dev/ufs_darwin_data: %llu MB, %s\n", ufs_data_bytes() >> 20,
+			    ufs_native_write_active ? "native writes synchronized before completion" :
+			    (ufs_data_op() == BLOCK_OP_WRITE_FAST ? "writes flushed when the file system asks" :
+			    "every write flushed and read back"));
 		}
 	}
 

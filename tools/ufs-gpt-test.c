@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "hakios.ufs_gpt.h"
+#include "hakios.ufshc_data.h"
 
 #define BS UFS_GPT_BLOCK_SIZE
 #define WINDOW UFS_GPT_WINDOW_SIZE
@@ -130,6 +130,63 @@ read_window(const char *name, uint8_t *window)
 	assert(fclose(file) == 0);
 }
 
+static void
+check_native_commands(void)
+{
+	const struct ufs_gpt_range data = { 0x01a2b3c4, 0x0102 }, unverified = { 0 };
+	const uint8_t write[] = {
+		0x01, 0x20, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x20, 0,
+		0x2a, 0, 0x01, 0xa2, 0xb3, 0xc4, 0, 0x01, 0x02, 0, 0, 0, 0, 0, 0, 0,
+	};
+	const uint32_t bytes = data.blocks * BS;
+	struct hc_cmd command;
+	uint8_t response[32] = { 0 };
+
+	ufshc_make_data_cmd(&command, 6, data.first, data.blocks);
+	assert(memcmp(command.upiu, write, sizeof(write)) == 0);
+	assert(command.dw0 == 0x12000000);
+	assert(ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, bytes));
+	assert(!ufshc_data_cmd_ok(&unverified, command.upiu, command.dw0, 6, bytes));
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 7, bytes));
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, 0x14000000, 6, bytes));
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, bytes - 1));
+	for (unsigned i = 0; i < sizeof(write); i++) {
+		command.upiu[i] ^= 1;
+		assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, bytes));
+		command.upiu[i] ^= 1;
+	}
+
+	ufshc_make_data_cmd(&command, 6, data.first - 1, 1);
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, BS));
+	ufshc_make_data_cmd(&command, 6, data.first + data.blocks - 1, 2);
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, 2 * BS));
+	ufshc_make_data_cmd(&command, 6, data.first + data.blocks - 1, 1);
+	assert(ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, BS));
+	assert(!ufshc_data_contains(&data, UINT64_MAX, 1));
+	assert(!ufshc_data_contains(&data, data.first, UINT64_MAX));
+	assert(!ufshc_data_contains(&data, data.first, 0));
+
+	ufshc_make_data_cmd(&command, 6, 0, 0);
+	assert(command.upiu[0] == 0x01 && command.upiu[16] == 0x35 && command.dw0 == 0x10000000);
+	assert(ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, 0));
+	assert(!ufshc_data_cmd_ok(&unverified, command.upiu, command.dw0, 6, 0));
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, BS));
+	command.upiu[17] = 0x02;         /* IMMED would acknowledge before the cache is synchronized */
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 6, 0));
+	ufshc_make_data_cmd(&command, 0, 0, 0);
+	assert(!ufshc_data_cmd_ok(&data, command.upiu, command.dw0, 0, 0));
+
+	assert(ufshc_no_residual(response));
+	response[1] = 0x20;
+	assert(!ufshc_no_residual(response));
+	response[1] = 0x40;
+	assert(!ufshc_no_residual(response));
+	response[1] = 0;
+	response[15] = 1;
+	assert(!ufshc_no_residual(response));
+	puts("native UFS write and cache synchronization command checks passed");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -180,5 +237,6 @@ main(int argc, char **argv)
 	check(DISK_BLOCKS, DARWIN_FIRST, DARWIN_BLOCKS, "does not uniquely match");
 
 	puts("native UFS GPT guard checks passed");
+	check_native_commands();
 	return 0;
 }

@@ -9487,3 +9487,9 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - XNU validates both LUN 0 GPTs and the loader's `darwin` offer before
   reporting the data LBAs. Host tests and the thyme kernel build passed.
   Native DMA writes remain pending.
+
+### Native UFS data writes
+
+- Added opt-in native writes and cache synchronization for the verified
+  `darwin` data range. Command checks, the ARM64 build and two QEMU
+  virtio HFSX boots passed. Device write and readback remain pending.

@@ -163,6 +163,11 @@ initialize an empty HFSX volume. The writer applies and verifies only
 RAW and zero FILL ranges, preserving the APFS prefix and skipped blocks.
 Retry a failed initialization in full before attempting to boot from it.
 
+The experimental XNU write backend requires `ufs_native_write=1`,
+`ufs_native=1`, `ufs_write=1` and matching on-device GPTs. It synchronizes
+each completed write and reports native errors without retrying through UEFI.
+Physical write testing requires explicit authorization.
+
 ## The gates
 
 A stage is started only when the one before it has a recorded result and a person has read it:

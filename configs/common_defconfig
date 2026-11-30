@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 565 symbols in 19 groups; 46 are set, 37 of them drivers built in.
+# 579 symbols in 19 groups; 47 are set, 38 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (37)
+# Drivers built in (38)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -130,11 +130,14 @@ CONFIG_HAKIOS_THYME_POWER=y
 # the Xiaomi Mi 10S SLPI sensor core: its signed firmware from fw-slpi/, TrustZone startup, GLINK and the QRTR ... [hakios.thyme_slpi.c, hakios.thyme_slpi_dma.cpp]
 CONFIG_HAKIOS_THYME_SLPI=y
 
+# RAM Boot USB 2.0 device-mode probe with bulk loopback and a user-space Lockdown channel (usb_gadget=1 or 2 with an ... [hakios.thyme_usb.c, hakios.thyme_usbmux.c]
+CONFIG_HAKIOS_THYME_USB=y
+
 # QCA6390 PCIe/MHI, QMI/WLFW, station and Apple80211 surface (wifi=1). Needs QCA6390 firmware from fw-wifi/. [hakios.thyme_wifi.c, hakios.thyme_wlfw.c, hakios.thyme_lx.c, hakios.thyme_apple80211.c, hakios.thyme_qmi.c, hakios.thyme_qca6390.c, hakios.thyme_mhi.c, hakios.thyme_pcie.c, hakios.thyme_sta.c, hakios.thyme_wlan.cpp]
 CONFIG_HAKIOS_THYME_WIFI=y
 
 #
-# CPU, memory and boot (16)
+# CPU, memory and boot (20)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -152,6 +155,9 @@ CONFIG_HAKIOS_THYME_WIFI=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_APPLOG_NAME is not set
 
+# read by the patch to Apple's files (kernel)
+# CONFIG_HDB_USB_LOG is not set
+
 # read by GenericARMPE.cpp (kernel)
 # CONFIG_MACHINE_NAME is not set
 
@@ -168,10 +174,16 @@ CONFIG_HAKIOS_THYME_WIFI=y
 # CONFIG_RETURN_PANIC is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_SCHED_EQUAL_QUANTUM is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_SMALL_CORES is not set
 
 # read by GenericARMPE.cpp (kernel)
 # CONFIG_SMALL_CORES_AFTER is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_STARTUP_SYSCALLS is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SYSSLEEP is not set
@@ -183,10 +195,13 @@ CONFIG_HAKIOS_THYME_WIFI=y
 # CONFIG_SYSTRACE_NAME is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_TURNSTILE_BATCH is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_XPCPROXY_IDVERSION is not set
 
 #
-# Storage and APFS (45)
+# Storage and APFS (46)
 #
 
 # the phone's storage: 1 a survey, read only; 2 the loader's block service, through which the kernel reads it (the ...
@@ -319,6 +334,9 @@ CONFIG_UFS=2
 # CONFIG_UFS_NATIVE_SPIN is not set
 
 # read by hakios.ufs.c (kernel)
+# CONFIG_UFS_NATIVE_WRITE is not set
+
+# read by hakios.ufs.c (kernel)
 # CONFIG_VAR_SAVE_MS is not set
 
 # read by hakios.virtio_blk.c (kernel)
@@ -376,11 +394,11 @@ CONFIG_TOUCHSCREEN=y
 # read by hakios.virtio_input.c (kernel)
 # CONFIG_VIRTIO_INPUT is not set
 
-# read by hakios.thyme_keys.c (kernel)
+# read by hakios.thyme_keys.c, loader.c (kernel and loader)
 # CONFIG_WDT is not set
 
 #
-# GPU and display (90)
+# GPU and display (91)
 #
 
 # rendering on Adreno (an image built with GL=1; the GPU's firmware from your phone) [needs fw-gpu/ from the phone]
@@ -599,6 +617,9 @@ CONFIG_GPU=y
 # read by hakios.adreno.c, hakios.thyme_adreno.c (kernel)
 # CONFIG_GPU_LOG is not set
 
+# expose a root-only snapshot of the composited frame
+# CONFIG_HDB_SCREEN is not set
+
 # only the program metal_test (userland/src/metal_test.m): the safe level, for seeing what Metal does with the device
 # CONFIG_METAL is not set
 
@@ -654,7 +675,7 @@ CONFIG_GPU=y
 # CONFIG_VBLUR is not set
 
 #
-# Audio and battery (46)
+# Audio and battery (47)
 #
 
 # the audio DSP; the battery level in the UI and charging state come through it [needs fw-audio/ from the phone]
@@ -692,6 +713,9 @@ CONFIG_SOUND=4
 
 # read by hakios.adsp.c, hakios.thyme_adsp.c (kernel)
 # CONFIG_ADSP_RETURN is not set
+
+# read by hakios.thyme_adsp.c (kernel)
+# CONFIG_ADSP_START_DELAY is not set
 
 # read by hakios.adsp.c, hakios.thyme_adsp.c (kernel)
 # CONFIG_ADSP_STEP is not set
@@ -1139,7 +1163,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UMI_HAPTIC is not set
 
 #
-# Chip, thermal and PMIC (20)
+# Chip, thermal and PMIC (24)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -1159,6 +1183,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.thyme_cpufreq.c (kernel)
 # CONFIG_CPUFREQ_DVFS is not set
+
+# read by hakios.thyme_cpufreq.c (kernel)
+# CONFIG_CPUFREQ_STARTUP is not set
 
 # every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py ...
 # CONFIG_CPULOAD is not set
@@ -1190,11 +1217,20 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.pmic.c (kernel)
 # CONFIG_PMIC_MODEM_PON_SID is not set
 
+# read by hakios.thyme_thermal.c (kernel)
+# CONFIG_POWER_TRACE is not set
+
 # read by hakios.socinfo.c (kernel)
 # CONFIG_SOC_SMEM_SIZE is not set
 
+# read by hakios.thyme_thermal.c (kernel)
+# CONFIG_THERMAL_BATTERY_STOP is not set
+
 # a summary line this often (0: only on a rise; 60)
 # CONFIG_THERMAL_LOG is not set
+
+# read by hakios.thyme_thermal.c (kernel)
+# CONFIG_THERMAL_RISE_STOP is not set
 
 # read by hakios.thermal.c (kernel)
 # CONFIG_THERMAL_TM0 is not set
@@ -1273,7 +1309,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_PROBE is not set
 
 #
-# User space (159)
+# User space (161)
 #
 
 # read by hakios.thyme_pcie2.c (kernel)
@@ -1480,7 +1516,7 @@ CONFIG_MODEM_AGAIN=y
 # read by HakiosMetalCA.m (user space)
 # CONFIG_METAL_ALL is not set
 
-# add installed applications
+# add installed applications.
 # CONFIG_METAL_APPS is not set
 
 # this queue's command buffers recorded by a thread of hakios-metal's own (deferred recording), so that the window ...
@@ -1527,6 +1563,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.thyme_pcie2.c (kernel)
 # CONFIG_PCIE2_CARDSUB is not set
+
+# Read both subscriptions on separate NAS clients
+# CONFIG_PCIE2_DSDS_PROBE is not set
 
 # sample BHI_EXECENV and BHI_STATUS every millisecond for the first 500 ms after the doorbell, logging every change
 # CONFIG_PCIE2_EETRACE is not set
@@ -1743,6 +1782,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.thyme_baseband.cpp (kernel)
 # CONFIG_UMI_VOPS is not set
+
+# read by hakios.thyme_usb.c (kernel)
+# CONFIG_USB_GADGET is not set
 
 # read by init.c (user space)
 # CONFIG_VAR_HFS is not set

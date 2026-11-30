@@ -80,7 +80,7 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror -Idrivers/storage -o /tmp/hakios-ufs-archive tools/ufs-archive-test.c
           /tmp/hakios-ufs-archive
-      - name: Native UFS data range requires matching GPTs
+      - name: Native UFS write commands require a verified data range
         run: |
           cc -std=c11 -Wall -Wextra -Werror -Idrivers/storage -o /tmp/hakios-ufs-gpt tools/ufs-gpt-test.c
           /tmp/hakios-ufs-gpt

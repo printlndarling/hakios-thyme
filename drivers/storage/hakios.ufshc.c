@@ -1,5 +1,5 @@
 /*
- * The phone's UFS host controller, driven from this kernel -- read only, next to UEFI's driver.
+ * The phone's UFS host controller, driven from this kernel next to UEFI's driver.
  *
  * Reading the storage through the loader (hakios.ufs.c) is one request at a time: Qualcomm's
  * UFSDxe reads synchronously on core 0, and its transfer request list has room for one request
@@ -19,25 +19,17 @@
  * touched; IS and UTRLCNR are only read. UTRLCLR is written only to clear this kernel's own
  * slots when they do not finish at the end.
  *
- * Read only by construction: a command is made in a buffer of its own, and only one that passes
- * ufshc_permitted() is ever written into a slot; what the slot then holds is read back and must
- * be the same and pass again before the doorbell is rung. The whitelist checks three things of
- * every command: the SCSI operation (READ(10)/READ(16), TEST UNIT READY, REQUEST SENSE, INQUIRY,
- * READ CAPACITY(10/16), nothing else -- no query, no task management, no NOP), the data
- * direction in the request descriptor (from the device or none, never to it), and the command
- * UPIU's flags (never W); and the logical unit: never a well-known one (REPORT LUNS, BOOT, RPMB,
- * the device), and only those reads are allowed to go to now (ufshc_set_luns: LUN 0, where the
- * Darwin volume is, unless a comparison with the loader's reads asks for more). A read's length in
- * the CDB must be what the UPIU expects. It is tried at the probe on made-up commands that must
- * pass or be refused. This file builds READ(10) and TEST UNIT READY only.
+ * A command must pass its whitelist before and after placement. The read path
+ * and the UEFI slot-0 proof accept only read-only operations. WRITE(10) and
+ * SYNCHRONIZE CACHE(10) use a separate whitelist that requires a verified
+ * LUN 0 data extent. Slot 0 is never used for a mutating command.
  *
- * Every slot of this list holds a whitelisted command at all times: TEST UNIT READY until it is
- * used for a read. Slot 0 is kept for the proof that the controller does read this list: after
+ * Slot 0 is kept for the proof that the controller does read this list: after
  * every switch, before any read, slot 0's TEST UNIT READY is rung and must come back in this
  * list (its status written here). Were the controller still reading UEFI's list, the doorbell
  * would run UEFI's slot 0 instead -- so first UEFI's slot 0 must hold a read too (it does: the
  * loader's last use of the storage before a run is reading back the log it wrote), and the
- * proof costs nothing either way. Reads go in slots 1..31.
+ * proof costs nothing either way. I/O uses slots 1..31.
  *
  * The doorbell is rung only with interrupts off, after looking that this kernel's list is the
  * one in the controller and running, that the slot is free, and that the loader is not taking
@@ -64,6 +56,7 @@
 #include <vm/vm_kern.h>
 #include <vm/memory_types.h>
 #include "hakios.ufshc.h"
+#include "hakios.ufshc_data.h"
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
@@ -106,10 +99,10 @@ extern boolean_t ml_set_interrupts_enabled(boolean_t enable);
 
 /* the request descriptor's first word: command type, data direction */
 #define UTRD_CT_MASK        0xf0000000u
-#define UTRD_CT_UFS         (1u << 28)
+#define UTRD_CT_UFS         UFSHC_UTRD_STORAGE
 #define UTRD_DD_MASK        (3u << 25)
 #define UTRD_DD_NONE        (0u << 25)
-#define UTRD_DD_OUT         (1u << 25)          /* host to device: never */
+#define UTRD_DD_OUT         UFSHC_UTRD_WRITE
 #define UTRD_DD_IN          (2u << 25)
 #define OCS_SUCCESS         0x0
 #define OCS_INVALID         0xf
@@ -126,14 +119,11 @@ extern boolean_t ml_set_interrupts_enabled(boolean_t enable);
 #define UCD_PRDT            1024
 #define PRD_MAX             (256u << 10)        /* the most one table entry describes */
 #define SLOT_BUFFER_DEFAULT (256u << 10)
-#define BLOCK               4096u               /* the logical block size of every unit here */
+#define BLOCK               UFS_GPT_BLOCK_SIZE
 
 #define TIMEOUT_MS          10000
 
-struct hc_cmd {
-	uint8_t upiu[32];
-	uint32_t dw0;
-};
+enum hc_completion { HC_READ, HC_PROOF, HC_MUTATION };
 
 struct hc_slot {
 	uint32_t number;                        /* in this kernel's list */
@@ -156,11 +146,13 @@ static uint32_t hc_free;                        /* bit i: hc_slots[i] free */
 static uint32_t hc_slot_buffer = SLOT_BUFFER_DEFAULT;
 static uint32_t hc_lun_mask = 1;                /* the logical units reads may go to: LUN 0 */
 static bool hc_usable;
+static struct ufs_gpt_range hc_data_range;
 static uint32_t hc_leave;                       /* ufs_native_leave=1 (a test): the list left in at the end, for the loader */
 static volatile bool hc_in, hc_closed, hc_dead;
 static uint32_t hc_is_in, hc_cnr_in;            /* IS and UTRLCNR when this kernel's list went in */
 static uint64_t hc_requests, hc_errors, hc_bytes, hc_wait_us, hc_refused, hc_most_in_flight, hc_proofs;
 static uint64_t hc_switch_in_count, hc_switch_out_count;
+static uint64_t hc_syncs;
 static uint32_t hc_in_flight;
 /* where the time goes: doorbell reads while waiting, waits for a free slot, taking hc_lock, how many in flight */
 static uint64_t hc_polls, hc_slot_waits, hc_slot_wait_ticks, hc_lock_ticks, hc_flight_hist[6];
@@ -181,6 +173,9 @@ SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_refused, CTLFLAG_RD | CTLFLAG_LOC
     "commands the whitelist refused (there should never be one)");
 SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_most_in_flight, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_most_in_flight,
     "the most reads this kernel's own UFS driver has had in flight at once");
+
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_syncs, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_syncs,
+    "successful native LUN 0 cache synchronization requests");
 
 /*
  * What this file says goes to the kernel's log, and the last lines are kept: the start of a long
@@ -474,11 +469,17 @@ hc_put(volatile uint32_t *to, const void *from, uint32_t bytes)
  * holds is the same and passes again.
  */
 static int
-hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
+hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes, bool mutation)
 {
 	uint32_t n = 0, back[8];
 
-	if (!ufshc_permitted(c->upiu, c->dw0)) {
+	if (mutation) {
+		if (bytes > hc_slot_buffer ||
+		    !ufshc_data_cmd_ok(&hc_data_range, c->upiu, c->dw0, (uint8_t)s->number, bytes)) {
+			os_atomic_inc(&hc_refused, relaxed);
+			return EPERM;
+		}
+	} else if (!ufshc_permitted(c->upiu, c->dw0)) {
 		return EPERM;
 	}
 	hc_put(s->ucd, c->upiu, sizeof(c->upiu));
@@ -508,7 +509,8 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 		back[i] = s->ucd[i];
 	}
 	if (memcmp(back, c->upiu, sizeof(back)) != 0 || s->utrd[0] != c->dw0 ||
-	    !ufshc_permitted((const uint8_t *)back, s->utrd[0])) {
+	    (mutation ? !ufshc_data_cmd_ok(&hc_data_range, (const uint8_t *)back, s->utrd[0], (uint8_t)s->number, bytes) :
+	    !ufshc_permitted((const uint8_t *)back, s->utrd[0]))) {
 		hc_say("ufs: native: slot %u does not hold what was put in it: not rung\n", s->number);
 		hc_refused++;
 		return EPERM;
@@ -630,7 +632,7 @@ hc_poller(__unused void *arg, __unused wait_result_t wr)
 
 /* Until the controller is done with the slot's command; then whether it went well. */
 static int
-hc_complete(struct hc_slot *s, const char *what, bool tur)
+hc_complete(struct hc_slot *s, const char *what, enum hc_completion kind)
 {
 	uint64_t started = mach_absolute_time(), us;
 	volatile const uint8_t *r = (volatile const uint8_t *)s->ucd + UCD_RESPONSE;
@@ -683,17 +685,18 @@ hc_complete(struct hc_slot *s, const char *what, bool tur)
 	}
 	__asm__ volatile ("dsb sy" ::: "memory");
 	os_atomic_add(&hc_polls, polls, relaxed);
-	if (!tur) {
+	if (kind == HC_READ) {
 		os_atomic_add(&hc_wait_us, hc_us_since(started), relaxed);
 	}
 	ocs = s->utrd[2] & 0xff;
 	if (ocs != OCS_SUCCESS || (r[0] & 0x3f) != UPIU_RESPONSE || r[3] != s->number || r[6] != 0 ||
-	    (r[7] != 0 && !(tur && r[7] == 0x02))) {
+	    (r[7] != 0 && !(kind == HC_PROOF && r[7] == 0x02)) ||
+	    ((kind == HC_MUTATION || (kind == HC_READ && hc_data_range.blocks != 0)) && !ufshc_no_residual(r))) {
 		/* sense data follows the 32 bytes of the header: its length (2), then the fixed format */
 		hc_say("ufs: native: slot %u (%s): OCS %x, response %02x tag %02x, response %02x status %02x, "
 		    "sense key %x asc %02x ascq %02x\n", s->number, what, ocs, r[0], r[3], r[6], r[7],
 		    r[34 + 2] & 0x0f, r[34 + 12], r[34 + 13]);
-		if (!tur) {
+		if (kind == HC_READ) {
 			os_atomic_inc(&hc_errors, relaxed);
 		}
 		return EIO;
@@ -792,7 +795,7 @@ ufshc_read(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len)
 			hc_make_read(&c, lun, (uint8_t)s->number, (uint32_t)first, (uint32_t)blocks);
 			/* nothing of the buffer is left in a cache to be written back over what the controller writes */
 			FlushPoC_DcacheRegion((vm_offset_t)s->data, (size_t)blocks * BLOCK);
-			e = hc_place(s, &c, (uint32_t)blocks * BLOCK);
+			e = hc_place(s, &c, (uint32_t)blocks * BLOCK, false);
 			if (e == 0) {
 				e = hc_ring(s);
 			}
@@ -823,7 +826,7 @@ ufshc_read(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len)
 			int r;
 
 			snprintf(what, sizeof(what), "LUN %u, blocks %u..%u", lun, e->lba, e->lba + e->blocks - 1);
-			r = hc_complete(e->slot, what, false);
+			r = hc_complete(e->slot, what, HC_READ);
 			if (r == 0) {
 				FlushPoC_DcacheRegion((vm_offset_t)e->slot->data, (size_t)e->blocks * BLOCK);
 				os_atomic_inc(&hc_requests, relaxed);
@@ -839,6 +842,113 @@ ufshc_read(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len)
 			}
 			head++;
 		}
+	}
+	return error;
+}
+
+/* The partition driver serializes native writes and barriers for the data volume. */
+bool
+ufshc_enable_writes(const struct ufs_gpt_range *range)
+{
+	if (!ufshc_available() || !hc_in || !(hc_lun_mask & 1) || hc_data_range.blocks != 0 ||
+	    !ufshc_data_contains(range, range->first, range->blocks)) {
+		return false;
+	}
+	hc_data_range = *range;
+	return true;
+}
+
+static int
+hc_write_slot(uint32_t lba, uint16_t blocks, const uint8_t *src)
+{
+	struct hc_slot *s = hc_take(true);
+	struct hc_cmd c;
+	uint32_t bytes = (uint32_t)blocks * BLOCK;
+	int error;
+
+	if (s == NULL) {
+		return ENXIO;
+	}
+	if (blocks != 0) {
+		memcpy(s->data, src, bytes);
+		FlushPoC_DcacheRegion((vm_offset_t)s->data, bytes);
+	}
+	ufshc_make_data_cmd(&c, (uint8_t)s->number, lba, blocks);
+	error = hc_place(s, &c, bytes, true);
+	if (error == 0) {
+		error = hc_ring(s);
+	}
+	if (error == 0) {
+		error = hc_complete(s, blocks != 0 ? "darwin WRITE(10)" : "darwin SYNCHRONIZE CACHE(10)", HC_MUTATION);
+	}
+	if (error == ETIMEDOUT) {
+		return error;
+	}
+	if (hc_read(UFSHC_UTRLDBR) & (1u << s->number)) {
+		hc_off();
+		return EIO;                     /* the controller may still own the slot */
+	}
+	/* Remove the mutating descriptor before returning the slot. */
+	hc_make_tur(&c, 0, (uint8_t)s->number);
+	if (hc_place(s, &c, 0, false) != 0) {
+		hc_off();
+		error = EIO;
+	}
+	hc_give(s);
+	return error;
+}
+
+int
+ufshc_flush(void)
+{
+	if (hc_data_range.blocks == 0) {
+		return EROFS;
+	}
+	int error = hc_write_slot(0, 0, NULL);
+	if (error == 0) {
+		os_atomic_inc(&hc_syncs, relaxed);
+	}
+	return error;
+}
+
+int
+ufshc_write(uint64_t lba, uint64_t blocks, const uint8_t *src, bool readback)
+{
+	uint32_t per = hc_slot_buffer / BLOCK;
+	uint8_t *check = NULL;
+	int error = 0;
+
+	if (!ufshc_data_contains(&hc_data_range, lba, blocks)) {
+		return EROFS;
+	}
+	if (readback) {
+		check = kalloc_data(hc_slot_buffer, Z_WAITOK);
+		if (check == NULL) {
+			return ENOMEM;
+		}
+	}
+	for (uint64_t done = 0; done < blocks && error == 0;) {
+		uint32_t count = (uint32_t)MIN(blocks - done, per);
+
+		error = hc_write_slot((uint32_t)(lba + done), (uint16_t)count, src + done * BLOCK);
+		done += count;
+	}
+	if (error == 0) {
+		error = ufshc_flush();
+	}
+	for (uint64_t done = 0; check != NULL && done < blocks && error == 0;) {
+		uint32_t count = (uint32_t)MIN(blocks - done, per);
+		uint32_t bytes = count * BLOCK;
+
+		error = ufshc_read(0, (lba + done) * BLOCK, check, bytes);
+		if (error == 0 && memcmp(check, src + done * BLOCK, bytes) != 0) {
+			hc_say("ufs: native: darwin readback differs at LBA %llu (%u blocks)\n", lba + done, count);
+			error = EIO;
+		}
+		done += count;
+	}
+	if (check != NULL) {
+		kfree_data(check, hc_slot_buffer);
 	}
 	return error;
 }
@@ -873,12 +983,12 @@ hc_prove(void)
 	int e;
 
 	hc_make_tur(&c, (uint8_t)__builtin_ctz(hc_lun_mask), SLOT_PROOF);
-	e = hc_place(s, &c, 0);
+	e = hc_place(s, &c, 0, false);
 	if (e == 0) {
 		e = hc_ring(s);
 	}
 	if (e == 0) {
-		e = hc_complete(s, "the proof's TEST UNIT READY", true);
+		e = hc_complete(s, "the proof's TEST UNIT READY", HC_PROOF);
 	}
 	ocs = s->utrd[2] & 0xff;
 	hc_proofs++;
@@ -1280,7 +1390,7 @@ ufshc_probe(const struct ufshc_loader *loader, bool only)
 			FlushPoC_DcacheRegion(data, hc_slot_buffer);
 		}
 		hc_make_tur(&c, 0, (uint8_t)i);
-		if (hc_place(s, &c, 0) != 0) {
+		if (hc_place(s, &c, 0, false) != 0) {
 			hc_say("ufs: native: not used: slot %u would not take its TEST UNIT READY\n", i);
 			return false;
 		}

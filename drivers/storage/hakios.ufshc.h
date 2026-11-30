@@ -26,6 +26,10 @@ int ufshc_switch_in(bool prove);
 int ufshc_switch_out(const char *why);
 bool ufshc_list_in(void);
 int ufshc_read(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len);
+struct ufs_gpt_range;
+bool ufshc_enable_writes(const struct ufs_gpt_range *range);
+int ufshc_write(uint64_t lba, uint64_t blocks, const uint8_t *src, bool readback);
+int ufshc_flush(void);
 void ufshc_report(const char *when);
 void hakios_ufs_quiesce(void);
 
