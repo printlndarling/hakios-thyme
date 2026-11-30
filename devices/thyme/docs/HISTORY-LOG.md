@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## HFSX metadata and SQLite WAL recovery in QEMU (2026-11-30)
+
+Two boots of the same image verified journal replay, file contents,
+mode 0640, owner 501:20 and a generation-specific xattr. SQLite
+`integrity_check` passed. The committed WAL row survived and the
+uncommitted row was absent. Read-only HFS check passed, and a fresh
+image failed the boot-2 assertion. Evidence: `out/thyme-boot/hfs-persistence.sNUiCer3/`.
+
 ## Net discharge during native UFS ownership (2026-11-30)
 
 With `ufs_native=1 pmic_fg=2`, the gauge reported up to +449 mA

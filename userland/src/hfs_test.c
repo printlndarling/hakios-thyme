@@ -6,8 +6,10 @@
  * /sbin/launchd (qemu/run-hfs-test.sh). It mounts the volume, reads its size, writes a megabyte, reads it back,
  * renames, counts its own boots in a file on the volume, unmounts, mounts again and checks everything is still
  * there. HFS_TEST_ORDERLY_RETURN mounts /private/var, leaves writes buffered,
- * and checks the previous boot's data without a user-space fsync.
+ * and checks the previous boot's data and metadata without a user-space fsync.
  */
+#include <sys/stat.h>
+
 typedef unsigned long u64;
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -31,7 +33,8 @@ sys6(long num, long a, long b, long c, long d, long e, long f)
 
 enum { SYS_exit = 1, SYS_read = 3, SYS_write = 4, SYS_open = 5, SYS_close = 6, SYS_unlink = 10,
        SYS_select = 93, SYS_fsync = 95,
-       SYS_rename = 128, SYS_mkdir = 136, SYS_unmount = 159, SYS_mount = 167, SYS_lseek = 199, SYS_statfs64 = 345 };
+       SYS_fchown = 123, SYS_fchmod = 124, SYS_rename = 128, SYS_mkdir = 136, SYS_unmount = 159, SYS_mount = 167,
+       SYS_fgetxattr = 235, SYS_fsetxattr = 237, SYS_fstat64 = 339, SYS_statfs64 = 345 };
 #define O_RDONLY 0
 #define O_RDWR   2
 #define O_CREAT  0x200
@@ -39,6 +42,12 @@ enum { SYS_exit = 1, SYS_read = 3, SYS_write = 4, SYS_open = 5, SYS_close = 6, S
 
 #ifndef HFS_TEST_ORDERLY_RETURN
 #define HFS_TEST_ORDERLY_RETURN 0
+#endif
+#ifndef HFS_TEST_EXPECT_BOOT
+#define HFS_TEST_EXPECT_BOOT 0
+#endif
+#ifndef HFS_TEST_SQLITE
+#define HFS_TEST_SQLITE 0
 #endif
 #if HFS_TEST_ORDERLY_RETURN
 #define HFS_MOUNTPOINT "/private/var"
@@ -137,7 +146,7 @@ same(const char *a, const char *b, unsigned long n)
 static long
 read_all(const char *path, char *into, unsigned long n)
 {
-	long fd = sys3(SYS_open, path, O_RDONLY, 0), got = 0, r;
+	long fd = sys3(SYS_open, path, O_RDONLY, 0), got = 0, r = 0;
 	if (fd < 0) {
 		return fd;
 	}
@@ -145,7 +154,84 @@ read_all(const char *path, char *into, unsigned long n)
 		got += r;
 	}
 	sys3(SYS_close, fd, 0, 0);
-	return got;
+	return r < 0 ? r : got;
+}
+
+static const char test_xattr[] = "com.hakios.persistence-test";
+
+static void
+set_metadata(long fd, long boot)
+{
+	long r;
+
+	if ((r = sys3(SYS_fchown, fd, 501, 20)) < 0) {
+		fail("set uid/gid", r);
+	}
+	if ((r = sys3(SYS_fchmod, fd, 0640, 0)) < 0) {
+		fail("set permissions", r);
+	}
+	if ((r = sys6(SYS_fsetxattr, fd, (long)test_xattr, (long)&boot, sizeof(boot), 0, 0)) < 0) {
+		fail("set xattr", r);
+	}
+}
+
+static void
+check_metadata(const char *path, long boot)
+{
+	struct stat st;
+	long value, r;
+	long fd = sys3(SYS_open, path, O_RDONLY, 0);
+
+	if (fd < 0) {
+		fail("open previous file for metadata", fd);
+	}
+	if ((r = sys3(SYS_fstat64, fd, &st, 0)) < 0) {
+		fail("stat previous file", r);
+	}
+	if (st.st_uid != 501 || st.st_gid != 20 || (st.st_mode & 07777) != 0640) {
+		fail("previous file permissions or uid/gid differ", st.st_mode);
+	}
+	r = sys6(SYS_fgetxattr, fd, (long)test_xattr, (long)&value, sizeof(value), 0, 0);
+	if (r != sizeof(value) || value != boot) {
+		fail("previous file xattr differs", r);
+	}
+	sys3(SYS_close, fd, 0, 0);
+	say("hfs_test: previous boot permissions, owner and xattr matched\n");
+}
+
+static void
+sqlite_fixture(const char *source, const char *target, int verify)
+{
+	long count = read_all(source, buf, sizeof(buf)), r;
+
+	if (count <= 0 || count >= (long)sizeof(buf)) {
+		fail("read SQLite fixture", count);
+	}
+	if (verify) {
+		r = read_all(target, back, sizeof(back));
+		if (r != count || !same(buf, back, count)) {
+			fail("recovered SQLite file differs", r);
+		}
+		return;
+	}
+	long fd = sys3(SYS_open, target, O_RDWR | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0) {
+		fail("create SQLite file", fd);
+	}
+	if ((r = sys3(SYS_write, fd, buf, count)) != count) {
+		fail("write SQLite file", r);
+	}
+	/* Keep the file open with the other dirty writes until the timer. */
+}
+
+static void
+sqlite_files(int verify)
+{
+	sqlite_fixture("/fixture/session.sqlite", HFS_MOUNTPOINT "/d/session.sqlite", verify);
+	sqlite_fixture("/fixture/session.sqlite-wal", HFS_MOUNTPOINT "/d/session.sqlite-wal", verify);
+	if (verify) {
+		say("hfs_test: previous boot SQLite database and WAL matched\n");
+	}
 }
 
 void
@@ -175,10 +261,14 @@ _start(void)
 	say(" MB\n");
 
 	/* the boots this volume has seen: a counter in a file on it */
-	char cnt[8] = { 0 };
-	long boots = 0;
-	if (read_all(HFS_MOUNTPOINT "/boots", cnt, 8) == 8) {
-		boots = *(long *)cnt;
+	long counter[2] = { 0 };
+	r = read_all(HFS_MOUNTPOINT "/boots", (char *)counter, sizeof(counter[0]) + 1);
+	long boots = r == -2 ? 0 : counter[0]; /* ENOENT: a fresh volume */
+	if (r != -2 && (r != sizeof(counter[0]) || boots <= 0)) {
+		fail("read previous boot counter", r);
+	}
+	if (HFS_TEST_EXPECT_BOOT && boots != HFS_TEST_EXPECT_BOOT - 1) {
+		fail("unexpected previous boot number", boots);
 	}
 	if (HFS_TEST_ORDERLY_RETURN && boots > 0) {
 		fill(buf, (u32)boots);
@@ -187,10 +277,16 @@ _start(void)
 			fail("read previous boot after loader return", r);
 		}
 		say("hfs_test: previous boot data matched\n");
+		if (HFS_TEST_EXPECT_BOOT > 1) {
+			check_metadata(HFS_MOUNTPOINT "/d/g", boots);
+		}
+		if (HFS_TEST_SQLITE) {
+			sqlite_files(1);
+		}
 	}
 	boots++;
-	*(long *)cnt = boots;
-	if ((fd = sys3(SYS_open, HFS_MOUNTPOINT "/boots", O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0 || sys3(SYS_write, fd, cnt, 8) != 8 ||
+	if ((fd = sys3(SYS_open, HFS_MOUNTPOINT "/boots", O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0 ||
+	    sys3(SYS_write, fd, &boots, sizeof(boots)) != sizeof(boots) ||
 	    (!HFS_TEST_ORDERLY_RETURN && sys3(SYS_fsync, fd, 0, 0) < 0)) {
 		fail("write boot counter", fd);
 	}
@@ -211,6 +307,10 @@ _start(void)
 		fail("write 1 MB", r);
 	}
 	if (HFS_TEST_ORDERLY_RETURN) {
+		set_metadata(fd, boots);
+		if (HFS_TEST_SQLITE) {
+			sqlite_files(0);
+		}
 		say("hfs_test: buffered writes complete; waiting for loader return\n");
 		for (;;) {
 			struct { long sec; int usec; } timeout = { 1, 0 };
