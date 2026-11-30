@@ -2355,3 +2355,16 @@ and the loader disarmed it. Android booted and `logdump` matched
 did not return automatically in its observation window. The follow-up
 limits XNU's pet window to the requested run time plus 10 s. The new pet
 deadline and recovery after a hardware watchdog bite remain unverified on thyme.
+
+### PSCI recovery core
+
+`cpu0_reset_after=N` reserves an offline core for a read-only CPU0
+checkpoint or timed run. The core stays out of XNU's topology, waits in
+WFE and calls PSCI `SYSTEM_RESET` at the deadline. A normal return
+cancels the deadline and checks that the core powered off. On thyme the
+option is limited to USB-staged runs.
+
+`qemu/run-cpu0-recovery-test.sh` verified release after checkpoint 10
+and reset after a deliberate spin at kernel entry (console hash prefix
+`5325d69f54ea`). QMP reported `guest-reset`. Thyme PSCI reset and
+automatic Android recovery still need hardware verification.

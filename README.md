@@ -27,7 +27,7 @@
 | 真机调试与 USB | **PARTIAL** | LAN SSH、WinUSB usbmux/Lockdown TLS、AFC 传输与截图已验证（见[调试说明](devices/thyme/docs/debug.md)）；USB 安装与助手识别待通 |
 | 电池与温控 | **PASS** | 电量计、PM8150B 原生温度、净电流及低电量保护读数、`bq25970`/`fsa4480` 遥测、渐进式 EPSS 调频及启动上限逐档释放、`CPU0` `WFE`（待机 `~40.5 °C`，桌面 `~50.2 °C`） |
 | 传感器（SLPI） | **PASS** | LSM6DSO、50 Hz `mag_cal` 指南针、前 `TCS3701` + 后 `TSL2540` 光感、气压计、计步与朝向 |
-| CDSP / 红外 / RTC / WDT | **PASS** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗及 CPU0 检查点保护 |
+| CDSP / 红外 / RTC / WDT | **PASS** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗、CPU0 真机检查点保护及 QEMU 独立复位 |
 | NFC 与视频 VPU | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬解待通 |
 | 中文界面与日常应用 | **PASS** | 开机默认简体中文界面、苹方字体及拼音输入法 |
 | Sileo 与巨魔商店 | **PASS** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |

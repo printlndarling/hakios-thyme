@@ -858,6 +858,8 @@ jump_to_kernel(uint64_t entry, uint64_t boot_args_pa)
 #define PSCI_CPU_ON        0xC4000003u
 #define PSCI_AFFINITY_INFO 0xC4000004u      /* (MPIDR, 0): 0 = that core is on, 1 = off, 2 = being started */
 #define PSCI_NOT_SUPPORTED (-1)
+#define PSCI_SYSTEM_RESET  0x84000009u
+#define PSCI_FEATURES      0x8400000au
 
 /* each alone in a cache line: one core reads them with its caches off */
 static struct {
@@ -2448,6 +2450,143 @@ psci_call(uint64_t function, uint64_t a1, uint64_t a2, uint64_t a3)
 	return status;
 }
 
+/* Start a read-only recovery core before CPU0 enters XNU. Its timer runs with
+ * interrupts masked, outside XNU's GIC and timer setup. */
+static struct {
+	uint64_t ticks;
+	volatile uint64_t cancel;
+} cpu0_guard __attribute__((aligned(64)));
+volatile uint64_t cpu0_guard_ready __attribute__((aligned(64)));
+void cpu0_guard_entry(void);
+
+__asm__(
+    ".text\n"
+    ".balign 64\n"
+    ".globl cpu0_guard_entry\n"
+    "cpu0_guard_entry:\n"       /* from other_cpu_entry, with MMU and caches off */
+    "  mov x19, x0\n"
+    "  ldr x20, [x19]\n"       /* relative timer ticks */
+    "  mrs x9, cntkctl_el1\n"
+    "  bic x9, x9, #0xfc\n"
+    "  bic x9, x9, #0x20000\n"
+    "  mov x10, #0xf4\n"      /* periodic WFE wake from virtual counter bit 15 */
+    "  orr x9, x9, x10\n"
+    "  msr cntkctl_el1, x9\n"
+    "  isb\n"
+    "  mrs x21, cntvct_el0\n"
+    "  adrp x9, psci_by_hvc\n"
+    "  ldr x22, [x9, :lo12:psci_by_hvc]\n"
+    "  adrp x9, cpu0_guard_ready\n"
+    "  add x9, x9, :lo12:cpu0_guard_ready\n"
+    "  mov x10, #1\n"
+    "  str x10, [x9]\n"
+    "  dsb sy\n"
+    "1:\n"
+    "  ldr x9, [x19, #8]\n"
+    "  cbnz x9, 2f\n"
+    "  mrs x10, cntvct_el0\n"
+    "  sub x10, x10, x21\n"
+    "  cmp x10, x20\n"
+    "  b.lo 7f\n"
+    "  ldr x9, [x19, #8]\n"
+    "  cbnz x9, 2f\n"
+    "  b 3f\n"
+    "7: dsb sy\n"
+    "  wfe\n"
+    "  b 1b\n"
+    "2:\n"
+    "  mov w0, #2\n"           /* PSCI_CPU_OFF, which should not return */
+    "  bl 4f\n"
+    "3:\n"
+    "  mov w0, #9\n"           /* PSCI_SYSTEM_RESET */
+    "  bl 4f\n"
+    "  mov w0, #2\n"           /* if reset is refused, leave the core off */
+    "  bl 4f\n"
+    "6: wfe\n"
+    "  b 6b\n"
+    "4:\n"
+    "  movk w0, #0x8400, lsl #16\n"
+    "  mov x1, #0\n"
+    "  mov x2, #0\n"
+    "  mov x3, #0\n"
+    "  cbnz x22, 5f\n"
+    "  smc #0\n"
+    "  ret\n"
+    "5:\n"
+    "  hvc #0\n"
+    "  ret\n"
+);
+
+static int
+cpu0_guard_off(uint64_t mpidr)
+{
+	cpu0_guard.cancel = 1;
+	clean_dcache((uint64_t)(uintptr_t)&cpu0_guard, (uint64_t)(uintptr_t)&cpu0_guard + sizeof(cpu0_guard));
+	__asm__ volatile ("sev" : : : "memory");
+	uint64_t started = READ_SYSREG(CNTVCT_EL0);
+	do {
+		if (psci_call(PSCI_AFFINITY_INFO, mpidr, 0, 0) == 1) {
+			return 1;
+		}
+	} while (seconds_since(started) < 1);
+	return 0;
+}
+
+static int64_t
+start_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa)
+{
+	other_cpu_start.entry = entry;
+	other_cpu_start.boot_args = boot_args_pa;
+	other_cpu_stage = 0;
+	other_cpu_done = 0;
+	psci_by_hvc = PLAT->psci_hvc;
+	/* that core starts with its caches off: all it reads must be in memory, not in this core's cache */
+	clean_dcache((uint64_t)(uintptr_t)&other_cpu_start, (uint64_t)(uintptr_t)&other_cpu_start + sizeof(other_cpu_start));
+	clean_dcache((uint64_t)(uintptr_t)&other_cpu_stage, (uint64_t)(uintptr_t)&other_cpu_stage + 8);
+	clean_dcache((uint64_t)(uintptr_t)&other_cpu_done, (uint64_t)(uintptr_t)&other_cpu_done + 8);
+	clean_dcache((uint64_t)(uintptr_t)&psci_by_hvc, (uint64_t)(uintptr_t)&psci_by_hvc + 8);
+	clean_dcache((uint64_t)(uintptr_t)&other_cpu_entry, (uint64_t)(uintptr_t)&other_cpu_entry + 0x1000);
+	clean_dcache((uint64_t)(uintptr_t)loader_ctx, (uint64_t)(uintptr_t)loader_ctx + sizeof(loader_ctx));
+
+	/* the last argument arrives in that core's x0 */
+	return psci_call(PSCI_CPU_ON, mpidr, (uint64_t)(uintptr_t)&other_cpu_entry, (uint64_t)(uintptr_t)&other_cpu_start);
+}
+
+static int
+cpu0_guard_start(uint64_t mpidr, uint64_t seconds)
+{
+	uint64_t args = (uint64_t)(uintptr_t)&cpu0_guard;
+	uint64_t ready = (uint64_t)(uintptr_t)&cpu0_guard_ready;
+	uint64_t entry = (uint64_t)(uintptr_t)&cpu0_guard_entry;
+
+	cpu0_guard.ticks = seconds * READ_SYSREG(CNTFRQ_EL0);
+	cpu0_guard.cancel = 0;
+	cpu0_guard_ready = 0;
+	clean_dcache(args, args + sizeof(cpu0_guard));
+	clean_dcache(ready, ready + sizeof(cpu0_guard_ready));
+	clean_dcache(entry, entry + 0x1000);
+	int64_t status = start_other_cpu(mpidr, entry, args);
+	if (status != 0) {
+		print("CPU0 recovery: PSCI refused CPU_ON for %x (%d)\n", mpidr, (uint64_t)status);
+		return 0;
+	}
+
+	uint64_t started = READ_SYSREG(CNTVCT_EL0);
+	do {
+		flush_dcache(ready, ready + sizeof(cpu0_guard_ready));
+		if (cpu0_guard_ready != 0) {
+			print("CPU0 recovery: core %x armed for %d s\n", mpidr, seconds);
+			return 1;
+		}
+	} while (seconds_since(started) < 1);
+	if (!cpu0_guard_off(mpidr)) {
+		print("CPU0 recovery: core did not acknowledge or stop, resetting\n");
+		reboot();
+	}
+	print("CPU0 recovery: core did not acknowledge startup\n");
+	return 0;
+}
+
 /*
  * Run the kernel on the core with that MPIDR and wait until it is back. Returns 0 when it has
  * been and gone (the caller goes on as after loader_return_stub), a negative number if the
@@ -2474,21 +2613,7 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 	running_live = live;
 	run_active = 1;
 	running_slide = slide;
-	other_cpu_start.entry = entry;
-	other_cpu_start.boot_args = boot_args_pa;
-	other_cpu_stage = 0;
-	other_cpu_done = 0;
-	psci_by_hvc = PLAT->psci_hvc;
-	/* that core starts with its caches off: all it reads must be in memory, not in this core's cache */
-	clean_dcache((uint64_t)(uintptr_t)&other_cpu_start, (uint64_t)(uintptr_t)&other_cpu_start + sizeof(other_cpu_start));
-	clean_dcache((uint64_t)(uintptr_t)&other_cpu_stage, (uint64_t)(uintptr_t)&other_cpu_stage + 8);
-	clean_dcache((uint64_t)(uintptr_t)&other_cpu_done, (uint64_t)(uintptr_t)&other_cpu_done + 8);
-	clean_dcache((uint64_t)(uintptr_t)&psci_by_hvc, (uint64_t)(uintptr_t)&psci_by_hvc + 8);
-	clean_dcache((uint64_t)(uintptr_t)&other_cpu_entry, (uint64_t)(uintptr_t)&other_cpu_entry + 0x1000);
-	clean_dcache((uint64_t)(uintptr_t)loader_ctx, (uint64_t)(uintptr_t)loader_ctx + sizeof(loader_ctx));
-
-	/* the last argument arrives in that core's x0 */
-	status = psci_call(PSCI_CPU_ON, mpidr, (uint64_t)(uintptr_t)&other_cpu_entry, (uint64_t)(uintptr_t)&other_cpu_start);
+	status = start_other_cpu(mpidr, entry, boot_args_pa);
 
 	started = last_pet = last_battery = last_beat_at = READ_SYSREG(CNTVCT_EL0);
 	print("core %x: the firmware answers %d to the request to start it\n", mpidr, (uint64_t)status);
@@ -3114,7 +3239,7 @@ static int starts_with(const char *s, const char *prefix);
 static void usb_stop_for_handoff(void);
 
 static int
-run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
+run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_usb)
 {
 	static uint8_t map_buf[65536];
 	uint64_t map_size, map_key, desc_size;
@@ -3286,7 +3411,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	uint64_t this_mpidr = READ_SYSREG(MPIDR_EL1) & 0xFFFFFF, kernel_mpidr = this_mpidr;
 	/* "cpus=N" or "cpumask=M" there too: the kernel may have more cores than the one it starts on */
 	int more_cores = 0, battery_requested = 0, watchdog_requested = 0, ufs_requested = 0;
-	int apss_wdt_boot = 0;
+	int apss_wdt_boot = 0, cpu0_reset_requested = 0;
+	uint64_t cpu0_reset_seconds = 0, guard_mpidr = UINT64_MAX;
 	/* "torch=N" (not 0) there too: the phone's flashlight is the kernel's (drivers/camera/hakios.torch.c) */
 	int torch_requested = 0;
 	/* "cam=5" there too: the phone's wide camera is Darwin's (drivers/camera/hakios.camera.c) */
@@ -3317,6 +3443,15 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 		    (c[5] == 0 || c[5] == ' ');
 		apss_wdt_boot |= starts_with(c, "apss_wdt_boot=1") && (c == pi.cmdline || c[-1] == ' ') &&
 		    (c[15] == 0 || c[15] == ' ');
+		if (starts_with(c, "cpu0_reset_after=") && (c == pi.cmdline || c[-1] == ' ')) {
+			cpu0_reset_requested = 1;
+			uint64_t seconds = 0;
+			const char *end = c + sizeof("cpu0_reset_after=") - 1;
+			while (*end >= '0' && *end <= '9' && seconds <= 999999) {
+				seconds = seconds * 10 + (uint64_t)(*end++ - '0');
+			}
+			cpu0_reset_seconds = (*end == ' ' || *end == 0) && seconds <= 999999 ? seconds : 0;
+		}
 		torch_requested |= starts_with(c, "torch=") && (c == pi.cmdline || c[-1] == ' ') && c[6] >= '1' && c[6] <= '9';
 		camera_requested |= starts_with(c, "cam=5") && (c == pi.cmdline || c[-1] == ' ') && (c[5] == 0 || c[5] == ' ');
 		baseband_requested |= (starts_with(c, "pcie2_mhi=2") && (c == pi.cmdline || c[-1] == ' ') &&
@@ -3395,6 +3530,34 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	    (!watchdog_requested || kernel_budget == 0 || kernel_budget > 999999)))) {
 		print("APSS watchdog: requires a timed, read-only CPU0 run with wdt=1 or a checkpoint\n");
 		return 0;
+	}
+
+	if (cpu0_reset_requested) {
+		if (PLAT == &platform_redwood || (PLAT == &platform_thyme && !from_usb)) {
+			print("CPU0 recovery: available only for thyme USB-staged runs and QEMU\n");
+			return 0;
+		}
+		if (this_mpidr != 0 || kernel_mpidr != this_mpidr || usb_handoff || block_write_requested ||
+		    !has_return_stub || cpu0_reset_seconds < 2 ||
+		    (checkpoint == 0 && (kernel_budget == 0 || kernel_budget > cpu0_reset_seconds - 2))) {
+			print("CPU0 recovery: requires a read-only CPU0 checkpoint or a timed run with a later reset deadline\n");
+			return 0;
+		}
+		if ((int32_t)psci_call(PSCI_FEATURES, PSCI_SYSTEM_RESET, 0, 0) < 0) {
+			print("CPU0 recovery: firmware does not advertise PSCI SYSTEM_RESET\n");
+			return 0;
+		}
+		for (int core = 1; core < PLAT->cores; core++) {
+			uint64_t mpidr = (uint64_t)core << PLAT->core_shift;
+			if (psci_call(PSCI_AFFINITY_INFO, mpidr, 0, 0) == 1) {
+				guard_mpidr = mpidr;
+				break;
+			}
+		}
+		if (guard_mpidr == UINT64_MAX) {
+			print("CPU0 recovery: no offline core available\n");
+			return 0;
+		}
 	}
 
 	/* --- boot_args ------------------------------------------------------ */
@@ -3737,7 +3900,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 				uint64_t mpidr = (uint64_t)core << plat->core_shift;
 				int64_t state;
 
-				if (core < 0 || core >= plat->cores || mpidr == this_mpidr) {
+				if (core < 0 || core >= plat->cores || mpidr == this_mpidr || mpidr == guard_mpidr) {
 					continue;
 				}
 				state = psci_call(PSCI_AFFINITY_INFO, mpidr, 0, 0);
@@ -3844,6 +4007,17 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 
 	/* --- hand off (UEFI is left resident, see loader_save_ctx) ------------ */
 	if (loader_save_ctx() == 0) {
+		if (guard_mpidr != UINT64_MAX) {
+			screen_quiet = screen_quiet_before_run;
+			if (!cpu0_guard_start(guard_mpidr, cpu0_reset_seconds)) {
+				wdt_set_ms(WDT_BITE_MS);
+				if (apss_wdt_boot) {
+					apss_wdt_stop();
+				}
+				return 0;
+			}
+			screen_quiet = 1;
+		}
 		/*
 		 * On real hardware (under the Qualcomm hypervisor) dirty data-cache
 		 * lines do not survive the MMU-off round trip. UEFI stays resident,
@@ -3978,6 +4152,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	}
 	if (apss_wdt_boot) {
 		apss_wdt_stop();
+	}
+	if (guard_mpidr != UINT64_MAX) {
+		if (!cpu0_guard_off(guard_mpidr)) {
+			print("CPU0 recovery: core failed to power off on return, resetting\n");
+			reboot();
+		}
+		print("CPU0 recovery: core %x powered off on return\n", guard_mpidr);
 	}
 	write_logs(klog, klog_len);
 	return 1;
@@ -4404,7 +4585,7 @@ fb_command(char *cmd)
 			set_result("running", cp, 0);
 			log_len = 0;
 			print("== XNULOADER run (usb) ==\n");
-			if (!run_kernel(have_cp, cp, usb_handoff)) {
+			if (!run_kernel(have_cp, cp, usb_handoff, 1)) {
 				set_result("not-started", 0, 0);
 				compose_logs(NULL, 0);
 			}
@@ -4842,7 +5023,7 @@ efi_main(efi_handle image, efi_system_table *st)
 
 	/* One-shot mode: run the kernel that came with the image, then reset. */
 	if (have_payload) {
-		run_kernel(0, 0, 0);
+		run_kernel(0, 0, 0, 0);
 	}
 	reboot();
 	return 0;

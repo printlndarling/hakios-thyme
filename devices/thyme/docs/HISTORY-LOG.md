@@ -1,5 +1,12 @@
 ## Chronological Verification Logs & Evidence
 
+## PSCI recovery core in QEMU (2026-12-01)
+
+A reserved core waited in WFE and powered off after checkpoint 10.
+When the kernel entry spun forever, QMP reported `guest-reset` at the
+three-second deadline. Without the helper, the same guest timed out.
+See the [CPU0 record](power-validation.md#psci-recovery-core).
+
 ## APFS update rollback on virtual UFS (2026-12-01)
 
 An injected failure stopped the update after rewriting the first four
