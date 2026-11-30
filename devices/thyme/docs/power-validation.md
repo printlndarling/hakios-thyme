@@ -2149,8 +2149,8 @@ triggering any thermal guard, returned to Android cleanly, and kept the
 In the `bootcpu=7 cpus=7` architecture, physical Silver Core 0 (`CPU0` /
 `cpu-0-0`) remains in `xnuloader`'s `run_on_other_cpu()` watch loop to
 service UEFI `BlockIo` requests (`block_poll()`), 5 s Qualcomm PMIC
-battery updates (`charger_poll()`), 5 s Haven virtual watchdog pets
-(`wdt_pet()`), and kernel return handoff. Previously, `run_on_other_cpu()`
+battery updates (`charger_poll()`) and kernel return. Thyme's APSS
+watchdog runs in XNU. Previously, `run_on_other_cpu()`
 spun in a 100% duty-cycle busy loop (`for (volatile int i = 0; i < 300; i++) {}`),
 keeping `cpu-0-0` continuously active and making `cpu-0-0` the hottest
 on-die sensor (`41.3 °C`) after the seven XNU cores went idle.
@@ -2183,9 +2183,9 @@ Both `CPU0` (via `CNTKCTL_EL1` event-stream `WFE`) and `CPU1..7` (via
 XNU `cpu_idle()` `WFI`) now enter hardware clock-gated sleep when idle;
 deeper EL3 `PSCI_CPU_SUSPEND` power-rail collapse remains a future item.
 
-When XNU advertises mailbox `SEV`, CPU0 uses `EVNTI=15`and checks
-USB, the watchdog, battery polling and deadlines once per wake. Older
-kernels keep `EVNTI=10`and the existing mailbox polling cadence.
+When XNU advertises mailbox `SEV`, CPU0 uses `EVNTI=15` and checks
+USB, battery polling and deadlines once per wake. Older kernels keep
+`EVNTI=10` and the existing mailbox polling cadence.
 
 Two 110 s thyme RAM boots used the same kernel and companion with UEFI
 BlockIo. CPU0 WFE calls fell from 1,638,528 to 51,531 (96.86%). Both
@@ -2257,14 +2257,17 @@ verified all five P0 regression checks under ordinary DVFS:
   serving all LUN 0..5 reads via XNU's 32-slot DMA list (`logs/soak.ZfyP0VMy/kernel.log`,
   `492` reads, `75.3 MB`, `0` errors, `100%` SHA-256 match vs. `BlockIo`,
   `40.1 °C` second-minute temperature), `CPU0` is no longer in the read
-  path. Remaining `CPU0` UEFI responsibilities are (1) guarded `darwin`
-  block writes, (2) 5 s `QCOM_CHARGER` PM8150B fuel-gauge/JEITA polling,
-  (3) 5 s Haven virtual watchdog pets, and (4) `loader_return` handoff.
+  path. CPU0 still handles USB, return and any UEFI BlockIo fallback.
+  The UEFI charger polls only while it owns the UFS transfer list.
 - **Native PM8150B sampling (`pmic_fg=1`)**: XNU reads FG Gen4 via SPMI.
   With USB attached, the run logged 3899–4397 mV, −118 to +1124 mA
   (positive on discharge), and RRADC 28–29 °C. Raw SOC held at 100%
   while the UEFI monitor logged 99%. The active charger phase persisted during
-  net discharge. The safety monitors still use the UEFI battery cache.
+  net discharge.
+- **Native battery temperature (`pmic_fg=2`)**: With native UFS holding
+  the controller for 110 s, the thermal trace used 22 distinct RRADC polls
+  at 25–26 °C. The protections use the warmer of the firmware reading
+  and a fresh RRADC sample. State of charge still uses the firmware.
 - **SM8250 `qcom,lpm-levels` hardware survey**: Stock thyme devicetree
   (`/sys/firmware/devicetree/base/soc/qcom,lpm-levels`) defines two core
   levels (`wfi`: `qcom,psci-cpu-mode=1`, latency `43 us`; `rail-pc`:

@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## Native battery temperature during UFS ownership (2026-11-30)
+
+With `ufs_native=1 pmic_fg=2`, the thermal guard used 22 distinct native
+RRADC polls at 25–26 °C over 110 s. XNU armed and petted the APSS
+watchdog, then returned UFS to UEFI. Android booted and `logdump` matched.
+Evidence: `logs/soak.2J3bcoWv/kernel.log`
+(`cb7d3613bc6f92d4a4a57213d839ba001bd2a76e20554dbbbc537ff278c0d22d`).
+
 ## PM8150B native gauge sampling (2026-11-30)
 
 A 110 s RAM run with `pmic_fg=1` captured 22 complete sample records

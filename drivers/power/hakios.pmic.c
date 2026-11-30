@@ -41,7 +41,7 @@
  *   pmic_list=0       only the clock, not the inventory of every block
  *   pmic_charger=1    also dump the charger block's registers (slave 2, 0x1000..0x10ff), read only;
  *                     works without pmic=1
- *   pmic_fg=1        sample PM8150B gauge and charger state, read only
+ *   pmic_fg=1        log PM8150B gauge and charger state; 2: feed fresh RRADC temperature to the guards
  *   pmic_charge=1     the same dump, and then set the USB input current limit from the APSD result
  *                     as the vendor driver does (SDP 500 mA, CDP 1.5 A, DCP 1.6 A), and when it
  *                     writes, pet the watchdog once; no float voltage, no fast-charge current
@@ -52,16 +52,16 @@
 #include <kern/thread.h>
 #include <kern/thread_call.h>
 #include <libkern/libkern.h>
+#include <mach/mach_time.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
+#include <sys/hakios.input.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
-extern void hakios_spmi_lock(void);
-extern void hakios_spmi_unlock(void);
 
 SYSCTL_DECL(_kern_hakios);
 
@@ -424,7 +424,7 @@ hakios_pmic_pon_report(void)
 static bool list_all = true;
 static bool charger_dump_enabled;
 static bool charge_apply_enabled;
-static bool fg_enabled;
+static uint32_t fg_mode;
 static bool inventory_enabled;
 
 /*
@@ -486,11 +486,13 @@ peripheral_channel(uint16_t ppid)
  */
 #define FG_SOC_REG              0x4009
 #define FG_SOC_RT_REG           0x4010
+#define FG_SOC_READY            (1u << 1)
 #define FG_VOLT_CURRENT_REG     0x41a0
 #define FG_VOLT_CURRENT_COPY    0x41a6
 #define FG_RRADC_TEMP_REG       0x4288
 #define SMB5_PHASE_REG          0x1006
 #define SMB5_BATIF_RT_REG       0x1210
+#define SMB5_BATTERY_MISSING    ((1u << 4) | (1u << 5))
 #define SMB5_USBIN_RT_REG       0x1310
 #define SMB5_DCIN_RT_REG        0x1410
 
@@ -499,27 +501,34 @@ struct pmic_fg_channels {
 };
 
 static bool
-pmic_fg_channels(struct pmic_fg_channels *ch)
+pmic_peripheral_is(uint32_t channel, uint8_t type, uint8_t subtype)
 {
-	uint8_t type[2];
+	uint8_t actual[2];
 
+	return channel != ARB_MAX_CHANNELS && spmi_read(channel, REG_TYPE, actual, sizeof(actual)) == NULL &&
+	       actual[0] == type && actual[1] == subtype;
+}
+
+static bool
+pmic_fg_channels(struct pmic_fg_channels *ch, bool temperature_only)
+{
 	ch->soc = peripheral_channel(0x240);
-	ch->info = peripheral_channel(0x241);
 	ch->rradc = peripheral_channel(0x242);
-	ch->charger = peripheral_channel(0x210);
 	ch->batif = peripheral_channel(0x212);
-	ch->usbin = peripheral_channel(0x213);
-	ch->dcin = peripheral_channel(0x214);
-	if (ch->soc == ARB_MAX_CHANNELS || ch->info == ARB_MAX_CHANNELS ||
-	    ch->rradc == ARB_MAX_CHANNELS || ch->charger == ARB_MAX_CHANNELS ||
-	    ch->batif == ARB_MAX_CHANNELS || ch->usbin == ARB_MAX_CHANNELS ||
-	    ch->dcin == ARB_MAX_CHANNELS) {
+	if (!pmic_peripheral_is(ch->soc, 0x0d, 0x10) || !pmic_peripheral_is(ch->rradc, 0x0d, 0x13) ||
+	    ch->batif == ARB_MAX_CHANNELS) {
 		return false;
 	}
-	return spmi_read(ch->soc, REG_TYPE, type, 2) == NULL && type[0] == 0x0d && type[1] == 0x10 &&
-	       spmi_read(ch->info, REG_TYPE, type, 2) == NULL && type[0] == 0x0d && type[1] == 0x11 &&
-	       spmi_read(ch->rradc, REG_TYPE, type, 2) == NULL && type[0] == 0x0d && type[1] == 0x13 &&
-	       spmi_read(ch->charger, REG_TYPE, type, 2) == NULL && type[0] == CHARGER_TYPE && type[1] == CHARGER_SUBTYPE;
+	if (temperature_only) {
+		return true;
+	}
+	ch->info = peripheral_channel(0x241);
+	ch->charger = peripheral_channel(0x210);
+	ch->usbin = peripheral_channel(0x213);
+	ch->dcin = peripheral_channel(0x214);
+	return pmic_peripheral_is(ch->info, 0x0d, 0x11) &&
+	       pmic_peripheral_is(ch->charger, CHARGER_TYPE, CHARGER_SUBTYPE) &&
+	       ch->usbin != ARB_MAX_CHANNELS && ch->dcin != ARB_MAX_CHANNELS;
 }
 
 struct pmic_fg_sample {
@@ -575,11 +584,99 @@ pmic_fg_thread(void *parameter, __unused wait_result_t result)
 ",
 			    poll, sample.soc, sample.voltage_mv, sample.current_ma,
 			    sample.temperature[1], sample.temperature[0], (sample.soc_rt >> 1) & 1u,
-			    sample.phase & 7u, (unsigned)((sample.batif & 0x30) == 0), (sample.usbin >> 4) & 1u,
+			    sample.phase & 7u, (unsigned)((sample.batif & SMB5_BATTERY_MISSING) == 0), (sample.usbin >> 4) & 1u,
 			    sample.dcin, failures);
 		} else if (++failures == 1 || poll % 12 == 0) {
 			say("pmic: fg: poll %u: %s (%u failed)\
 ", poll, error, failures);
+		}
+		delay_for_interval(5000, NSEC_PER_MSEC);
+	}
+}
+
+static LCK_GRP_DECLARE(pmic_temperature_group, "hakios-pmic-temperature");
+static LCK_SPIN_DECLARE(pmic_temperature_lock, &pmic_temperature_group);
+static struct {
+	uint64_t sampled_at;
+	uint32_t poll;
+	int degrees;
+} pmic_temperature;
+
+bool
+hakios_pmic_battery_temperature(int *temperature, uint32_t *poll)
+{
+	uint64_t sampled_at, age_ns;
+	uint32_t sample_poll;
+	int degrees;
+
+	if (fg_mode != 2) {
+		return false;
+	}
+	lck_spin_lock(&pmic_temperature_lock);
+	sampled_at = pmic_temperature.sampled_at;
+	sample_poll = pmic_temperature.poll;
+	degrees = pmic_temperature.degrees;
+	lck_spin_unlock(&pmic_temperature_lock);
+	if (sampled_at == 0) {
+		return false;
+	}
+	absolutetime_to_nanoseconds(mach_continuous_time() - sampled_at, &age_ns);
+	if (age_ns >= 15ULL * NSEC_PER_SEC) {
+		return false;
+	}
+	*temperature = degrees;
+	if (poll != NULL) {
+		*poll = sample_poll;
+	}
+	return true;
+}
+
+static const char *
+pmic_fg_read_temperature(const struct pmic_fg_channels *ch, int *degrees)
+{
+	uint8_t raw, ready, batif;
+	const char *error;
+
+	if ((error = spmi_read(ch->soc, FG_SOC_RT_REG, &ready, 1)) != NULL ||
+	    (error = spmi_read(ch->batif, SMB5_BATIF_RT_REG, &batif, 1)) != NULL ||
+	    (error = spmi_read(ch->rradc, FG_RRADC_TEMP_REG, &raw, 1)) != NULL) {
+		return error;
+	}
+	if (!(ready & FG_SOC_READY) || (batif & SMB5_BATTERY_MISSING)) {
+		return "gauge not ready or battery absent";
+	}
+
+	/* The Qualcomm FG Gen4 RRADC register reports signed whole degrees C. */
+	*degrees = (int8_t)raw;
+	return *degrees >= -40 && *degrees <= 100 ? NULL : "temperature out of range";
+}
+
+static void
+pmic_fg_temperature_thread(void *parameter, __unused wait_result_t result)
+{
+	const struct pmic_fg_channels *channels = parameter;
+
+	for (unsigned poll = 1, failures = 0, consecutive = 0;; poll++) {
+		int degrees;
+		const char *error = pmic_fg_read_temperature(channels, &degrees);
+
+		if (error == NULL) {
+			uint64_t sampled_at = mach_continuous_time();
+
+			lck_spin_lock(&pmic_temperature_lock);
+			pmic_temperature.degrees = degrees;
+			pmic_temperature.sampled_at = sampled_at;
+			pmic_temperature.poll = poll;
+			lck_spin_unlock(&pmic_temperature_lock);
+			if (consecutive != 0 || poll <= 3 || poll % 12 == 0) {
+				say("pmic: fg: temperature poll %u: %d C (%u failed)\n", poll, degrees, failures);
+			}
+			consecutive = 0;
+		} else {
+			failures++;
+			if (++consecutive == 1 || poll % 12 == 0) {
+				say("pmic: fg: temperature poll %u: %s (%u failed)\n", poll, error, failures);
+			}
 		}
 		delay_for_interval(5000, NSEC_PER_MSEC);
 	}
@@ -749,13 +846,15 @@ pmic_run(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		say("pmic: this driver knows version 5 of the arbiter only: nothing read\n");
 		goto out;
 	}
-	if (fg_enabled) {
+	if (fg_mode != 0) {
 		static struct pmic_fg_channels fg_channels;
 		thread_t thread;
+		bool temperature_only = fg_mode == 2;
 
-		if (!pmic_fg_channels(&fg_channels)) {
-			say("pmic: fg: PM8150B gauge or charger peripherals unavailable\n");
-		} else if (kernel_thread_start(pmic_fg_thread, &fg_channels, &thread) == KERN_SUCCESS) {
+		if (!pmic_fg_channels(&fg_channels, temperature_only)) {
+			say("pmic: fg: required PM8150B peripherals unavailable\n");
+		} else if (kernel_thread_start(temperature_only ? pmic_fg_temperature_thread : pmic_fg_thread,
+		    &fg_channels, &thread) == KERN_SUCCESS) {
 			thread_deallocate(thread);
 		} else {
 			say("pmic: could not start the fuel gauge sampler\n");
@@ -859,11 +958,11 @@ pmic_init(void)
 	(void)PE_parse_boot_argn("pmic_charger", &charger, sizeof(charger));
 	(void)PE_parse_boot_argn("pmic_charge", &charge, sizeof(charge));
 	(void)PE_parse_boot_argn("pmic_fg", &fg, sizeof(fg));
-	fg_enabled = fg == 1;
+	fg_mode = fg <= 2 ? fg : 0;
 	charge_apply_enabled = charge != 0;
 	charger_dump_enabled = charger != 0 || charge_apply_enabled;
 	inventory_enabled = enabled || charger_dump_enabled;
-	if (!inventory_enabled && !fg_enabled) {
+	if (!inventory_enabled && fg_mode == 0) {
 		return;
 	}
 	/* the dump alone does not list every block; pmic=1 still does */

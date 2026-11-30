@@ -88,8 +88,8 @@ esac
 export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=$pcie2_test pcie2_bhi=$pcie2_bhi ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=$pcie2_mhi pcie2_nr=0"
 case "${SOAK_PMIC_FG:-0}" in
 0) ;;
-1) XL_CMDLINE="$XL_CMDLINE pmic_fg=1" ;;
-*) echo "soak: SOAK_PMIC_FG must be 0 or 1" >&2; exit 1 ;;
+1|2) XL_CMDLINE="$XL_CMDLINE pmic_fg=$SOAK_PMIC_FG" ;;
+*) echo "soak: SOAK_PMIC_FG must be 0, 1 or 2" >&2; exit 1 ;;
 esac
 case "${SOAK_TURNSTILE_BATCH:-0}" in
 0) ;;

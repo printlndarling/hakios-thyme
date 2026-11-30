@@ -104,7 +104,7 @@ case "$1" in
         esac
         case " $XL_CMDLINE :${TEST_PMIC_FG:-0}" in
             *" pmic_charge="*) exit 35 ;;
-            *" pmic_fg=1 "*:1) ;;
+            *" pmic_fg=1 "*:1|*" pmic_fg=2 "*:2) ;;
             *" pmic_fg="*) exit 36 ;;
             *:0) ;;
             *) exit 36 ;;
@@ -262,10 +262,13 @@ esac
         self.assertFalse((self.root / "uploaded").exists())
 
     def test_pmic_fg_is_opt_in_and_read_only(self):
-        result = self.soak(SOAK_PMIC_FG="1", TEST_PMIC_FG="1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        (self.root / "uploaded").unlink()
-        result = self.soak(SOAK_PMIC_FG="2")
+        for mode in ("1", "2"):
+            with self.subTest(mode=mode):
+                (self.root / "logs/last.log").unlink(missing_ok=True)
+                result = self.soak(SOAK_PMIC_FG=mode, TEST_PMIC_FG=mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                (self.root / "uploaded").unlink()
+        result = self.soak(SOAK_PMIC_FG="3")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SOAK_PMIC_FG", result.stderr)
         self.assertFalse((self.root / "uploaded").exists())

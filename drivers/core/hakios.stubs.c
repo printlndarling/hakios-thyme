@@ -62,6 +62,10 @@ void hakios_virtio_blk_init(void) {}
 bool hakios_virtio_blk_dev(__unused dev_t dev) { return false; }
 #endif
 
+#ifndef HAKIOS_PMIC
+bool hakios_pmic_battery_temperature(__unused int *temperature, __unused uint32_t *poll) { return false; }
+#endif
+
 #ifndef HAKIOS_BATTERY
 void hakios_battery_init(void) {}
 int hakios_battery_temperature(void) { return -273; }      /* "not known", as the driver says before its first reading */

@@ -52,7 +52,12 @@ static uint64_t battery_updates, battery_failures;
 int
 hakios_battery_temperature(void)
 {
-	return battery_temperature_c;
+	int native, firmware = battery_temperature_c;
+
+	if (hakios_pmic_battery_temperature(&native, NULL) && native >= firmware) {
+		return native;
+	}
+	return firmware;
 }
 
 void
@@ -108,7 +113,14 @@ const char *
 hakios_battery_temperature_observation(uint32_t *poll, int *temperature)
 {
 	struct loader_battery sample;
+	uint32_t native_poll;
+	int native;
 
+	if (hakios_pmic_battery_temperature(&native, &native_poll) && native >= battery_temperature_c) {
+		*poll = native_poll;
+		*temperature = native;
+		return "pmic-rradc";
+	}
 	*poll = 0;
 	*temperature = -273;
 	if (battery_source_dsp) {

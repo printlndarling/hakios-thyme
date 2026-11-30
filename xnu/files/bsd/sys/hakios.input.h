@@ -51,6 +51,7 @@ const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *si
 void hakios_battery_init(void);        /* boot-arg battery=1: Qualcomm UEFI charger state shared by xnuloader */
 int hakios_battery_temperature(void);  /* the battery's temperature in C, -273 while it is not known */
 const char *hakios_battery_temperature_observation(uint32_t *poll, int *temperature);
+bool hakios_pmic_battery_temperature(int *temperature, uint32_t *poll); /* fresh RRADC sample with pmic_fg=2 */
 /* one transfer at a time through the PMIC arbiter for this system (drivers/input/hakios.buttons.c) */
 void hakios_spmi_lock(void);
 void hakios_spmi_unlock(void);
