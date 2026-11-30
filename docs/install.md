@@ -15,8 +15,10 @@ logs in RAM. The opt-in `ufs_write=1` path is limited to a compatible
 
 ## What "installed" would mean
 
-Android stays, HakiOS sits beside it and is chosen at boot, and going back is a slot switch. Two things have to live
-on the phone:
+Android stays as the default. The Boot Manager runs before either OS, waits five seconds, and uses the volume keys
+for selection and the power key for confirmation. A failed HakiOS attempt must return to Android without a computer.
+See the [upstream bootloader review](../devices/thyme/docs/upstream-bootloaders.md#androidhakios-boot-manager)
+for the handoff and recovery gates. Two things are needed on the phone.
 
 1. **The boot chain.** The boot image `./xl enter` builds (`mkxnuimg.py`: Project Silicium's UEFI, the shim and a
    payload) already starts with no host: the shim puts the payload in memory and the loader runs it, in one-shot mode
@@ -43,7 +45,8 @@ Each one is how the project already treats writes (`darwin-write.py`, the loader
 3. **Never the partitions that cannot be made again**: the bootloader chain, the modem's and radio's calibration, and
    the phone's own identity data.
 4. **Every write is read back and compared**, and a mismatch stops everything.
-5. **A way back that does not need this host**: choosing Android's slot again, with the standard `fastboot set_active`.
+5. **A way back without a host.** The selector defaults to Android after a failed HakiOS boot. Keep the stock
+   Android slot and `fastboot set_active` available for service recovery.
 6. **Dry run by default.** Each step is printed with the checks it made, one at a time; a person types the
    confirmation for each; nothing is done on a script's own say-so.
 7. **Everything is logged**, refusals too.

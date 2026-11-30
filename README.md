@@ -112,8 +112,11 @@ devices/thyme/build-loader.sh
 | [hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | 上游公共内核移植、驱动、引导器、用户空间与工具 |
 | [`hakios-metal/`](hakios-metal) | 基于内核 GPU 驱动的 Adreno Metal 命令层 |
 | [hakios-sm7325](https://github.com/oosexgang/hakios-sm7325) | POCO X5 Pro 5G（SC7280）设备适配 |
-| [hakios-uefi](https://github.com/oosexgang/hakios-uefi) | HakiOS 所用 Mu-Silicium UEFI 与 U-Boot 引导固件 |
+| [xnu-opencore](https://github.com/oosexgang/xnu-opencore) | OpenDuet、EFI 配置和 RAM 启动工具 |
+| [hakios-uefi](https://github.com/oosexgang/hakios-uefi) | 基于设备配置的 U-Boot EFI 与恢复工具 |
 | [hackios-web](https://github.com/oosexgang/hackios-web) | 项目官网 |
+
+两套加载器的 thyme 兼容性和 QEMU 结果见[上游启动链评估](devices/thyme/docs/upstream-bootloaders.md)。
 
 ## 法律声明与致谢
 
