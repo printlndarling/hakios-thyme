@@ -244,16 +244,22 @@ esac
                                         capture_output=True, text=True, timeout=10, check=True)
                 self.assertEqual(result.stdout.strip(), expected)
 
-    def run_xl_selftest(self, case):
+    def run_xl(self, case, command="selftest"):
         shutil.copy2(ROOT / "xl", self.root / "xl")
+        if command == "run":
+            (self.root / "xnuloader").mkdir()
+            self.program("xnuloader/mkpayload.py", 'test "$1" = -o && touch "$2"')
         self.program("adb", """
-[ "$*" = get-state ] && [ "$TEST_CASE" = unacknowledged ] && [ -f dispatched ] && echo device
+[ "$*" = get-state ] || exit 1
+if [ -f rebooted ] || { [ "$TEST_CASE" = unacknowledged ] && [ -f dispatched ]; }; then
+    echo device
+fi
 """)
         self.program("fastboot", r"""
 printf '%s\n' "$*" >> usb-commands
 case "$*" in
     devices)
-        if [ "$TEST_CASE" != unacknowledged ] || [ ! -f dispatched ]; then
+        if [ ! -f rebooted ] && { [ "$TEST_CASE" != unacknowledged ] || [ ! -f dispatched ]; }; then
             printf 'XNULOADER\tfastboot\n'
         fi
         ;;
@@ -265,7 +271,8 @@ case "$*" in
         echo 'product: xnuloader'
         ;;
     'getvar version') echo 'version: 0.6' ;;
-    'oem selftest')
+    'stage run-payload.bin'|'oem log') echo OKAY ;;
+    'oem selftest'|'oem run')
         touch dispatched
         if [ "$TEST_CASE" = unacknowledged ]; then
             echo 'FAILED (USB endpoint timeout)' >&2
@@ -275,13 +282,37 @@ case "$*" in
         ;;
     'getvar result')
         [ "$TEST_CASE" != stale ] || exit 1
-        echo 'result: selftest-ok 0 0'
+        if [ "$TEST_CASE" = live-log ]; then
+            if [ ! -f failed_snapshot ]; then
+                echo 'result: running'
+            else
+                echo 'result: returned 123 0'
+            fi
+        else
+            echo 'result: selftest-ok 0 0'
+        fi
         ;;
     get_staged*)
-        [ "$TEST_CASE" != missing-log ] || exit 1
-        printf 'return-path self test passed\n' > "$2"
+        case "$TEST_CASE" in
+            missing-log) exit 1 ;;
+            live-log)
+                if [ -f snapshot ]; then
+                    touch failed_snapshot
+                    exit 1
+                fi
+                printf 'first live snapshot\n' > "$2"
+                touch snapshot
+                ;;
+            *) printf 'return-path self test passed\n' > "$2" ;;
+        esac
         ;;
-    reboot) echo OKAY ;;
+    reboot)
+        if [ "$TEST_CASE" = reboot-lost-reply ]; then
+            touch rebooted
+            exit 1
+        fi
+        echo OKAY
+        ;;
     *) exit 1 ;;
 esac
 """)
@@ -290,17 +321,19 @@ esac
         (logs / "older.log").write_text("previous known-good run\n")
         (logs / "last.log").symlink_to("older.log")
         env = dict(self.env, XDG_RUNTIME_DIR=str(self.root), TEST_CASE=case,
-                   XL_HOME="android", XL_DETACH="0", XL_REBOOT_AFTER="1")
+                   XL_HOME="fastboot" if case == "reboot-lost-reply" else "android",
+                   XL_DETACH="0", XL_REBOOT_AFTER="1",
+                   XL_KERNEL="image", XL_RAMDISK="none", XL_FOLLOW="0")
         # Advance the parent's clock by the time a USB poll and sleep could have consumed.
         result = subprocess.run(
-            ["bash", "-c", 'sleep() { SECONDS=$((SECONDS + 50)); }; source ./xl selftest', "./xl"],
+            ["bash", "-c", 'sleep() { SECONDS=$((SECONDS + 50)); }; source ./xl "$1"', "./xl", command],
             cwd=self.root, env=env, capture_output=True, text=True, timeout=10,
         )
         commands = (self.root / "usb-commands").read_text().splitlines()
         return result, commands
 
     def test_xl_unacknowledged_run_does_not_read_stale_result(self):
-        result, commands = self.run_xl_selftest("unacknowledged")
+        result, commands = self.run_xl("unacknowledged")
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("launch was not acknowledged", result.stderr)
         self.assertIn("USB endpoint timeout", result.stderr)
@@ -309,7 +342,7 @@ esac
         self.assertNotIn("reboot", commands)
 
     def test_xl_recovery_is_bounded_with_stale_usb(self):
-        result, commands = self.run_xl_selftest("stale")
+        result, commands = self.run_xl("stale")
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("launch acknowledged", result.stdout)
         self.assertIn("state: stale-fastboot", result.stdout)
@@ -318,7 +351,7 @@ esac
         self.assertNotIn("getvar current-slot", commands)
 
     def test_xl_missing_terminal_log_keeps_previous_log(self):
-        result, commands = self.run_xl_selftest("missing-log")
+        result, commands = self.run_xl("missing-log")
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("result: selftest-ok 0 0", result.stdout)
         self.assertIn("could not fetch the terminal log", result.stderr)
@@ -326,11 +359,28 @@ esac
         self.assertEqual(commands.count("reboot"), 1)
 
     def test_xl_acknowledged_run_updates_log(self):
-        result, commands = self.run_xl_selftest("returned")
+        result, commands = self.run_xl("returned")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("launch acknowledged", result.stdout)
         self.assertIn("result: selftest-ok 0 0", result.stdout)
         self.assertEqual((self.root / "logs" / "last.log").read_text(), "return-path self test passed\n")
+        self.assertEqual(commands.count("reboot"), 1)
+
+    def test_xl_missing_live_and_terminal_logs_keep_last_snapshot(self):
+        result, commands = self.run_xl("live-log", "run")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("result: returned 123 0", result.stdout)
+        self.assertIn("last live log:", result.stdout)
+        [log] = (self.root / "logs").glob("*-run.log.live")
+        self.assertEqual(log.read_text(), "first live snapshot\n")
+        self.assertEqual(commands.count("oem log"), 2)
+        self.assertFalse(list((self.root / "logs").glob("*.partial*")))
+
+    def test_xl_reboot_lost_reply_checks_for_android(self):
+        result, commands = self.run_xl("reboot-lost-reply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reboot was not acknowledged", result.stderr)
+        self.assertIn("phone is back in Android", result.stdout)
         self.assertEqual(commands.count("reboot"), 1)
 
     def test_clean_timer(self):

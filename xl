@@ -396,7 +396,11 @@ run() { # run <oem command> <label>
 				# (XL_FOLLOW_KEEP=1: every one kept, $log.live.1, .2, ...: a long run's middle, which the log
 				# itself loses once more than a megabyte follows it, is then all there)
 				followed_n=$(( ${followed_n:-0} + 1 ))
-				fetch_log "$log.live" snapshot && { [ -z "$XL_FOLLOW_KEEP" ] || cp "$log.live" "$log.live.$followed_n"; }
+				if fetch_log "$log.live.partial" snapshot && mv -f "$log.live.partial" "$log.live"; then
+					[ -z "$XL_FOLLOW_KEEP" ] || cp "$log.live" "$log.live.$followed_n"
+				else
+					rm -f "$log.live.partial" "$log.live.partial.tmp"
+				fi
 			fi
 			sleep 2
 		done
@@ -417,6 +421,7 @@ run() { # run <oem command> <label>
 		rm -f "$log.partial" "$log.partial.tmp"
 		echo "$result"
 		echo "xl: could not fetch the terminal log" >&2
+		[ ! -s "$log.live" ] || echo "xl: last live log: $log.live"
 		log_status=2
 	fi
 	case "$result" in
@@ -429,8 +434,11 @@ run() { # run <oem command> <label>
 	# XL_REBOOT_AFTER=1: the run is over and the phone goes back to Android, which charges it. A phone left in the loader
 	# keeps its screen on and charges nothing, so a battery is flat by morning; for a run nobody waits for.
 	if [ -n "${XL_REBOOT_AFTER:-}" ] && [ "$XL_REBOOT_AFTER" != 0 ]; then
-		echo "xl: XL_REBOOT_AFTER: the phone goes back to Android (it charges there)"
-		fb reboot >/dev/null || return 2
+		echo "xl: requesting reboot to Android"
+		if ! fb reboot >/dev/null; then
+			echo "xl: reboot was not acknowledged; checking for Android" >&2
+			XL_HOME=android recover_phone || return 2
+		fi
 	fi
 	return "$log_status"
 }
