@@ -2387,3 +2387,8 @@ and the `logdump` hash matched after both probes.
 A seven-core probe with native UFS enabled acknowledged launch and
 reported `returned 30743 0`. USB stopped answering during log retrieval.
 The live core count and native UFS activity remain unverified.
+
+QEMU ran seven XNU cores including CPU0, with core 1 reserved. Native
+UFS read 4 KiB with zero errors. At the timed return, it restored the
+firmware's transfer list and released core 1. The disk bytes matched
+afterwards (console hash prefix `ff68a38b0bf2`).
