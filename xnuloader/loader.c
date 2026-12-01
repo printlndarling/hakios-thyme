@@ -3075,6 +3075,7 @@ static uint64_t resident_rd_size;   /* root image kept at win_base + RESIDENT_RD
  * at its start) holds no free page there. */
 static uint64_t slpi_heap_base, slpi_heap_size;
 static char last_result[64] = "idle";
+static int cpu0_guard_waiting_reset;
 
 static void
 set_result(const char *what, uint64_t a, uint64_t b)
@@ -3411,7 +3412,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	uint64_t this_mpidr = READ_SYSREG(MPIDR_EL1) & 0xFFFFFF, kernel_mpidr = this_mpidr;
 	/* "cpus=N" or "cpumask=M" there too: the kernel may have more cores than the one it starts on */
 	int more_cores = 0, battery_requested = 0, watchdog_requested = 0, ufs_requested = 0;
-	int apss_wdt_boot = 0, cpu0_reset_requested = 0;
+	int apss_wdt_boot = 0, cpu0_reset_requested = 0, cpu0_reset_after_return = 0;
 	uint64_t cpu0_reset_seconds = 0, guard_mpidr = UINT64_MAX;
 	/* "torch=N" (not 0) there too: the phone's flashlight is the kernel's (drivers/camera/hakios.torch.c) */
 	int torch_requested = 0;
@@ -3432,6 +3433,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	hc_requested = 0;
 	block_probe_requested = 0;
 	block_enabled = 0;
+	static const char reset_after_return[] = "cpu0_reset_after_return=1";
 	for (const char *c = pi.cmdline; *c; c++) {
 		if (starts_with(c, "bootcpu=") && (c == pi.cmdline || c[-1] == ' ') && c[8] >= '0' && c[8] <= '7') {
 			kernel_mpidr = (uint64_t)(c[8] - '0') << PLAT->core_shift;
@@ -3443,6 +3445,10 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		    (c[5] == 0 || c[5] == ' ');
 		apss_wdt_boot |= starts_with(c, "apss_wdt_boot=1") && (c == pi.cmdline || c[-1] == ' ') &&
 		    (c[15] == 0 || c[15] == ' ');
+		if ((c == pi.cmdline || c[-1] == ' ') && starts_with(c, reset_after_return)) {
+			char end = c[sizeof(reset_after_return) - 1];
+			cpu0_reset_after_return |= end == 0 || end == ' ';
+		}
 		if (starts_with(c, "cpu0_reset_after=") && (c == pi.cmdline || c[-1] == ' ')) {
 			cpu0_reset_requested = 1;
 			uint64_t seconds = 0;
@@ -3468,6 +3474,10 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		    (c[11] == 0 || c[11] == ' ');
 		hc_requested |= starts_with(c, "ufs_native=") && (c == pi.cmdline || c[-1] == ' ') && c[11] >= '1' &&
 		    c[11] <= '9';
+	}
+	if (cpu0_reset_after_return && (!cpu0_reset_requested || !from_usb)) {
+		print("CPU0 recovery: reset after return requires a USB-staged run with cpu0_reset_after=\n");
+		return 0;
 	}
 	if (battery_requested) {
 		charger_start();
@@ -4153,7 +4163,11 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	if (apss_wdt_boot) {
 		apss_wdt_stop();
 	}
-	if (guard_mpidr != UINT64_MAX) {
+	if (guard_mpidr != UINT64_MAX && cpu0_reset_after_return) {
+		/* Keep the original deadline even if EFI USB stops answering. */
+		cpu0_guard_waiting_reset = 1;
+		print("CPU0 recovery: core %x remains armed through USB return\n", guard_mpidr);
+	} else if (guard_mpidr != UINT64_MAX) {
 		if (!cpu0_guard_off(guard_mpidr)) {
 			print("CPU0 recovery: core failed to power off on return, resetting\n");
 			reboot();
@@ -4558,6 +4572,10 @@ fb_command(char *cmd)
 			}
 			fb_reply("OKAY", "");
 		} else if (starts_with(cmd, "oem run") || starts_with(cmd, "oem selftest")) {
+			if (cpu0_guard_waiting_reset) {
+				fb_reply("FAIL", "CPU0 recovery deadline still armed; reboot first");
+				return;
+			}
 			int selftest = starts_with(cmd, "oem selftest");
 			int usb_handoff = starts_with(cmd, "oem run-no-usb");
 			if (usb_handoff) {

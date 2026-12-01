@@ -2384,11 +2384,26 @@ A second probe brought CPU2 online and reported both processors
 running before its 15 s return (`f5114c81ea6f`). Android finished booting
 and the `logdump` hash matched after both probes.
 
-A seven-core probe with native UFS enabled acknowledged launch and
-reported `returned 30743 0`. USB stopped answering during log retrieval.
-The live core count and native UFS activity remain unverified.
+The first seven-core native-UFS probe reported `returned 30743 0` and
+lost USB during log retrieval. Android preserved the `logdump` hash after
+a manual restart.
 
 QEMU ran seven XNU cores including CPU0, with core 1 reserved. Native
 UFS read 4 KiB with zero errors. At the timed return, it restored the
 firmware's transfer list and released core 1. The disk bytes matched
 afterwards (console hash prefix `ff68a38b0bf2`).
+
+For USB-staged runs, `cpu0_reset_after_return=1` keeps the original
+`cpu0_reset_after=N` deadline armed after XNU returns. It allows log
+retrieval and refuses another run before the reset. QMP confirmed
+`guest-reset` with a stalled post-return loop (`4d63222c6bd2`).
+On thyme the seven-core UFS probe reported `returned 30735 0`, then
+automatically booted Android despite a failed log upload. The slot and
+`logdump` matched (`4a978e8ece60` host log).
+
+For timed CPU0 runs with this option, `xl` waits for the timer plus four
+seconds before the first query. With `XL_LOG_TAIL=1`, thyme returned a
+32,767-byte log that showed seven XNU cores including CPU0, 23 native
+UFS reads (94,208 bytes, zero errors), and the transfer list restored
+at the 30 s return (`7e6c623b789d`). CPU1 reset to Android at the 52 s
+deadline. The Android slot and `logdump` hash matched.

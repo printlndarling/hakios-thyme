@@ -15,7 +15,7 @@ Status legend:
 | Component | Silicon / Device Tree | Priority | Status | Current Notes |
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz), thermal cap and staged startup-cap release |
-| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | The default keeps CPU0 in UEFI for BlockIo fallback, PMIC polling and kernel return. A protected RAM Boot ran XNU on CPU0 and CPU2, reached user space and returned at 15 s. CPU1 provided PSCI recovery. [Probe](docs/power-validation.md#psci-recovery-core). |
+| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | The default keeps CPU0 in UEFI. A protected RAM Boot ran XNU on CPU0 and six other cores, read native UFS and returned at 30 s. CPU1 reset to Android. [Probe](docs/power-validation.md#psci-recovery-core). |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |
 | Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |

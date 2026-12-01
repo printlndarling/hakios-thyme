@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## CPU0 recovery through USB return (2026-12-01)
+
+The reserved core reset thyme to Android after a failed USB log fetch.
+Deferring USB queries yielded a full seven-core count including CPU0
+and 23 native UFS reads with zero errors. Both runs kept the Android
+slot and `logdump` unchanged.
+See the [CPU0 record](power-validation.md#psci-recovery-core).
+
 ## CPU0 in XNU on thyme (2026-12-01)
 
 A reserved CPU1 powered off after checkpoints 10 and 21. Its EFI deadline

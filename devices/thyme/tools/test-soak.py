@@ -272,6 +272,7 @@ case "$*" in
         ;;
     'getvar version') echo 'version: 0.6' ;;
     'stage run-payload.bin'|'oem log') echo OKAY ;;
+    'oem logtail') touch tail_requested; echo OKAY ;;
     'oem selftest'|'oem run')
         touch dispatched
         if [ "$TEST_CASE" = unacknowledged ]; then
@@ -295,6 +296,10 @@ case "$*" in
     get_staged*)
         case "$TEST_CASE" in
             missing-log) exit 1 ;;
+            tail-log)
+                [ -f tail_requested ] || exit 1
+                printf '== LOG TAIL ==\nresult details\n' > "$2"
+                ;;
             live-log)
                 if [ -f snapshot ]; then
                     touch failed_snapshot
@@ -322,11 +327,16 @@ esac
         (logs / "last.log").symlink_to("older.log")
         env = dict(self.env, XDG_RUNTIME_DIR=str(self.root), TEST_CASE=case,
                    XL_HOME="fastboot" if case == "reboot-lost-reply" else "android",
-                   XL_DETACH="0", XL_REBOOT_AFTER="1",
-                   XL_KERNEL="image", XL_RAMDISK="none", XL_FOLLOW="0")
+                   XL_DETACH="1" if case == "defer-result-detached" else "0",
+                   XL_REBOOT_AFTER="1",
+                   XL_KERNEL="image", XL_RAMDISK="none", XL_FOLLOW="0",
+                   XL_LOG_TAIL="1" if case == "tail-log" else "0",
+                   XL_CMDLINE="cpu0_reset_after_return=1" if case.startswith("defer-result") else "",
+                   XL_SECS="30")
         # Advance the parent's clock by the time a USB poll and sleep could have consumed.
+        clock = 'sleep() { echo "sleep $1" >> usb-commands; SECONDS=$((SECONDS + 50)); }'
         result = subprocess.run(
-            ["bash", "-c", 'sleep() { SECONDS=$((SECONDS + 50)); }; source ./xl "$1"', "./xl", command],
+            ["bash", "-c", clock + '; source ./xl "$1"', "./xl", command],
             cwd=self.root, env=env, capture_output=True, text=True, timeout=10,
         )
         commands = (self.root / "usb-commands").read_text().splitlines()
@@ -375,6 +385,25 @@ esac
         self.assertEqual(log.read_text(), "first live snapshot\n")
         self.assertEqual(commands.count("oem log"), 2)
         self.assertFalse(list((self.root / "logs").glob("*.partial*")))
+
+    def test_xl_short_terminal_log_stages_tail_before_upload(self):
+        result, commands = self.run_xl("tail-log")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        staged = next(i for i, command in enumerate(commands) if command.startswith("get_staged "))
+        self.assertEqual(commands[staged - 1], "oem logtail")
+        self.assertEqual((self.root / "logs" / "last.log").read_text(), "== LOG TAIL ==\nresult details\n")
+
+    def test_xl_defers_queries_for_guarded_cpu0_run(self):
+        result, commands = self.run_xl("defer-result", "run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launch = commands.index("oem run")
+        self.assertEqual(commands[launch + 1:launch + 3], ["sleep 34", "getvar result"])
+
+    def test_xl_detached_guarded_cpu0_run_sends_no_queries_after_launch(self):
+        result, commands = self.run_xl("defer-result-detached", "run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("result: launched (detached)", result.stdout)
+        self.assertEqual(commands[-1], "oem run")
 
     def test_xl_reboot_lost_reply_checks_for_android(self):
         result, commands = self.run_xl("reboot-lost-reply")
