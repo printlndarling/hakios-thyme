@@ -3412,7 +3412,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	uint64_t this_mpidr = READ_SYSREG(MPIDR_EL1) & 0xFFFFFF, kernel_mpidr = this_mpidr;
 	/* "cpus=N" or "cpumask=M" there too: the kernel may have more cores than the one it starts on */
 	int more_cores = 0, battery_requested = 0, watchdog_requested = 0, ufs_requested = 0;
-	int apss_wdt_boot = 0, cpu0_reset_requested = 0, cpu0_reset_after_return = 0;
+	int apss_wdt_boot = 0, cpu0_reset_requested = 0, cpu0_reset_after_return = 0, guard_on_return = 0;
 	uint64_t cpu0_reset_seconds = 0, guard_mpidr = UINT64_MAX;
 	/* "torch=N" (not 0) there too: the phone's flashlight is the kernel's (drivers/camera/hakios.torch.c) */
 	int torch_requested = 0;
@@ -3434,6 +3434,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	block_probe_requested = 0;
 	block_enabled = 0;
 	static const char reset_after_return[] = "cpu0_reset_after_return=1";
+	static const char start_on_return[] = "cpu0_guard_on_return=1";
 	for (const char *c = pi.cmdline; *c; c++) {
 		if (starts_with(c, "bootcpu=") && (c == pi.cmdline || c[-1] == ' ') && c[8] >= '0' && c[8] <= '7') {
 			kernel_mpidr = (uint64_t)(c[8] - '0') << PLAT->core_shift;
@@ -3448,6 +3449,10 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		if ((c == pi.cmdline || c[-1] == ' ') && starts_with(c, reset_after_return)) {
 			char end = c[sizeof(reset_after_return) - 1];
 			cpu0_reset_after_return |= end == 0 || end == ' ';
+		}
+		if ((c == pi.cmdline || c[-1] == ' ') && starts_with(c, start_on_return)) {
+			char end = c[sizeof(start_on_return) - 1];
+			guard_on_return |= end == 0 || end == ' ';
 		}
 		if (starts_with(c, "cpu0_reset_after=") && (c == pi.cmdline || c[-1] == ' ')) {
 			cpu0_reset_requested = 1;
@@ -3477,6 +3482,10 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	}
 	if (cpu0_reset_after_return && (!cpu0_reset_requested || !from_usb)) {
 		print("CPU0 recovery: reset after return requires a USB-staged run with cpu0_reset_after=\n");
+		return 0;
+	}
+	if (guard_on_return && (!apss_wdt_boot || !cpu0_reset_after_return || checkpoint != 0)) {
+		print("CPU0 recovery: starting on return requires the APSS watchdog and a timed USB run with reset after return\n");
 		return 0;
 	}
 	if (battery_requested) {
@@ -3910,7 +3919,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 				uint64_t mpidr = (uint64_t)core << plat->core_shift;
 				int64_t state;
 
-				if (core < 0 || core >= plat->cores || mpidr == this_mpidr || mpidr == guard_mpidr) {
+				if (core < 0 || core >= plat->cores || mpidr == this_mpidr ||
+				    (mpidr == guard_mpidr && !guard_on_return)) {
 					continue;
 				}
 				state = psci_call(PSCI_AFFINITY_INFO, mpidr, 0, 0);
@@ -4016,8 +4026,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	wdt_set_ms(60000);
 
 	/* --- hand off (UEFI is left resident, see loader_save_ctx) ------------ */
+	uint64_t guard_started = guard_on_return ? READ_SYSREG(CNTVCT_EL0) : 0;
 	if (loader_save_ctx() == 0) {
-		if (guard_mpidr != UINT64_MAX) {
+		if (guard_mpidr != UINT64_MAX && !guard_on_return) {
 			screen_quiet = screen_quiet_before_run;
 			if (!cpu0_guard_start(guard_mpidr, cpu0_reset_seconds)) {
 				wdt_set_ms(WDT_BITE_MS);
@@ -4159,6 +4170,16 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		} else {
 			set_result("returned", klog_len, 0);
 		}
+	}
+	if (guard_on_return) {
+		/* XNU has switched off its secondaries. Take over before disabling APSS. */
+		uint64_t elapsed = seconds_since(guard_started);
+
+		if (elapsed >= cpu0_reset_seconds || !cpu0_guard_start(guard_mpidr, cpu0_reset_seconds - elapsed)) {
+			print("CPU0 recovery: could not start the post-return guard, resetting\n");
+			reboot();
+		}
+		print("CPU0 recovery: core %x took over after XNU return\n", guard_mpidr);
 	}
 	if (apss_wdt_boot) {
 		apss_wdt_stop();

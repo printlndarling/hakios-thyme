@@ -96,7 +96,7 @@ def local_bundle(directory):
     return files
 
 
-def check_loader(path):
+def check_loader(path, *, eight_cores=False):
     """Require a thyme USB loader that keeps diagnostics in RAM."""
     failure = "Rebuild xnu-usb.img with the current devices/thyme/build-loader.sh for RAM-only logs"
     with path.open("rb") as source:
@@ -132,6 +132,8 @@ def check_loader(path):
         if not any(name):
             if (at == end and not length and not reserved and usb and loader is not None
                     and loader.startswith(b"MZ") and RAM_LOG_POLICY in loader):
+                if eight_cores and b"cpu0_guard_on_return=1\0" not in loader:
+                    raise ValueError("Eight-core soak needs a thyme RAM loader with post-return recovery")
                 return
             break
         data_end = at + length
@@ -307,6 +309,7 @@ def main():
     mode.add_argument("--check", action="store_true", help="prepare and validate the payload without USB")
     mode.add_argument("--preflight", action="store_true", help="check Android and print the USB serial without booting")
     mode.add_argument("--check-loader", type=Path, help="verify a thyme USB loader keeps its logs in RAM")
+    mode.add_argument("--check-eight-core-loader", type=Path, help="verify support for eight-core RAM recovery")
     mode.add_argument("--check-metal-apps", type=Path, help="validate a root image supports the app-only Metal profile")
     parser.add_argument("--metal-apps", action="store_true", help="enable application Metal while keeping the regular compositor")
     args = parser.parse_args()
@@ -321,8 +324,9 @@ def main():
                 raise ValueError("Put Android Platform-Tools adb on PATH")
             print(preflight(adb))
             return
-        if args.check_loader:
-            check_loader(args.check_loader)
+        if args.check_loader or args.check_eight_core_loader:
+            check_loader(args.check_loader or args.check_eight_core_loader,
+                         eight_cores=args.check_eight_core_loader is not None)
             return
         if args.check_metal_apps:
             check_app_metal(args.check_metal_apps)

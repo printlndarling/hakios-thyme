@@ -46,6 +46,7 @@ class SoakTest(unittest.TestCase):
         self.env = dict(
             os.environ, PATH=f"{self.root}:{os.environ['PATH']}", XL_ADB_SERIAL="",
             SYSTEM_IMAGE="image", SCENE="image", XL_BOOT_IMAGE="boot.img", XL_LOADER="image",
+            SOAK_CPU_PROFILE="default",
             SOAK_SECS="5", SOAK_STEP="1", SOAK_METAL_APPS="0", SOAK_UIM_READONLY="0", TEST_UIM_READONLY="0", TEST_METAL="0",
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_TEMP="310", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
@@ -88,6 +89,18 @@ case "$1" in
         for arg in thermal=1 thermal_stop=60 thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
+        if [ "$SOAK_CPU_PROFILE" = eight-core ]; then
+            [ -z "${XL_FOLLOW-unset}" ] || exit 1
+            for arg in bootcpu=0 cpus=8 ufs_native=1 apss_wdt_boot=1 cpu0_guard_on_return=1 \
+                       cpu0_reset_after_return=1 "cpu0_reset_after=$((XL_SECS + 55))"; do
+                case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
+            done
+            case " $XL_CMDLINE " in *" bootcpu=7 "*|*" cpus=7 "*) exit 1 ;; esac
+        else
+            for arg in bootcpu=7 cpus=7; do
+                case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
+            done
+        fi
         for radio in "wifi=$TEST_WLAN" "bt=$TEST_BLUETOOTH"; do
             case " $XL_CMDLINE " in
                 *" $radio "*) ;;
@@ -419,6 +432,26 @@ esac
         self.assertIn("timed return verified", result.stdout)
         [log] = (self.root / "logs").glob("soak.*/kernel.log")
         self.assertEqual(log.read_text(), TIMER + "\n")
+
+    def test_eight_core_soak_uses_guarded_cpu0_and_native_storage(self):
+        loader = b"MZ" + LOG_POLICY + b"cpu0_guard_on_return=1\0"
+        (self.root / "boot.img").write_bytes(boot_image(loader))
+        result = self.soak(SOAK_CPU_PROFILE="eight-core", XL_FOLLOW="5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("eight-core scene", result.stdout)
+        self.assertIn("timed return verified", result.stdout)
+
+    def test_eight_core_soak_refuses_an_old_loader_before_upload(self):
+        result = self.soak(SOAK_CPU_PROFILE="eight-core")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs a thyme RAM loader with post-return recovery", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
+
+    def test_eight_core_soak_rejects_usb_handoff_before_upload(self):
+        result = self.soak(SOAK_CPU_PROFILE="eight-core", SOAK_USB_HANDOFF="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("eight-core requires EFI USB", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
 
     def test_preflight_accepts_battery_below_thermal_cutoff(self):
         result = self.soak(TEST_TEMP="399")

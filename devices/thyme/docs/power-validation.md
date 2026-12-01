@@ -2407,3 +2407,31 @@ seconds before the first query. With `XL_LOG_TAIL=1`, thyme returned a
 UFS reads (94,208 bytes, zero errors), and the transfer list restored
 at the 30 s return (`7e6c623b789d`). CPU1 reset to Android at the 52 s
 deadline. The Android slot and `logdump` hash matched.
+
+### Eight-core RAM Boot
+
+`cpu0_guard_on_return=1` gives all available cores to XNU. The APSS
+watchdog protects the timed USB-staged run. After XNU powers off its
+secondaries, the loader starts the recovery core for the time left
+before the original deadline and then disarms APSS. The option requires
+`apss_wdt_boot=1`, `wdt=1`, `cpu0_reset_after=N` and
+`cpu0_reset_after_return=1`. The probe uses read-only native UFS.
+[Linux Qualcomm watchdog driver](https://github.com/torvalds/linux/blob/master/drivers/watchdog/qcom-wdt.c)
+
+An EFI-only APSS expiry probe booted Android before the 66 s PSCI
+backup deadline, with the same slot and `logdump` hash
+(`0b1ceacdea49` host log). QEMU with a simulated APSS watchdog verified
+eight XNU cores and the PSCI reset after a simulated USB failure
+(`55dfdec5f2bc`).
+
+On thyme, `cpus=8 small_cores_after=0` brought up all eight XNU cores.
+A 30 s run with `ufs=2 ufs_native=1` completed 23 reads (94,208 bytes,
+zero errors), restored the firmware transfer list and handed recovery
+to CPU1. Android booted after the 60 s deadline with the same slot and
+`logdump` hash (`f3d2b43438b9`). Use `XL_LOG_TAIL=1` for the terminal
+log.
+
+A 120 s RAM probe with normal EPSS DVFS recorded all eight per-core
+counters through 119 s of governor samples. The visible final samples
+reached 36.2 °C. Android rebooted with the same slot and `logdump`
+(`7a24e6d54a38`).

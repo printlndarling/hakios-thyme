@@ -59,6 +59,23 @@ case "$XL_USB_HANDOFF" in
 0|1) ;;
 *) echo "soak: SOAK_USB_HANDOFF must be 0 or 1" >&2; exit 1 ;;
 esac
+cpu_profile=${SOAK_CPU_PROFILE:-default}
+loader_check=--check-loader
+case "$cpu_profile" in
+default) ;;
+eight-core)
+	if [ "$XL_USB_HANDOFF" = 1 ] || (( SOAK_SECS > 999944 )); then
+		echo "soak: eight-core requires EFI USB and room for a 55 s recovery margin" >&2
+		exit 1
+	fi
+	ARGS=$(sed -E 's/(^| )bootcpu=7( |$)/\1bootcpu=0\2/; s/(^| )cpus=7( |$)/\1cpus=8\2/' <<<"$ARGS")
+	ARGS="$ARGS small_cores_after=0 apss_wdt_boot=1 cpu0_guard_on_return=1 cpu0_reset_after_return=1 cpu0_reset_after=$((SOAK_SECS + 55))"
+	SOAK_UFS_NATIVE=${SOAK_UFS_NATIVE:-1}
+	export XL_FOLLOW=
+	loader_check=--check-eight-core-loader
+	;;
+*) echo "soak: SOAK_CPU_PROFILE must be default or eight-core" >&2; exit 1 ;;
+esac
 export XL_MAX_PAYLOAD=66060288 XL_SECS=$SOAK_SECS XL_REBOOT_AFTER=1 XL_DETACH=0 XL_HOME=android XL_RAMDISK="$SCENE"
 pcie2_test=1
 pcie2_bhi=2
@@ -163,7 +180,7 @@ case "${SOAK_UFS_NATIVE:-0}" in
 1|2|3) XL_CMDLINE="$XL_CMDLINE ufs_native=$SOAK_UFS_NATIVE" ;;
 *) echo "soak: SOAK_UFS_NATIVE must be 0, 1, 2 or 3" >&2; exit 1 ;;
 esac
-python3 devices/thyme/ram-boot.py --check-loader "$XL_BOOT_IMAGE"
+python3 devices/thyme/ram-boot.py "$loader_check" "$XL_BOOT_IMAGE"
 ./xl check-payload
 
 serial=$(python3 devices/thyme/ram-boot.py --preflight)
@@ -180,7 +197,11 @@ export XL_ADB_SERIAL=$serial
 
 mkdir -p logs
 evidence=$(mktemp -d logs/soak.XXXXXXXX)
-echo "soak: ${SOAK_SECS}s timed scene, framebuffer interval ${SOAK_STEP}s, evidence $evidence"
+if [ "$cpu_profile" = eight-core ]; then
+	echo "soak: ${SOAK_SECS}s eight-core scene, evidence $evidence"
+else
+	echo "soak: ${SOAK_SECS}s timed scene, framebuffer interval ${SOAK_STEP}s, evidence $evidence"
+fi
 capture_pid=
 recover=1
 cleanup() {
@@ -199,7 +220,7 @@ trap 'exit 143' TERM HUP
 # Always start from Android and upload the chosen system image for this run.
 ./xl ramdisk "$SYSTEM_IMAGE" | tee "$evidence/ramdisk.log"
 
-if [ "$XL_USB_HANDOFF" = 0 ]; then
+if [ "$XL_USB_HANDOFF" = 0 ] && [ "$cpu_profile" = default ]; then
 	(
 		for ((elapsed=SOAK_STEP; elapsed <= SOAK_SECS - 60; elapsed+=SOAK_STEP)); do
 			sleep "$SOAK_STEP" </dev/null >/dev/null 2>&1

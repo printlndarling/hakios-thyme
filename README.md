@@ -12,7 +12,7 @@
 | 功能模块 | 状态 | 实测摘要 |
 |---|---|---|
 | 系统启动与桌面 | **PASS** | `SCENE=daily` 独立脱线启动（`boot-hakios-ram.bat`）至 `launchd`、`backboardd` 与 SpringBoard |
-| CPU 与动态调频 | **PASS** | 默认 7 核在线，支持 EPSS 调频与温控。独立 RAM Boot 已验证包含 CPU0 的七核与原生 UFS |
+| CPU 与动态调频 | **PASS** | 默认 7 核在线，支持 EPSS 调频与温控。独立 RAM Boot 已验证真机 8 核与原生 UFS |
 | 显示与刷新率 | **PASS** | 1080 × 2340 OLED，真硬件 90 Hz（`INTF_1` TE 同步零漏扫）、DCS 亮度与锁屏灭背光 |
 | GPU（OpenGL）与调频 | **PASS** | Adreno 650 经 Mesa/Freedreno 硬件渲染 + GMU HFI 运行时调频（305–587 MHz） |
 | Metal | **PARTIAL** | `hakios-metal` 可编译（已修 `metal_apps=1` `backboardd` 豁免）；系统 `MTLDevice` 稳定性待测 |

@@ -1,5 +1,11 @@
 ## Chronological Verification Logs & Evidence
 
+## Eight XNU cores on thyme (2026-12-01)
+
+APSS protected the timed eight-core RAM Boot. XNU completed 23 native UFS
+reads with zero errors and returned. CPU1 took over and reset to Android
+with the slot and `logdump` unchanged. [Probe](power-validation.md#eight-core-ram-boot)
+
 ## CPU0 recovery through USB return (2026-12-01)
 
 The reserved core reset thyme to Android after a failed USB log fetch.
