@@ -46,7 +46,7 @@ class SoakTest(unittest.TestCase):
         self.env = dict(
             os.environ, PATH=f"{self.root}:{os.environ['PATH']}", XL_ADB_SERIAL="",
             SYSTEM_IMAGE="image", SCENE="image", XL_BOOT_IMAGE="boot.img", XL_LOADER="image",
-            SOAK_CPU_PROFILE="default",
+            SOAK_CPU_PROFILE="default", SOAK_GPU_WORK_DVFS="0",
             SOAK_SECS="5", SOAK_STEP="1", SOAK_METAL_APPS="0", SOAK_UIM_READONLY="0", TEST_UIM_READONLY="0", TEST_METAL="0",
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_TEMP="310", TEST_LOG=TIMER,
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
@@ -101,6 +101,10 @@ case "$1" in
                 case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
             done
         fi
+        case " $XL_CMDLINE :$SOAK_GPU_WORK_DVFS" in
+            *" gpu_dvfs_work=1 "*:1) ;;
+            *" gpu_dvfs_work="*|*:1) exit 41 ;;
+        esac
         for radio in "wifi=$TEST_WLAN" "bt=$TEST_BLUETOOTH"; do
             case " $XL_CMDLINE " in
                 *" $radio "*) ;;
@@ -440,6 +444,13 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("eight-core scene", result.stdout)
         self.assertIn("timed return verified", result.stdout)
+
+    def test_gpu_work_dvfs_is_opt_in(self):
+        result = self.soak(SOAK_GPU_WORK_DVFS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        invalid = self.soak(SOAK_GPU_WORK_DVFS="2")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("SOAK_GPU_WORK_DVFS", invalid.stderr)
 
     def test_eight_core_soak_refuses_an_old_loader_before_upload(self):
         result = self.soak(SOAK_CPU_PROFILE="eight-core")

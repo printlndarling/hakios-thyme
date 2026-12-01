@@ -2435,3 +2435,34 @@ A 120 s RAM probe with normal EPSS DVFS recorded all eight per-core
 counters through 119 s of governor samples. The visible final samples
 reached 36.2 °C. Android rebooted with the same slot and `logdump`
 (`7a24e6d54a38`).
+
+Eight-core desktop runs reproduced two guarded exits at 55.7 °C with
+an empty data volume (`b052077523c9`) and 62.3 °C after archive restore
+(`4ad94986d47c`). A restored run with telemetry completed 180 s, with
+49.8 °C as the highest retained sample (`7c53a5f4b119`). All returned
+to Android with the same slot and `logdump`. One desktop GPU window
+executed 241 ms of work in 5,010 ms across 446 submissions. The current
+governor can choose 587 MHz from four submissions in 250 ms.
+
+With auto-unlock disabled, the eight-core run logged a locked, blank
+display and passed 180 s. The second-minute report was 45.5 °C
+(`7c25c5d1ffcf`). The older [Android phase references](#separate-android-phase-references)
+and [seven-core desk and lock measurements](#stepwise-dvfs-ramp-and-unlocked-home-screen-desktop-regression-under-normal-dvfs)
+used separate windows. The current USB-connected Android sample began
+warm and gave 35.4–36.2 °C during four successive Dozing samples
+(`d6346d5c4318`).
+
+In an isolated pair of kernels, measured-work DVFS held 305 MHz at
+9% busy despite 48–52 submissions per 250 ms. It completed 180 s
+(`41cea2ecd6cf`). The submission-count kernel reached the 60 °C guard
+with 7.6% GPU execution time and 55–60% median busy on the four big
+cores just before exit (`24a4f8c72672`). Starting battery temperatures
+were 31.7 and 34.2 °C. The trace associates `backboardd`, WLAN, FastRPC
+and PCIe threads with scheduler events. The event counts do not
+measure how much CPU time those threads consumed.
+
+The eight-core work-timing build started with a 34.7 °C battery and
+returned on the 60.7 °C CPU guard. The GPU reported 305 MHz and
+1,565 ms of execution in a 5,026 ms window. The four big cores were
+82–86% busy (median per core in the last five samples). Android
+recovered on the same slot with matching `logdump` (`5aab2656aa0a`).

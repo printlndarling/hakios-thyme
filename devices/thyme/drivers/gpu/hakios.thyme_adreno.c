@@ -101,6 +101,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
+#include <os/atomic_private.h>
 #include <pexpert/pexpert.h>
 #include <sys/hakios.input.h>
 #include <sys/stat.h>
@@ -120,6 +121,9 @@ static LCK_MTX_DECLARE(gpu_hfi_lock, &adreno_lck_grp);
 
 static volatile bool gpu_dvfs_running, gpu_dvfs_stopping;
 static volatile uint32_t gpu_dvfs_submits;
+static uint32_t gpu_dvfs_work;
+static uint64_t gpu_dvfs_work_ticks;
+static uint32_t gpu_dvfs_completed;
 static int gpu_freq_mhz, gpu_perf_level, gpu_dvfs_switches;
 
 SYSCTL_INT(_kern_hakios, OID_AUTO, gpu_freq_mhz,
@@ -3735,6 +3739,10 @@ gpu_times(void)
 			}
 			gpu_timed_by[by]++;
 			gpu_ticks += ticks;
+			if (gpu_dvfs_work == 1 && gpu_exact) {
+				os_atomic_add(&gpu_dvfs_work_ticks, ticks, relaxed);
+				os_atomic_inc(&gpu_dvfs_completed, release);
+			}
 			gpu_timed_count++;
 		}
 	}
@@ -4082,6 +4090,11 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 	uint32_t cur_level = (uint32_t)gpu_perf_level;
 	uint32_t last_submits = gpu_dvfs_submits;
 	uint32_t idle_ticks = 0;
+	bool measure_work = gpu_dvfs_work == 1 && gpu_exact;
+	bool reported_work = false;
+	uint32_t last_completed = os_atomic_load(&gpu_dvfs_completed, acquire);
+	uint64_t last_work = os_atomic_load(&gpu_dvfs_work_ticks, relaxed);
+	uint64_t last_sample = mach_absolute_time();
 
 	if (cur_level < 1 || cur_level > 5) {
 		cur_level = 5;
@@ -4097,8 +4110,42 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 		uint32_t delta = now_submits - last_submits;
 		uint32_t target = cur_level;
 
+		bool measured = false;
+		uint32_t busy = 0;
+
+		if (measure_work) {
+			uint32_t now_completed = os_atomic_load(&gpu_dvfs_completed, acquire);
+			uint64_t now_work = os_atomic_load(&gpu_dvfs_work_ticks, relaxed);
+			uint64_t now_sample = mach_absolute_time(), window_ns;
+			uint32_t completed = now_completed - last_completed;
+			uint64_t work_us = (now_work - last_work) * 10 / 192;
+
+			absolutetime_to_nanoseconds(now_sample - last_sample, &window_ns);
+			last_sample = now_sample;
+			last_completed = now_completed;
+			last_work = now_work;
+			/* Pending commands can leave an incomplete measurement. */
+			measured = delta > 0 && completed > 0 &&
+			    2ull * completed >= delta && window_ns >= NSEC_PER_MSEC;
+			if (measured) {
+				busy = (uint32_t)MIN(100ull, work_us * 100 / (window_ns / NSEC_PER_USEC));
+				if (!reported_work) {
+					printf("adreno: dvfs: GPU work timing active (%u%% busy, %u submissions)\n", busy, delta);
+					reported_work = true;
+				}
+			}
+		}
 		last_submits = now_submits;
-		if (delta >= 4) {
+		if (measured) {
+			idle_ticks = 0;
+			if (busy >= 75) {
+				target = 5;
+			} else if (busy >= 45) {
+				target = MIN(cur_level + 1, 5u);
+			} else if (busy <= 25) {
+				target = MAX(cur_level - 1, 1u);
+			}
+		} else if (delta >= 4) {
 			idle_ticks = 0;
 			target = 5;
 		} else if (delta >= 1) {
@@ -4214,6 +4261,7 @@ hakios_adreno_init(void)
 			bzero((void *)core_scratch.memory, 4096);
 			to_memory(core_scratch.memory, 4096);
 			PE_parse_boot_argn("gpu_exact", &gpu_exact, sizeof(gpu_exact));
+			PE_parse_boot_argn("gpu_dvfs_work", &gpu_dvfs_work, sizeof(gpu_dvfs_work));
 			PE_parse_boot_argn("gpu_log", &gpu_log, sizeof(gpu_log));
 			gpu_kept = true;
 			quiet = true;

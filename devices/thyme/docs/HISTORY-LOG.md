@@ -1,5 +1,11 @@
 ## Chronological Verification Logs & Evidence
 
+## Eight-core desktop heat (2026-12-01)
+
+An optional Adreno governor used measured GPU time and held 305 MHz
+on the desktop. A CPU hotspot still reached 60.7 °C and triggered the
+guarded Android return. [Measurements](power-validation.md#eight-core-ram-boot)
+
 ## Eight XNU cores on thyme (2026-12-01)
 
 APSS protected the timed eight-core RAM Boot. XNU completed 23 native UFS

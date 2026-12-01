@@ -88,6 +88,10 @@ Set `SOAK_CPU_PROFILE=eight-core` with the current thyme RAM loader for
 an eight-core soak. It defaults to native UFS reads and collects the
 log after XNU returns. See [eight-core recovery](power-validation.md#eight-core-ram-boot).
 
+`SOAK_GPU_WORK_DVFS=1` enables GPU work timing for the Adreno 650
+instead of relying solely on submission counts. Use a kernel built
+with the updated driver. Thermal and battery limits still apply.
+
 With a current loader, a live log request arriving just after kernel
 return keeps the completed kernel log staged for USB upload. This
 preserves the exit evidence when `XL_FOLLOW` overlaps thermal or timed

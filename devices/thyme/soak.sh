@@ -180,6 +180,11 @@ case "${SOAK_UFS_NATIVE:-0}" in
 1|2|3) XL_CMDLINE="$XL_CMDLINE ufs_native=$SOAK_UFS_NATIVE" ;;
 *) echo "soak: SOAK_UFS_NATIVE must be 0, 1, 2 or 3" >&2; exit 1 ;;
 esac
+case "${SOAK_GPU_WORK_DVFS:-0}" in
+0) ;;
+1) XL_CMDLINE="$XL_CMDLINE gpu_dvfs_work=1" ;;
+*) echo "soak: SOAK_GPU_WORK_DVFS must be 0 or 1" >&2; exit 1 ;;
+esac
 python3 devices/thyme/ram-boot.py "$loader_check" "$XL_BOOT_IMAGE"
 ./xl check-payload
 
