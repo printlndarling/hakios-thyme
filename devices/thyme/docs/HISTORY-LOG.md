@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## CPU0 in XNU on thyme (2026-12-01)
+
+A reserved CPU1 powered off after checkpoints 10 and 21. Its EFI deadline
+reset to Android without a host reboot command. CPU0 then reached user
+space alone and with CPU2. Both runs returned at 15 s with `logdump`
+unchanged. A seven-core native-UFS trial returned, then lost USB during
+log retrieval. See the [CPU0 record](power-validation.md#psci-recovery-core).
+
 ## PSCI recovery core in QEMU (2026-12-01)
 
 A reserved core waited in WFE and powered off after checkpoint 10.

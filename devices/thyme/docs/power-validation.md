@@ -2366,5 +2366,24 @@ option is limited to USB-staged runs.
 
 `qemu/run-cpu0-recovery-test.sh` verified release after checkpoint 10
 and reset after a deliberate spin at kernel entry (console hash prefix
-`5325d69f54ea`). QMP reported `guest-reset`. Thyme PSCI reset and
-automatic Android recovery still need hardware verification.
+`5325d69f54ea`). QMP reported `guest-reset`.
+
+Thyme started the recovery core at MPIDR `0x100` and powered it off on
+return from checkpoints 10 and 21 (`d8cadd47f5d9`, `3fe38cef2eca`).
+A deadline test kept CPU0 in EFI and let the six-second timer expire.
+Android booted without a host reboot command (`1d1dbe517606`).
+All three probes preserved the `logdump` hash.
+
+QEMU passed 23 existing C checkpoints in both direct and watched
+configurations. Use `qemu/run-checkpoint-test.sh 10 21` for a subset.
+Set `BOOT_CPU=1` to exercise the watched configuration.
+
+With the recovery core reserved, thyme booted XNU on CPU0 alone,
+reached user space and returned at 15 s (`fbbe735c5a85`).
+A second probe brought CPU2 online and reported both processors
+running before its 15 s return (`f5114c81ea6f`). Android finished booting
+and the `logdump` hash matched after both probes.
+
+A seven-core probe with native UFS enabled acknowledged launch and
+reported `returned 30743 0`. USB stopped answering during log retrieval.
+The live core count and native UFS activity remain unverified.
