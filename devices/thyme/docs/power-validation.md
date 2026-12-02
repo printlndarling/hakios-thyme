@@ -2606,4 +2606,51 @@ hardware EPSS passive throttling (`95 °C`), emergency panic (`115 °C`),
 | `logs/soak.l56IF6Cj` | Phase 6D locked residency + 27-zone map | `42.21 °C` avg (`39.3–42.4` all zones) | `32.2->32 °C` | `+10.21 °C` | `97–99%` all-core / `87–89%` CPU0 PSCI | Uniform whole-SoC heatmap (`3.1 °C` spread) |
 | `logs/soak.UyPrPgFp` | Phase 7A locked + `DCS 0x28` panel off | `41.97 °C` avg (`39.0–42.0` all zones) | `32.2->32 °C` | **`+9.97 °C`** | `193.6 ms/s` avg; `97–99%` PSCI | First run `< +10 °C` ΔT; `DCS 0x28 (ok)` |
 
-Next remaining static rail targets: **SDX55M 5G modem** (`pcie2_test=1` active `M0`, `mdmss-1=40.5 °C`), **Adreno 650 GMU** (`GMU_CORE_REQUEST` held active rather than IFPC/slumber when idle), **QCA6390 PCIe0** (`0x50044`/`0x500a4`), **DPU/DSI clock gating** after `DCS 0x28`, and **RSC SLEEP/WAKE TCS** tables.
+### Phases 7B–7D: Blanked RSC SLEEP/WAKE TCS, DSP/Misc Bisection, Adreno GMU Slumber & `DCS 0x10` (2026-12)
+
+1. **Blanked APPS RSC SLEEP/WAKE TCS & `cmd-db` BCM decode (`logs/soak.wU9rqOn9`)**:
+   - `cmd_db_name()` decoded UEFI's remaining active System NoC entries as `SN7`
+     (`0x50044`) and `SN11` (`0x500a4`). Attempting to zero `SN7`/`SN11`
+     (`gQFVjZWM`) stalled System NoC and triggered a reset, so `SN7`/`SN11` are
+     left untouched.
+   - Added `hakios_rsc_lock` serialization in `hakios.thyme_cpufreq.c` and armed
+     7-command APPS RSC SLEEP TCS 2 (`MC0`, `SH0`, `SN0`, `CN0`, `ACV`, `cx.lvl=0`,
+     `mx.lvl=0`) + WAKE TCS 5 exclusively during blanked idle (`want_acv_clear`,
+     disarmed when active or in `hakios_ddr_quiesce()`).
+   - Apples-to-apples (`31.0 -> 32.00 °C` battery, `var_store=1`): settled
+     `[120-174s]` `avg_delta` moved from `+9.92 °C` (`UyPrPgFp`) to **`+9.81 °C`**
+     (`41.81 °C`, min `41.3 °C`, min CPU `38.1 ms/s`), `pmic_fg` polls 24/36
+     dropped `+141/+156 -> +122/+114 mA`, `pc_fail=0`.
+2. **Peripheral static-power bisection (`no-dsp-misc` with `var_store=1`)**:
+   - Bootarg-disabling `pcie2_test=0`, `gpu=0`, or `wifi=0` breaks normal idle
+     (prevented display blanking, caused 8-core software render thermal trip at
+     `78.3 °C`, or hit CPU 5 SError panic at boot), proving real runtime power
+     collapse is required for those subsystems.
+   - Disabling `{adsp, slpi, bt, cam, sound, mic, haptic, umi_haptic, torch}`
+     together (`logs/bisect.no-dsp-misc.20261202-131959`) dropped `[120-174s]`
+     `avg_delta` by `-1.06 °C` (`+8.75 °C`, `41.68 °C` on `32.93 °C` battery) and
+     `pmic_fg` polls 24/36 by `-74..-85 mA` (`+37/+40 mA`), proving `~+6.0 °C`
+     above stock Android (`+2.8 °C`) remained from GPU/GMU, DPU/DSI, SDX55M PCIe2,
+     and QCA6390 PCIe0.
+3. **Adreno 650 Blanked GMU Slumber + RSCC Sleep + `DCS 0x28+0x10` (`logs/soak.TGZYTwbZ`, `WI52yFrX`)**:
+   - `hakios.thyme_adreno.c` enters true `HFI_PREPARE_SLUMBER` + `CM3_SYSRESET` +
+     `gx_off()` + RSCC sleep (`sptprac=0xc0`, `gx_gdscr=0x222801`, `rscc=0x1010006`)
+     after 3 s of blanked idle and resumes cleanly via re-entrant `step_gmu_firmware()`
+     (`adreno: slumber: resumed`, 0 SMMU faults, 0 resume failures).
+   - `hakios.thyme_display.c` sends MIPI `DCS 0x28+0x10` (Display OFF + Sleep IN)
+     on blank and `DCS 0x11+0x29` (Sleep OUT + Display ON) on unblank (`ok/ok`).
+   - On matched `31.0 -> 32.00 °C` battery, `TGZYTwbZ` (`slumber`) hit
+     `+8.97 °C` `[120-174s]` (`40.97 °C`, FG `+47/+46 mA`), and `WI52yFrX`
+     (working resume + `DCS 0x28+0x10`) settled at **`+9.22 °C`** (`41.22 °C`,
+     min `40.9 °C`, FG polls 24/36 = **`+62/+20 mA`**, `-94..-136 mA` vs
+     `UyPrPgFp`, `thermalmap 38.2–40.9 °C`, `pc_fail=0`).
+
+| Run | Mode / Change | Settled `[120-174s]` Die | Battery | Avg ΔT | FG Polls 24/36 | Notes |
+|---|---|---|---|---|---|---|
+| `logs/soak.UyPrPgFp` | Phase 7A (`DCS 0x28`) | `41.92 °C` (`39.0–42.0`) | `31->32.0 °C` | `+9.92 °C` | `+141 / +156 mA` | `164.7 ms/s` CPU (`[90-174s] +10.55 °C`) |
+| `logs/soak.wU9rqOn9` | Phase 7C-4 (RSC SLEEP/WAKE TCS) | `41.81 °C` (`39.0–41.6`) | `31->32.0 °C` | `+9.81 °C` | `+122 / +114 mA` | `pc_fail=0`; min CPU `38.1 ms/s` |
+| `logs/bisect.no-dsp-misc.*` | `adsp..torch=0` (`var_store=1`) | `41.68 °C` (`38.6–41.6`) | `32->32.9 °C` | `+8.75 °C` | `+37 / +40 mA` | Isolates DSP/BT/Cam `-1.06 °C` / `-80 mA` |
+| `logs/soak.TGZYTwbZ` | Phase 7D-2 (GMU slumber) | `40.97 °C` (`37.8–40.9`) | `31->32.0 °C` | `+8.97 °C` | `+47 / +46 mA` | Resume failed w/o `step_gmu_firmware()` |
+| `logs/soak.WI52yFrX` | Phase 7D-3 (Resume + `DCS 0x10`) | `41.22 °C` (`38.2–40.9`) | `31->32.0 °C` | **`+9.22 °C`** | **`+62 / +20 mA`** | Clean resume (0 SMMU faults); `DCS 0x28+0x10` |
+
+Next remaining static rail targets (~`+6.4 °C` above stock Android `+2.8 °C`): **Display DPU (`MDSS_CORE_GDSC` / `dispcc` clocks / DSI PLL)** after `DCS 0x28+0x10`, **GPU `CX` GDSC** (`gpu_cx_gdsc`) while slumbered, **SDX55M 5G modem** (MHI `M3` / PCIe2 ASPM L1ss), **QCA6390 `PCIe0`**, and **ADSP/SLPI** runtime idle sleep.

@@ -618,8 +618,13 @@ apply_backlight_locked(const char *tag)
 		bool was_zero = (last_level == 0);
 		bool ok = false;
 		if (was_zero && level > 0) {
+			uint8_t dcs_slpout = 0x11;
+			bool slpout_ok = dsi_send_short(&dcs_slpout, 1);
+			delay_for_interval(120, NSEC_PER_MSEC);
 			uint8_t dcs_on = 0x29;
-			(void)dsi_send_short(&dcs_on, 1);
+			bool on_ok = dsi_send_short(&dcs_on, 1);
+			tell("display: THYME panel DCS 0x11+0x29 (%s/%s)\n",
+			    slpout_ok ? "ok" : "skipped", on_ok ? "ok" : "skipped");
 		}
 		for (unsigned attempt = 0; attempt < 3 && !ok; attempt++) {
 			if (attempt != 0) {
@@ -632,7 +637,12 @@ apply_backlight_locked(const char *tag)
 			if (!was_zero && level == 0) {
 				uint8_t dcs_off = 0x28;
 				bool off_ok = dsi_send_short(&dcs_off, 1);
-				tell("display: THYME panel DCS 0x28 (%s)\n", off_ok ? "ok" : "skipped");
+				delay_for_interval(20, NSEC_PER_MSEC);
+				uint8_t dcs_slpin = 0x10;
+				bool slpin_ok = dsi_send_short(&dcs_slpin, 1);
+				delay_for_interval(20, NSEC_PER_MSEC);
+				tell("display: THYME panel DCS 0x28+0x10 (%s/%s)\n",
+				    off_ok ? "ok" : "skipped", slpin_ok ? "ok" : "skipped");
 			}
 		}
 		if (brightness_logs < 48 || !ok || level == 0 || was_zero) {

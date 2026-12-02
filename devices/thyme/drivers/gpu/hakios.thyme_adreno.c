@@ -124,7 +124,10 @@ static volatile uint32_t gpu_dvfs_submits;
 static uint32_t gpu_dvfs_work;
 static uint64_t gpu_dvfs_work_ticks;
 static uint32_t gpu_dvfs_completed;
+extern int hakios_display_is_blanked(void) __attribute__((weak));
+
 static int gpu_freq_mhz, gpu_perf_level, gpu_dvfs_switches;
+static bool gpu_slumbered = false;
 
 SYSCTL_INT(_kern_hakios, OID_AUTO, gpu_freq_mhz,
     CTLFLAG_RD | CTLFLAG_ANYBODY, &gpu_freq_mhz, 0,
@@ -2059,7 +2062,9 @@ step_gmu_start(void)
 	if (!cx_ready() || !gmu_space_is_on) {
 		return false;
 	}
-	hfi = (volatile struct hfi_table *)block_uncached(&gmu_hfi);
+	if (hfi == NULL) {
+		hfi = (volatile struct hfi_table *)block_uncached(&gmu_hfi);
+	}
 	if (hfi == NULL) {
 		printf("adreno: %u: the page for the messages is not in one piece\n", step);
 		return false;
@@ -2072,6 +2077,8 @@ step_gmu_start(void)
 		hfi->queue[i].start = GMU_HFI_ADDRESS + HFI_QUEUE_AT(i);
 		hfi->queue[i].type = i | (uint32_t)priority[i] << 8;
 		hfi->queue[i].words = HFI_QUEUE_WORDS;
+		hfi->queue[i].read = 0;
+		hfi->queue[i].write = 0;
 		hfi->queue[i].status = 1;
 	}
 
@@ -3769,11 +3776,98 @@ hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
  * Linux's a6xx_submit puts them in the ring. Returns the submission's number; 0: the ring is
  * full and the core is not reading it.
  */
+/* Both helpers below require gpu_hfi_lock to be held by the caller. */
+static void
+adreno_slumber_enter_locked(void)
+{
+	uint32_t slumber[3] = { 0, 0, 0 };
+
+	if (!core_is_on || !gmu_talks || !umi_a650 || gpu_slumbered || gpu_dvfs_stopping || !cx_should_be_stopped) {
+		return;
+	}
+	if (!hakios_gpu_done(gpu_fence) || rd(gpu.base + CP_RB_RPTR) != ring_at ||
+	    (rd(gpu.base + RBBM_STATUS) & 0x80000000u) != 0) {
+		return;
+	}
+	core_bus_halt(false);
+	core_runs = false;
+	wr(gmu.base + GMU_HOST2GMU_INTR_SET, 1u << 31);
+	core_is_on = false;
+	hfi_send("\"slumber\"", HFI_PREPARE_SLUMBER, slumber, 3);
+	wait_for(&gmu, GMU_AO_GPU_CX_BUSY_STATUS, 1u << 23, 0, 100);
+	wr(gmu.base + GMU_CM3_SYSRESET, 1);
+	gmu_talks = false;
+	gmu_runs = false;
+	gx_off();
+	if (rsc_awake && rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) == 0xeaaae5a0) {
+		wr(gmu.base + GMU_RSCC_CONTROL_REQ, 1);
+		wait_for(&rscc, RSCC_RSC_STATUS0_DRV0, RSCC_ASLEEP, RSCC_ASLEEP, 100);
+		wr(gmu.base + GMU_RSCC_CONTROL_REQ, 0);
+	}
+	rsc_awake = false;
+	gpu_slumbered = true;
+	gpu_freq_mhz = 0;
+	__atomic_store_n(&gpu_perf_level, 0, __ATOMIC_RELAXED);
+	printf("adreno: slumber: entered (sptprac=%#x gx_gdscr=%#x rscc=%#x)\n",
+	    rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS),
+	    rd(gpucc.base + GPUCC_GX_GDSCR),
+	    rd(rscc.base + RSCC_RSC_STATUS0_DRV0));
+}
+
+static bool
+adreno_slumber_exit_locked(void)
+{
+	bool saved_quiet;
+	int failed_stage = 0;
+
+	if (!gpu_slumbered) {
+		return true;
+	}
+	ring_at = 0;
+	ring_sent = 0;
+	saved_quiet = quiet;
+	quiet = true;
+	if (!step_gmu_firmware()) {
+		failed_stage = 1;
+	} else if (!step_gmu_start()) {
+		failed_stage = 2;
+	} else if (!step_gmu_queues()) {
+		failed_stage = 3;
+	} else if (!step_core_power()) {
+		failed_stage = 4;
+	} else if (!step_core_start()) {
+		failed_stage = 5;
+	} else if (!step_core_commands()) {
+		failed_stage = 6;
+	}
+	quiet = saved_quiet;
+	if (failed_stage == 0) {
+		gpu_slumbered = false;
+		printf("adreno: slumber: resumed (sptprac=%#x gx_gdscr=%#x mhz=%d)\n",
+		    rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS),
+		    rd(gpucc.base + GPUCC_GX_GDSCR),
+		    gpu_freq_mhz);
+		return true;
+	}
+	wr(gmu.base + GMU_CM3_SYSRESET, 1);
+	gmu_runs = false;
+	gmu_talks = false;
+	core_is_on = false;
+	core_runs = false;
+	printf("adreno: slumber: resume FAILED at stage %d\n", failed_stage);
+	return false;
+}
+
 uint32_t
 hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
 {
 	uint32_t wanted = 26 + 4 * count, room = 0;
 
+	lck_mtx_lock(&gpu_hfi_lock);
+	if (gpu_slumbered && !adreno_slumber_exit_locked()) {
+		lck_mtx_unlock(&gpu_hfi_lock);
+		return 0;
+	}
 	for (int i = 0; i < 20000; i++) {
 		room = (rd(gpu.base + CP_RB_RPTR) + RING_WORDS - ring_at - 1) % RING_WORDS;
 		if (room >= wanted) {
@@ -3782,6 +3876,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 		sleep_us(100);
 	}
 	if (room < wanted) {
+		lck_mtx_unlock(&gpu_hfi_lock);
 		return 0;
 	}
 	gpu_times();
@@ -3811,6 +3906,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 	ring(gpu_fence);
 	ring_send();
 	gpu_dvfs_submits++;
+	lck_mtx_unlock(&gpu_hfi_lock);
 	return gpu_fence;
 }
 
@@ -3818,12 +3914,24 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 void
 hakios_gpu_ib1(uint64_t *base, uint32_t *remaining)
 {
+	lck_mtx_lock(&gpu_hfi_lock);
+	if (gpu_slumbered) {
+		if (base != NULL) {
+			*base = 0;
+		}
+		if (remaining != NULL) {
+			*remaining = 0;
+		}
+		lck_mtx_unlock(&gpu_hfi_lock);
+		return;
+	}
 	if (base != NULL) {
 		*base = (uint64_t)rd(gpu.base + CP_IB1_BASE + 4) << 32 | rd(gpu.base + CP_IB1_BASE);
 	}
 	if (remaining != NULL) {
 		*remaining = rd(gpu.base + CP_IB1_REM_SIZE);
 	}
+	lck_mtx_unlock(&gpu_hfi_lock);
 }
 
 /* A submission does not come back: what the 3D core and its SMMU context say. */
@@ -3831,6 +3939,14 @@ void
 hakios_gpu_report(const char *why)
 {
 	uint32_t context = smmu_context(&core_space);
+
+	lck_mtx_lock(&gpu_hfi_lock);
+	if (gpu_slumbered) {
+		lck_mtx_unlock(&gpu_hfi_lock);
+		printf("adreno: gpu: %s: submission %u (slumbered)\n", why, gpu_fence);
+		return;
+	}
+	lck_mtx_unlock(&gpu_hfi_lock);
 
 	printf("adreno: gpu: %s: submission %u is the last, the core has done %u; ring: read up to %u, written up to %u; status "
 	    "%#x, interrupts %#x; command processor: fault %#x, interrupts %#x, protection %#x\n", why, gpu_fence,
@@ -4157,6 +4273,27 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 				target = 1;
 			} else if (idle_ticks >= 2 && cur_level == 5) {
 				target = 3;
+			}
+		}
+		{
+			bool blanked = (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0);
+
+			if (blanked && delta == 0 && idle_ticks >= 12 && !gpu_slumbered) {
+				lck_mtx_lock(&gpu_hfi_lock);
+				adreno_slumber_enter_locked();
+				lck_mtx_unlock(&gpu_hfi_lock);
+				continue;
+			}
+			if (!blanked && gpu_slumbered) {
+				lck_mtx_lock(&gpu_hfi_lock);
+				if (adreno_slumber_exit_locked()) {
+					cur_level = (uint32_t)gpu_perf_level;
+				}
+				lck_mtx_unlock(&gpu_hfi_lock);
+				continue;
+			}
+			if (gpu_slumbered) {
+				continue;
 			}
 		}
 		if (target == cur_level) {

@@ -33,6 +33,7 @@ extern void loader_log_putc(char c);
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 extern int hakios_display_is_blanked(void) __attribute__((weak));
+extern lck_mtx_t hakios_rsc_lock;
 static bool ddr_acv_cleared;
 
 /*
@@ -756,16 +757,52 @@ cmd_db_address(const char *name)
 	return 0;
 }
 
-/* Up to three writes through command slot set 0, and the wait until RPMh has done them (as drivers/input/hakios.goodix.c) */
+static bool
+cmd_db_name(uint32_t addr, char out[9])
+{
+	const struct cmd_db_header *db = (const struct cmd_db_header *)ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);
+
+	strlcpy(out, "?", 9);
+	if (db->magic[0] != 0xdb || db->magic[1] != 0x30 || db->magic[2] != 0x03 || db->magic[3] != 0x0c) {
+		return false;
+	}
+	for (unsigned s = 0; s < 8; s++) {
+		const struct cmd_db_slave *slave = &db->slave[s];
+		const struct cmd_db_entry *entry = (const struct cmd_db_entry *)(db->data + slave->header_offset);
+
+		if (slave->id == 0 || slave->header_offset >= CMD_DB_SIZE - 0x1000 || slave->count > 512) {
+			continue;
+		}
+		for (unsigned i = 0; i < slave->count; i++) {
+			if (entry[i].address == addr) {
+				memcpy(out, entry[i].id, 8);
+				out[8] = '\0';
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* Up to seven writes through command slot set 0, serialized under hakios_rsc_lock when interrupts are enabled. */
 static bool
 ddr_rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 {
-	uint32_t irq_enable = *(volatile uint32_t *)TCS_REG(0x00);
+	bool locked = false;
+	uint32_t irq_enable;
 	bool done = false;
 
+	if (ml_get_interrupts_enabled()) {
+		lck_mtx_lock(&hakios_rsc_lock);
+		locked = true;
+	}
+	irq_enable = *(volatile uint32_t *)TCS_REG(0x00);
 	for (int i = 0; *(volatile uint32_t *)TCS_REG(0x18) == 0; i++) {
 		if (i > 2000) {
 			tell("ddr: RPMh: the command slots stay busy\n");
+			if (locked) {
+				lck_mtx_unlock(&hakios_rsc_lock);
+			}
 			return false;
 		}
 		delay_for_interval(100, NSEC_PER_USEC);
@@ -795,10 +832,93 @@ ddr_rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 	*(volatile uint32_t *)TCS_REG(0x10) = 0;
 	*(volatile uint32_t *)TCS_REG(0x08) = 1;
 	*(volatile uint32_t *)TCS_REG(0x00) = irq_enable;
+	if (locked) {
+		lck_mtx_unlock(&hakios_rsc_lock);
+	}
 	if (!done) {
 		tell("ddr: RPMh: no answer to the vote\n");
 	}
 	return done;
+}
+
+static void
+ddr_program_sleep_wake(bool enable, uint32_t vote, bool blanked)
+{
+	static bool ddr_sw_logged = false;
+	bool locked = false;
+
+	if (ddr_rsc == 0) {
+		return;
+	}
+	if (ml_get_interrupts_enabled()) {
+		lck_mtx_lock(&hakios_rsc_lock);
+		locked = true;
+	}
+	if (!enable) {
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x1c)) = 0;
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x10)) = 0;
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x1c)) = 0;
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x10)) = 0;
+		__asm__ volatile("dsb osh" ::: "memory");
+		if (locked) {
+			lck_mtx_unlock(&hakios_rsc_lock);
+		}
+		return;
+	}
+
+	uint32_t sleep_addr[7], sleep_data[7], wake_addr[7], wake_data[7];
+	unsigned sleep_count = 0, wake_count = 0;
+
+	sleep_addr[sleep_count] = ddr_mc0; sleep_data[sleep_count++] = BCM_COMMIT;
+	sleep_addr[sleep_count] = ddr_sh0; sleep_data[sleep_count++] = BCM_COMMIT;
+	if (ddr_sn0 != 0) { sleep_addr[sleep_count] = ddr_sn0; sleep_data[sleep_count++] = BCM_COMMIT; }
+	if (ddr_cn0 != 0) { sleep_addr[sleep_count] = ddr_cn0; sleep_data[sleep_count++] = BCM_COMMIT; }
+	sleep_addr[sleep_count] = ddr_acv; sleep_data[sleep_count++] = BCM_COMMIT;
+	if (ddr_cx != 0) { sleep_addr[sleep_count] = ddr_cx; sleep_data[sleep_count++] = 0u; }
+	if (ddr_mx != 0) { sleep_addr[sleep_count] = ddr_mx; sleep_data[sleep_count++] = 0u; }
+
+	*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x1c)) = 0;
+	__asm__ volatile("dsb osh" ::: "memory");
+	for (unsigned i = 0; i < sleep_count; i++) {
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x30 + 20 * i)) = 0x10008;
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x34 + 20 * i)) = sleep_addr[i];
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x38 + 20 * i)) = sleep_data[i];
+	}
+	*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x10)) = 0;
+	*(volatile uint32_t *)(ddr_rsc + RSC_TCS(2, 0x1c)) = (1u << sleep_count) - 1;
+	__asm__ volatile("dsb osh" ::: "memory");
+
+	uint32_t cx_lvl = (vote != 0) ? 5u : (blanked ? 2u : 3u);
+	uint32_t mx_lvl = (vote != 0) ? 5u : (blanked ? 2u : 3u);
+	uint32_t bw = vote != 0 ? BCM_VOTE(vote, vote) : BCM_COMMIT;
+	uint32_t acv = (vote == 0 && blanked) ? BCM_COMMIT : BCM_VOTE(0, BCM_ACV_APPS);
+
+	if (ddr_mx != 0) { wake_addr[wake_count] = ddr_mx; wake_data[wake_count++] = mx_lvl; }
+	if (ddr_cx != 0) { wake_addr[wake_count] = ddr_cx; wake_data[wake_count++] = cx_lvl; }
+	wake_addr[wake_count] = ddr_mc0; wake_data[wake_count++] = bw;
+	wake_addr[wake_count] = ddr_sh0; wake_data[wake_count++] = bw;
+	if (ddr_sn0 != 0) { wake_addr[wake_count] = ddr_sn0; wake_data[wake_count++] = bw; }
+	if (ddr_cn0 != 0) { wake_addr[wake_count] = ddr_cn0; wake_data[wake_count++] = bw; }
+	wake_addr[wake_count] = ddr_acv; wake_data[wake_count++] = acv;
+
+	*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x1c)) = 0;
+	__asm__ volatile("dsb osh" ::: "memory");
+	for (unsigned i = 0; i < wake_count; i++) {
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x30 + 20 * i)) = 0x10108;
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x34 + 20 * i)) = wake_addr[i];
+		*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x38 + 20 * i)) = wake_data[i];
+	}
+	*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x10)) = (1u << wake_count) - 1;
+	*(volatile uint32_t *)(ddr_rsc + RSC_TCS(5, 0x1c)) = (1u << wake_count) - 1;
+	__asm__ volatile("dsb osh" ::: "memory");
+
+	if (locked) {
+		lck_mtx_unlock(&hakios_rsc_lock);
+	}
+	if (!ddr_sw_logged) {
+		ddr_sw_logged = true;
+		tell("ddr: armed APPS RSC sleep TCS 2 (%u cmds) and wake TCS 5 (%u cmds)\n", sleep_count, wake_count);
+	}
 }
 
 static bool
@@ -838,6 +958,9 @@ ddr_vote(uint32_t vote)
 
 	if (ok) {
 		os_atomic_store(&ddr_acv_cleared, want_acv_clear, relaxed);
+		if (ddr_rsc != 0) {
+			ddr_program_sleep_wake(want_acv_clear, vote, blanked);
+		}
 	}
 	return ok;
 }
@@ -861,6 +984,12 @@ ddr_raise(void)
 	tell("ddr: cmd-db SN0=%#x MM0=%#x CE0=%#x QU0=%#x CN0=%#x cx.lvl=%#x mx.lvl=%#x\n",
 	    ddr_sn0, cmd_db_address("MM0"), cmd_db_address("CE0"),
 	    cmd_db_address("QU0"), ddr_cn0, ddr_cx, ddr_mx);
+	{
+		char n44[9], na4[9];
+		cmd_db_name(0x50044u, n44);
+		cmd_db_name(0x500a4u, na4);
+		tell("ddr: uefi-bcm 0x50044=%s 0x500a4=%s\n", n44, na4);
+	}
 	if (ddr_mc0 == 0 || ddr_sh0 == 0 || ddr_acv == 0 || vote == 0 || vote > 0x3fff) {
 		tell("ddr: no vote (MC0 %#x, SH0 %#x, ACV %#x, vote %u)\n", ddr_mc0, ddr_sh0, ddr_acv, vote);
 		return;
@@ -957,6 +1086,7 @@ hakios_ddr_quiesce(void)
 		return;
 	}
 	ddr_voted = false;
+	ddr_program_sleep_wake(false, 0, false);
 	/* ddr_rest=N: DDR bandwidth vote left while the test rests (zero sends BCM_COMMIT) */
 	PE_parse_boot_argn("ddr_rest", &rest, sizeof(rest));
 	rest = MIN(rest, 0x3fff);

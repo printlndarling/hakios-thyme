@@ -9740,3 +9740,23 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
   (`41.97 °C` on `32.0 °C` battery, `logs/soak.UyPrPgFp`).
 - Synced `xnu/hakios.patch` + `xnu/files/` via `xnu/export.sh` and verified
   host unit checks (`test-soak.py` 44/44 OK, `test-thermal-rise.c` exit 0).
+
+### Blanked RSC sleep/wake TCS, DSP bisection, Adreno GMU slumber & DCS 0x10
+
+- Decoded UEFI's remaining active System NoC BCMs (`SN7=0x50044`, `SN11=0x500a4`),
+  added `hakios_rsc_lock` serialization to `hakios.thyme_cpufreq.c`, and armed
+  7-cmd blanked APPS RSC SLEEP TCS 2 / WAKE TCS 5 (`MC0/SH0/SN0/CN0/ACV=0`,
+  `cx.lvl=0`, `mx.lvl=0`), cutting FG poll-24/36 draw to `+122/+114 mA`
+  (`+9.81 °C` ΔT, `pc_fail=0`, `logs/soak.wU9rqOn9`).
+- Bisected `{adsp, slpi, bt, cam, sound, mic, haptic, torch}` (`no-dsp-misc` with
+  `var_store=1`): isolating those modules accounts for `-1.06 °C` / `-74..-85 mA`
+  (`+8.75 °C` ΔT, `+37/+40 mA`), leaving `~+6 °C` above stock Android in
+  GPU/GMU, DPU/DSI, SDX55M PCIe2, and QCA6390 PCIe0.
+- Implemented true blanked Adreno 650 GMU slumber + RSCC sleep + GX collapse
+  (`sptprac=0xc0`, `gx_gdscr=0x222801`, `rscc=0x1010006`) with re-entrant
+  `step_gmu_firmware()` resume in `hakios.thyme_adreno.c` (`logs/soak.TGZYTwbZ`,
+  `WI52yFrX`) and MIPI `DCS 0x28+0x10` / `0x11+0x29` in `hakios.thyme_display.c`,
+  dropping settled `[120-174s]` `avg_delta` to `+8.97–+9.22 °C` and FG polls 24/36
+  to `+62/+20 mA` (`-94..-136 mA` vs `UyPrPgFp`, 0 SMMU faults).
+- Synced `xnu/hakios.patch` + `xnu/files/` (`xnu/export.sh`) and passed host checks
+  (`test-soak.py` 44/44 OK, `test-thermal-rise.c` exit 0).
