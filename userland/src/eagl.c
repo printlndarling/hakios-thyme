@@ -705,6 +705,14 @@ surface_changed(struct eagl *e, struct image *image)
 		sum = (sum ^ word) * 0x9e3779b97f4a7c15ull;
 		sum ^= sum >> 29;
 	}
+	size_t tail = size % sizeof(word);
+	if (tail != 0) {
+		/* Small textures can have fewer pixels than a full hash word. */
+		word = 0;
+		memcpy(&word, base + size - tail, tail);
+		sum = (sum ^ word) * 0x9e3779b97f4a7c15ull;
+		sum ^= sum >> 29;
+	}
 	if (sum == image->sum) {
 		image->unchanged += image->unchanged < STILL_LOOKS;
 		return false;
