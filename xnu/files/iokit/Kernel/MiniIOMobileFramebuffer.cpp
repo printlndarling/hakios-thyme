@@ -596,6 +596,7 @@ public:
 	/* ... and the frame's copy from the shadow to the panel's memory (blitPanel()): how many, their time, the longest */
 	uint32_t        fStatCopies;
 	uint64_t        fStatCopyTime, fStatCopyLongest;
+	uint32_t        fStatCmdLateCopies, fStatCmdLateDrops;
 	uint64_t        fCmdCopyNs;             /* smoothed blitPanel() time in ns for command-mode TE budget */
 	/* ... and how evenly: the time from each frame to the next, counted by the millisecond (the last count: longer) */
 	uint64_t        fLastFrame;
@@ -2437,10 +2438,14 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		s = surfaces[layer];
 		if (layer == 0 && sid != 0) {
 			static unsigned told;
+			const bool logSample = told < 10 || (swapWord(swap, SWAP_ID) % 120) == 0;
+			if (told < 10) {
+				told++;
+			}
 			uint64_t total = 0, black = 0;
 			uint32_t be = 0, planes = 0, w = 0, h = 0, rowBytes = 0;
 
-			if (s != NULL) {
+			if (logSample && s != NULL) {
 				be = s->info.bytesPerElement;
 				planes = s->info.planeCount;
 				w = s->info.width;
@@ -2464,7 +2469,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 					}
 				}
 			}
-			if (told++ < 10 || (swapWord(swap, SWAP_ID) % 120) == 0) {
+			if (logSample) {
 				fbLine("fbshow: swap %u sid %u%s %ux%u be %u planes %u row %u black %llu/%llu\n",
 				    swapWord(swap, SWAP_ID), sid, s ? "" : " MISSING", w, h, be, planes, rowBytes, black, total);
 			}
@@ -2750,6 +2755,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				IOLockLock(fSwapLock);
 				skip_late = fSwapsWaiting > 0;
 				IOLockUnlock(fSwapLock);
+				if (skip_late) {
+					fStatCmdLateDrops++;
+				} else {
+					fStatCmdLateCopies++;
+				}
 			}
 			if (!skip_late) {
 				uint64_t copy_began = mach_absolute_time(), copy_ns = 0;
@@ -2813,6 +2823,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		    fStatHeld, fStatLost, fStatSwapsLate, fStatSettled, fStatCopies,
 		    fStatCopies ? copying / fStatCopies / NSEC_PER_USEC : 0, longest / NSEC_PER_USEC, fStatScansMissed, fStatScans,
 		    fStatDrawn, fStatEmptySet + fStatEmptyPlain, fStatEmptySet, fStatEmptyCleared, fStatMissing);
+		if (fStatCmdLateCopies != 0 || fStatCmdLateDrops != 0) {
+			fbLine("fbshow: command TE misses: %u copied without a window, %u superseded\n",
+			    fStatCmdLateCopies, fStatCmdLateDrops);
+		}
+		fStatCmdLateCopies = fStatCmdLateDrops = 0;
 		fStatScans = fStatScansMissed = 0;
 		if (fBeamIntf != 0) {
 			char shares[8 * 24] = "";
