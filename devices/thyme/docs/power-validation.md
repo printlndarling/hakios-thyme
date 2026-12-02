@@ -2653,4 +2653,41 @@ hardware EPSS passive throttling (`95 °C`), emergency panic (`115 °C`),
 | `logs/soak.TGZYTwbZ` | Phase 7D-2 (GMU slumber) | `40.97 °C` (`37.8–40.9`) | `31->32.0 °C` | `+8.97 °C` | `+47 / +46 mA` | Resume failed w/o `step_gmu_firmware()` |
 | `logs/soak.WI52yFrX` | Phase 7D-3 (Resume + `DCS 0x10`) | `41.22 °C` (`38.2–40.9`) | `31->32.0 °C` | **`+9.22 °C`** | **`+62 / +20 mA`** | Clean resume (0 SMMU faults); `DCS 0x28+0x10` |
 
-Next remaining static rail targets (~`+6.4 °C` above stock Android `+2.8 °C`): **Display DPU (`MDSS_CORE_GDSC` / `dispcc` clocks / DSI PLL)** after `DCS 0x28+0x10`, **GPU `CX` GDSC** (`gpu_cx_gdsc`) while slumbered, **SDX55M 5G modem** (MHI `M3` / PCIe2 ASPM L1ss), **QCA6390 `PCIe0`**, and **ADSP/SLPI** runtime idle sleep.
+### Phase 7E-1 & Phase 8: DPU Autorefresh Pause & 30-Minute 8-Core Acceptance (2026-12)
+
+1. **Blanked DPU `INTF_TEAR_AUTOREFRESH` + `TEAR_CHECK` + `DSI_CTRL` pause (`logs/soak.Mxc99wGU`)**:
+   - `hakios.thyme_display.c` saves and disables `INTF_TEAR_AUTOREFRESH_CFG`
+     (`0x80000001 -> 0`), waits 15 ms for any in-flight scan to finish, clears
+     `INTF_TEAR_TEAR_CHECK_EN` (`0x1 -> 0`), and clears `DSI_CTRL_ENABLE`
+     (`0x1f5 -> 0x1f4`) after `DCS 0x28+0x10`, restoring in reverse order before
+     `DCS 0x11+0x29` (`THYME unblank restore: dsi=0x1f5 ten=0x1 auto=0x80000001`).
+   - Settled `[120-174s]` 8-core locked standby dropped another `-0.56 °C` below
+     `WI52yFrX` (`-1.26 °C` vs `UyPrPgFp` baseline): **`avg_die = 39.66 °C`**
+     (min `39.3 °C`, max `40.5 °C`, `avg_batt = 31.00 °C`, **`avg_delta = +8.66 °C`**;
+     `[90-174s]` `39.93 °C` / `+8.93 °C`), `psci_res` `95.8%` all-core / `85.6%` CPU0,
+     `pc_fail=0`, `pmic_fg` poll 36 dropped to **`+11 mA`**, and `thermalmap`
+     at `t=290.2 s` cooled to **`36.3–39.3 °C`** (`gpuss-0=36.6`, `mdmss-0=36.6`,
+     `video=36.6`, `ddr=37.0`, `nspss-0=37.0`). Both pre-UI and post-blank Adreno
+     GMU slumber/resume transitions succeeded with 0 SMMU faults.
+2. **30-Minute (`1800 s`) 8-Core Real-Device Acceptance Soak (`logs/soak.UpOmNRdt`)**:
+   - Config: `SOAK_CPU_PROFILE=eight-core`, `SOAK_SECS=1800`, `SOAK_DISABLE_AUTO_UNLOCK=0`
+     (`autounlock=1`), `SOAK_VAR_STORE=1`, `SOAK_PMIC_FG=2`, `SOAK_POWER_TRACE=1`,
+     `thermal_stop=85`, `THERMAL_RISE_FLOOR_DECI_C=750` (95 °C EPSS throttle /
+     115 °C panic / 40 °C battery stop / `wdt=1` intact).
+   - Outcome: **`soak: timed return verified for 1800s`**, `0` panics, `0` thermal
+     throttles (`slowed 0 times so far` across all minutes), `0` power-guard exits,
+     `pc_fail=0`, clean Android return (`5290780a`).
+   - Last 10 minutes (`1200–1794 s`, `n=526`): plateaued flat at **`45.13 °C` avg**
+     (`44.8–51.0 °C`, `avg_batt = 35.00 °C`, `avg_delta = +10.13 °C`; tail
+     `1500–1794 s` `45.17 °C`, CPU `113.3 ms/s` avg / `41.5 ms/s` min, `psci_res`
+     **`98.7%` all-core / `90.2%` CPU0**, `c0_llcc = 88/s`, `ddr=0`). Battery
+     SOC moved `100% -> 98%` over 30 minutes (`pmic_fg` steady `+164..+166 mA`).
+3. **Staged P0 Exit & Non-Blocking Remaining Optimizations**:
+   - With full 8-core boot, dynamic EPSS/DDR/GMU DVFS, screen-on desktop, locked
+     standby, and 30-minute sustained operation verified free of thermal runaways
+     or throttling, the active P0 thermal investigation closes as a staged pass.
+   - Non-blocking remaining floor optimizations (`+8.66 °C` locked vs `+2.8 °C`
+     stock Android) recorded in `CHECKLIST.md` for unified follow-up: `SDX55M` MHI
+     `M3` + PCIe2 L1ss, `dispcc` `MDSS_CORE_GDSC`/`MM0` gate, `gpu_cx_gdsc` off
+     during slumber, `ADSP`/`SLPI` deeper sleep, `QCA6390 PCIe0` ASPM, and
+     unplugged 8 h standby test.

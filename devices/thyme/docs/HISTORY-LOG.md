@@ -9760,3 +9760,19 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
   to `+62/+20 mA` (`-94..-136 mA` vs `UyPrPgFp`, 0 SMMU faults).
 - Synced `xnu/hakios.patch` + `xnu/files/` (`xnu/export.sh`) and passed host checks
   (`test-soak.py` 44/44 OK, `test-thermal-rise.c` exit 0).
+
+### Blanked DPU/DSI autorefresh pause & 30-minute 8-core P0 acceptance
+
+- Disabled `INTF_TEAR_AUTOREFRESH_CFG`, `INTF_TEAR_TEAR_CHECK_EN`, and
+  `DSI_CTRL_ENABLE` after `DCS 0x28+0x10` in `hakios.thyme_display.c` (with
+  clean reverse restore before `DCS 0x11+0x29`), cooling settled `[120-174s]`
+  8-core locked standby to **`39.66 °C` (`+8.66 °C` ΔT over `31.0 °C` battery,
+  `36.3–39.3 °C` die heatmap, FG poll-36 `+11 mA`, `95.8%` PSCI residency,
+  `pc_fail=0`, `logs/soak.Mxc99wGU`)**.
+- Passed **30-minute (`1800 s`) 8-core real-device soak** (`autounlock=1`,
+  `var_store=1`, `logs/soak.UpOmNRdt`): plateaued at `45.13 °C` avg over
+  `35.0 °C` battery (`1200–1794 s`, `98.7%` all-core / `90.2%` CPU0 PSCI,
+  `113.3 ms/s` CPU, `SOC 100->98%`, `slowed 0 times`, `0` panics/aborts).
+- Passed `xnu/export.sh`, `test-soak.py` (44/44 OK), and `test-thermal-rise.c`;
+  closed P0 staged power track in `CHECKLIST.md` with non-blocking floor items
+  recorded for unified follow-up.

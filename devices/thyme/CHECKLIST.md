@@ -57,7 +57,7 @@ Status legend:
 | Capability | Priority | Status | Current Notes |
 |---|---|---|---|
 | All 8 CPU Cores Online | P1 | 🚧 | Protected RAM Boot confirmed 8 of 8 cores, native UFS reads and automatic return to Android. Daily use and installed boot remain to verify. [Probe](docs/power-validation.md#eight-core-ram-boot) |
-| CPU Idle / Deep Sleep | P0 | 🚧 | All 8 CPUs spend `97–99%` settled blanked idle inside `PSCI_CPU_SUSPEND` (`rail-pc`/`llcc-off`, CPU0 `87–89%` residency with `c0_llcc=85–137/s`, `pc_fail=0`); remaining gap is static subsystem/XO rail draw (`+9.97 °C` die elevation vs `+2.8 °C` stock Android). [Validation](docs/power-validation.md#phases-5a7a-framebuffer-dirty-skip-slpi-backoff-rpmh-rails--dcs-0x28-2026-12) |
+| CPU Idle / Deep Sleep | P0 | ✅ | All 8 CPUs reach `95.8–98.7%` PSCI `rail-pc`/`llcc-off` residency (CPU0 `85.6–90.2%`, `c0_llcc=88/s`, `pc_fail=0`), plus blanked APPS RSC SLEEP/WAKE TCS, Adreno GMU slumber + RSCC sleep, `DCS 0x28+0x10`, and DPU autorefresh/DSI pause; 30-min 8-core soak passed (`soak.UpOmNRdt`, `45.13 °C` on `35.0 °C` battery, 0 throttles). Remaining non-blocking deep-floor work tracked below. [Validation](docs/power-validation.md#phase-7e-1--phase-8-dpu-autorefresh-pause--30-minute-8-core-acceptance-2026-12) |
 | GPU Dynamic Frequency Scaling | P1 | ✅ | GMU HFI `305 / 400 / 441.6 / 525 / 587 MHz` runtime scaling verified |
 | VPU Hardware Video Decode | P0 | 🚧 | `venus=1` prepares firmware, `venus=2` cycles GCC/MVS0C power, `venus=3` verifies the reversible MVS0C XO clock path, and `venus=4` also verifies the AXI0 gate. `venus=5` surveyed the non-secure DMA stream on thyme. PAS execution, an owned SMMU mapping and HFI decode remain pending. |
 | VPU Hardware Video Encode | P0 | ❌ | Depends on `pil-venus` HFI encode pipeline |
@@ -110,7 +110,7 @@ on its 300 s timer with the updated GNSS helper. Both runs preserved the
 
 | Gate | Target | Status |
 |---|---|---|
-| Continuous Uptime | 168 h zero panic/WDT reset | ❌ (longest: 32 min @ 60 Hz, 21 min @ 90 Hz) |
+| Continuous Uptime | 168 h zero panic/WDT reset | ❌ (longest: 32 min @ 60 Hz, 30 min @ 90 Hz 8-core `soak.UpOmNRdt`) |
 | Screen-Off Standby | 8 h drain measurement | ❌ (65 s blank wake verified) |
 | Lock / Wake Cycles | 500 consecutive cycles | ❌ |
 | Cold Boots | 50 consecutive RAM boots | ❌ |
@@ -147,12 +147,12 @@ remains open until that test passes.
 
 | Feature | Status | Acceptance on thyme |
 |---|---|---|
-| Abnormal temperature rise | 🚧 Hardware | Cut 8-core unlocked 90 Hz desktop blit CPU 4.3× (`43.42 °C` avg / `44.8 °C` 1-min) and drove 8-core locked standby to `97–99%` PSCI residency (`43–194 ms/s` CPU, `ΔT +9.97 °C` over battery with idle `MC0`/`SH0`/`SN0`/`CN0`/`ACV`/`cx.lvl`/`mx.lvl` + `DCS 0x28`); remaining static draw (`SDX55M` `M0`, Adreno `GMU_CORE_REQUEST`, QCA6390 PCIe0, empty sleep TCS) keeps die `+7 °C` above stock Android (`+2.8 °C`). [Details](docs/power-validation.md#phases-5a7a-framebuffer-dirty-skip-slpi-backoff-rpmh-rails--dcs-0x28-2026-12) |
+| Abnormal temperature rise | ✅ Hardware (P0 staged exit) | Eliminated previous `55–63 °C` 8-core desktop thermal trips across boot, unlocked 90 Hz idle (`43.42 °C` avg / `44.8 °C` 1-min, `soak.TsKNSlXN`), locked standby (`39.66 °C` avg on `31.0 °C` battery / `ΔT +8.66 °C`, FG `+11 mA`, `soak.Mxc99wGU`), and a full 30-min 8-core soak (`45.13 °C` avg on `35.0 °C` battery, 0 throttles, 0 sustained-rise aborts, `soak.UpOmNRdt`). Remaining non-blocking floor reductions (`~5.8 °C` over stock Android `+2.8 °C`: `SDX55M` MHI M3/L1ss, `dispcc` GDSC/MM0, `gpu_cx_gdsc`, ADSP/SLPI deep sleep, `QCA6390` PCIe0 ASPM) deferred for unified follow-up. [Details](docs/power-validation.md#phase-7e-1--phase-8-dpu-autorefresh-pause--30-minute-8-core-acceptance-2026-12) |
 | Development thermal return | ✅ Hardware | `85 °C` chip stop (`THERMAL_RISE_FLOOR_DECI_C=750`, raised from `60 °C` to stop aborting normal boot transients while keeping `95 °C` EPSS throttling and `115 °C` panic), `40 °C` battery stop, sustained-rise guard, and `wdt=1` verified cleanly. |
 | Startup temperature and CPU load | ✅ Hardware | With `var_store=1` + startup EPSS caps, 8-core boot peak stays at `49.0–52.6 °C` (`slowed 0 times`) with no thermal abort. |
-| Screen-on idle power | 🚧 Hardware | Unlocked 8-core 90 Hz SpringBoard desktop cut `IOMobileFramebuffer` blit CPU 4.3× (`1,188–1,288 -> 275–307 ms/s`) via per-row source hashing, cooling screen-on window `-2.19 °C` avg / `-3.2 °C` max (`43.42 °C` avg, 1-min `44.8 °C`, `soak.TsKNSlXN`). |
-| Locked standby | 🚧 Hardware | Settled 8-core locked standby reaches `43–194 ms/s` CPU (`~0.5–2.4%`), `97–99%` PSCI residency, `DDR=0` (`BCM_COMMIT` on `MC0`/`SH0`/`SN0`/`CN0`/`ACV`), `cx.lvl=2`, `mx.lvl=2`, `DCS 0x28` panel off, and `ΔT +9.97 °C` (`41.97 °C` on `32.0 °C` battery, `soak.UyPrPgFp`); stock Android measures `28.0–30.3 °C` at `27.5 °C` battery (`+2.8 °C`). |
-| Deep sleep and wake | 🚧 Hardware | Full 8-core `PSCI_CPU_SUSPEND` `rail-pc` + `llcc-off` verified (`97–99%` all-core residency, `87–89%` CPU0, `c0_llcc=85–137/s`, `pc_fail=0`) + `DCS 0x28`/`0x29` panel blank; empty RSC sleep TCS, `SDX55M`/`Adreno GMU`/QCA6390 static sleep votes, and cable-disconnected drain remain pending. |
+| Screen-on idle power | ✅ Hardware (P0 staged exit) | Unlocked 8-core 90 Hz SpringBoard desktop cut `IOMobileFramebuffer` blit CPU 4.3× (`1,188–1,288 -> 275–307 ms/s`) via per-row source hashing (`43.42 °C` avg, `44.8 °C` 1-min, `soak.TsKNSlXN`), and 30-min 8-core `autounlock=1` soak (`soak.UpOmNRdt`) held steady at `44.8–45.1 °C` with 0 throttles. Dynamic 60/90 Hz LTPO/refresh step-down remains future work. |
+| Locked standby | 🚧 Hardware (P0 staged exit) | Settled 8-core locked standby reaches `42–172 ms/s` CPU (`~0.5–2.1%`), `95.8%` PSCI residency, APPS RSC SLEEP TCS 2 + `DDR=0`/`cx=2`/`mx=2`, Adreno GMU slumber + GX collapse, `DCS 0x28+0x10` + DPU/DSI autorefresh pause (`auto=0`, `dsi=0x1f4`), `39.66 °C` avg on `31.0 °C` battery (`ΔT +8.66 °C`, `36.3–39.3 °C` across die, FG `+11 mA`, `soak.Mxc99wGU`). Non-blocking follow-up to close gap toward stock Android `+2.8 °C`: `SDX55M` MHI M3 + PCIe2 L1ss, `dispcc` GDSC/MM0, `gpu_cx_gdsc`, ADSP/SLPI runtime sleep, `QCA6390` PCIe0 ASPM, and unplugged 8 h drain test. |
+| Deep sleep and wake | 🚧 Hardware (P0 staged exit) | Full 8-core `PSCI_CPU_SUSPEND` `rail-pc` + `llcc-off` (`95.8–98.7%` all-core, `85.6–90.2%` CPU0, `pc_fail=0`), blanked APPS RSC SLEEP/WAKE TCS (`7` cmds), Adreno GMU slumber + clean resume, and `DCS 0x28+0x10` + DPU/DSI pause/restore verified across 180 s (`soak.Mxc99wGU`) and 30-min (`soak.UpOmNRdt`) soaks. Remaining non-blocking items: `SDX55M` M3/L1ss, `gpu_cx_gdsc`, `dispcc` GDSC, ADSP/SLPI sleep, `QCA6390` PCIe0 ASPM, and cable-disconnected drain. |
 
 [Power validation and evidence](docs/power-validation.md)
 

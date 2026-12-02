@@ -94,6 +94,8 @@ static int brightness_permille = THYME_BL_DEFAULT_PERMILLE;
 static int backlight_factor = 1000;
 static uint32_t brightness_last_level = ~0u;
 static unsigned brightness_logs;
+static bool panel_dpu_paused;
+static uint32_t saved_autorefresh, saved_tear_en, saved_dsi_ctrl;
 
 /*
  * The rate the framebuffer may use. It stays 60 until the full panel timing
@@ -618,6 +620,10 @@ apply_backlight_locked(const char *tag)
 		bool was_zero = (last_level == 0);
 		bool ok = false;
 		if (was_zero && level > 0) {
+			if (panel_dpu_paused && dsi0 != 0 && intf1 != 0) {
+				wr(dsi0, DSI_CTRL, saved_dsi_ctrl);
+				delay_for_interval(2, NSEC_PER_MSEC);
+			}
 			uint8_t dcs_slpout = 0x11;
 			bool slpout_ok = dsi_send_short(&dcs_slpout, 1);
 			delay_for_interval(120, NSEC_PER_MSEC);
@@ -625,6 +631,14 @@ apply_backlight_locked(const char *tag)
 			bool on_ok = dsi_send_short(&dcs_on, 1);
 			tell("display: THYME panel DCS 0x11+0x29 (%s/%s)\n",
 			    slpout_ok ? "ok" : "skipped", on_ok ? "ok" : "skipped");
+			if (panel_dpu_paused && dsi0 != 0 && intf1 != 0) {
+				wr(intf1, INTF_TEAR_TEAR_CHECK_EN, saved_tear_en);
+				wr(intf1, INTF_TEAR_AUTOREFRESH_CFG, saved_autorefresh);
+				panel_dpu_paused = false;
+				tell("display: THYME unblank restore: dsi=%#x ten=%#x auto=%#x\n",
+				    rd(dsi0, DSI_CTRL), rd(intf1, INTF_TEAR_TEAR_CHECK_EN),
+				    rd(intf1, INTF_TEAR_AUTOREFRESH_CFG));
+			}
 		}
 		for (unsigned attempt = 0; attempt < 3 && !ok; attempt++) {
 			if (attempt != 0) {
@@ -643,6 +657,20 @@ apply_backlight_locked(const char *tag)
 				delay_for_interval(20, NSEC_PER_MSEC);
 				tell("display: THYME panel DCS 0x28+0x10 (%s/%s)\n",
 				    off_ok ? "ok" : "skipped", slpin_ok ? "ok" : "skipped");
+				if (!panel_dpu_paused && dsi0 != 0 && intf1 != 0) {
+					saved_autorefresh = rd(intf1, INTF_TEAR_AUTOREFRESH_CFG);
+					saved_tear_en = rd(intf1, INTF_TEAR_TEAR_CHECK_EN);
+					saved_dsi_ctrl = rd(dsi0, DSI_CTRL);
+					wr(intf1, INTF_TEAR_AUTOREFRESH_CFG, 0);
+					delay_for_interval(15, NSEC_PER_MSEC);
+					wr(intf1, INTF_TEAR_TEAR_CHECK_EN, 0);
+					wr(dsi0, DSI_CTRL, saved_dsi_ctrl & ~DSI_CTRL_ENABLE);
+					panel_dpu_paused = true;
+					tell("display: THYME blank idle: auto=%#x->%#x ten=%#x->%#x dsi=%#x->%#x\n",
+					    saved_autorefresh, rd(intf1, INTF_TEAR_AUTOREFRESH_CFG),
+					    saved_tear_en, rd(intf1, INTF_TEAR_TEAR_CHECK_EN),
+					    saved_dsi_ctrl, rd(dsi0, DSI_CTRL));
+				}
 			}
 		}
 		if (brightness_logs < 48 || !ok || level == 0 || was_zero) {
