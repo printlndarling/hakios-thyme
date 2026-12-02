@@ -52,6 +52,14 @@ requested an Android reboot and verified boot completion. This
 was an early guard exit in the startup workload. It leaves the
 separate interactive exit and display regression open.
 
+The historical generation-2 restore run `soak.Hr1H4Ku1` and this
+retest report the same archive generation and restored file counts.
+The historical trace held a 1200 MHz startup ceiling for 60 s. The
+retest used ordinary DVFS during startup and eight active CPUs.
+That historical run establishes a quieter settled state with the
+same archive and a different startup profile. It cannot isolate the
+cause of the early trip in this run.
+
 The SpringBoard constructor produced 143 lines enumerating snapshot
 methods and ivars before the trip. That enumeration was removed
 from startup, with the two snapshot hooks retained. The updated
@@ -119,7 +127,7 @@ A host replay of the production submit block reproduced stale rows in
 eight cases, including with row hashing disabled. All eight passed
 with the pending span, covering consecutive misses, disjoint or empty
 successor damage, and a successor with or without command-mode TE.
-The arm64 candidate `ed2a92b5b189` built and returned at QEMU XNU
+The arm64 candidate `eed2a92b5b18` built and returned at QEMU XNU
 checkpoint 10. The replay simulates TE and separate shadow and
 scanout memory. Panel timing, optical tearing and touch latency at
 60 and 90 Hz remain hardware checks.
