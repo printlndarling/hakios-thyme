@@ -1,5 +1,16 @@
 ## Chronological Verification Logs & Evidence
 
+## Controlled eight-core early-return retest (2026-12-02)
+
+- Kernel `e75c1ffe403a` enumerated eight CPUs and calibrated panel TE
+  at 89.226 Hz. The sustained-rise guard returned at 56.1 °C during
+  SpringBoard startup with the battery at 27.0 °C. Handoff took
+  2.173 s and Android completed boot.
+- Dropped the diagnostic snapshot method and ivar enumeration from
+  SpringBoard startup after it produced 143 lines in the retest.
+  The replacement dylib linked offline.
+  [Evidence](power-validation.md#first-controlled-eight-core-retest).
+
 ## Daily-use regression audit and conservative RAM protection (2026-12-02)
 
 - Reopened interactive heat, tearing and touch latency acceptance.

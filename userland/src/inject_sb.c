@@ -443,55 +443,6 @@ replace_method_any(const char *class_name, const char *selector, IMP replacement
 	return original;
 }
 
-static bool
-snapshot_interesting(const char *name)
-{
-	return strstr(name, "snapshot") != NULL || strstr(name, "Snapshot") != NULL || strstr(name, "save") != NULL ||
-	    strstr(name, "write") != NULL || strstr(name, "URL") != NULL || strstr(name, "path") != NULL ||
-	    strstr(name, "Path") != NULL || strstr(name, "container") != NULL || strstr(name, "image") != NULL ||
-	    strstr(name, "Image") != NULL || strstr(name, "data") != NULL;
-}
-
-static void
-snapshot_names(void)
-{
-	static const char *classes[] = { "XBApplicationSnapshot", "XBApplicationSnapshotManifestImpl", "XBApplicationSnapshotManifest" };
-
-	for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
-		Class cls = objc_getClass(classes[c]);
-		unsigned count = 0, said = 0;
-		Method *methods;
-		Ivar *ivars;
-
-		if (cls == Nil) {
-			say("hakios: SpringBoard: no class %s\n", classes[c]);
-			continue;
-		}
-		methods = class_copyMethodList(cls, &count);
-		say("hakios: SpringBoard: %s: %u methods\n", classes[c], count);
-		for (unsigned i = 0; i < count && said < 60; i++) {
-			const char *name = sel_getName(method_getName(methods[i]));
-
-			if (snapshot_interesting(name)) {
-				say("hakios:   - %s\n", name);
-				said++;
-			}
-		}
-		free(methods);
-		count = 0;
-		ivars = class_copyIvarList(cls, &count);
-		said = 0;
-		for (unsigned i = 0; i < count && said < 40; i++) {
-			const char *name = ivar_getName(ivars[i]);
-
-			if (snapshot_interesting(name)) {
-				say("hakios:   . %s\n", name);
-				said++;
-			}
-		}
-		free(ivars);
-	}
-}
 static long
 snapshot_output_format(__unused id self, __unused SEL selector, id snapshot)
 {
@@ -2701,7 +2652,6 @@ hakios_springboard_init(void)
 	    "_setSetupRequiredReason:", 0x1c4cdd3a4UL, (IMP)set_setup_required_reason);
 	snapshot_format = replace_method_of_kind('+', "XBApplicationSnapshotManifestImpl", "_outputFormatForSnapshot:",
 	    0x1f1c91480UL, (IMP)snapshot_output_format);
-	snapshot_names();
 	original_snapshot_save = (void (*)(id, SEL, id, id))replace_method_any("XBApplicationSnapshotManifestImpl",
 	    "_imageAccessQueue_saveData:forSnapshot:", (IMP)snapshot_save);
 	plain_vibrancy();

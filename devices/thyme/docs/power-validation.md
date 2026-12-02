@@ -33,6 +33,38 @@ The default retains seven cores pending untimed CPU0 recovery validation.
 The local build returned at QEMU XNU checkpoint 10, which covers
 early boot and loader return on the virtual platform.
 
+### First controlled eight-core retest
+
+The retry started in Android at 100% charge and 26.0 °C battery.
+Kernel `e75c1ffe403a` ran on all eight cores with restored-state
+companion `a009339c2f9b`, 90 Hz requested, touch trace off, a 150 s
+test timer and the conservative battery, thermal and watchdog
+profile. The measured panel TE frequency was 89.226 Hz. The
+companion restored 5,624 directories and 1,594 files in `/private/var`.
+
+SpringBoard spawned, and the console contains no recorded presented
+desktop frame before the guard. At device monotonic time 159.359 s,
+`cpu-1-5` reached 56.1 °C on sustained rise with the battery at
+27.0 °C. During shutdown the hottest reading was 45.5 °C after
+1.004 s. Handoff took 2.173 s. The CPU1 recovery helper took over
+after XNU returned, the APSS watchdog disarmed, and the host
+requested an Android reboot and verified boot completion. This
+was an early guard exit in the startup workload. It leaves the
+separate interactive exit and display regression open.
+
+The SpringBoard constructor produced 143 lines enumerating snapshot
+methods and ivars before the trip. That enumeration was removed
+from startup, with the two snapshot hooks retained. The updated
+arm64 dylib linked offline and has yet to run on hardware. The
+relative cost of the dump, LaunchServices/container work and the
+graphics handoff needs a matched startup profile.
+
+Console `logs/soak.ycILsp4e/kernel.log`, SHA-256
+`aad89ebbf0316da8afa5dcf3ff18d184bb31ab25d5343814239171ca149daf1f`.
+The initial attempt staged the system image and returned through the
+loader without starting XNU after the script changed during execution.
+The retry ran from a frozen script.
+
 ### Display and input controls
 
 - The framebuffer reads IOSurface data on the CPU, scales and blends
