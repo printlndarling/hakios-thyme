@@ -1,5 +1,22 @@
 ## Chronological Verification Logs & Evidence
 
+## Display tearing fix, 5G NR bridge probe (`pcie2_nr=1`), and 8-core NFC verification (2026-12-02)
+
+### Display row-hash tearing fix (`xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp`)
+- Fixed horizontal icon tearing/stale slices on SpringBoard desktop swipes introduced with per-row hashing (`dc5562ea`):
+  - Invalidated `fRowHashValid` whenever `cmdTe` skips a late swap (`skip_late`) or on unblank transition (`fWasBlanked`), preventing skipped swaps from leaving `fPanelRowHash[]` ahead of panel memory.
+  - Zeroed `fRowDirty` before `drawLayer()` when `fRowHashSingle` is active, and gated `fCmdCopyNs` updates on spans `>= fPanelHeight / 2` (with a `1.8 ms` TE budget floor for spans `>= fPanelHeight / 4`) so small idle blits cannot shrink full-frame TE wait budgets.
+
+### Track 1B — 5G NR (`pcie2_nr=1`) bridge injection & cellular verification
+- Wired `mhi_nas_enable_nr5g()` into `devices/thyme/drivers/modem/hakios.thyme_pcie2.c` before `mhi_bb_bridge_run()` when `pcie2_mhi=2` and `pcie2_nr=1` (`NAS 0x0127` `deprioritize_nr5g=0` + `NAS 0x0033` NR5G-first `0x5c` + `NAS 0x0034`/`0x004d` readback), exposed `SOAK_PCIE2_NR=0|1` (default `0`) in `devices/thyme/soak.sh` + `devices/thyme/tools/test-soak.py`, shortened periodic bridge logging to 30 s, and appended `nr5g(...)` status to `pcie2: bridge: IP_HW0`.
+- **Live evidence on Xiaomi Mi 10S (`5290780a`)**:
+  - `logs/soak.3mdV0uz6` (150 s, `SOAK_PCIE2_NR=1`, `root-cellverify.apfs`, `30.5 °C` pre-run battery, clean Android return): `volte_probe dial 10099 20` succeeded (`status=1 dur=19.4 disc=0`, `volte_rtp rx=862/862 bad=0 writes=862 peak=26008 tx=857 mic_reads=857 mic_peak=5147`) alongside live `pdp_ip0` (`10.17.53.171`) HTTPS connections (`so_error: 0`, RTT `45–135 ms`) until `SetConfig` -> `DMS operating mode 4 (reset)` at `t=263.8 s`; tail 60 s avg `51.42 °C` (`+21.42 °C` over `30.0 °C` battery, transient `76.7 °C` `slowed 6 times` during one-shot `uicache`, cooling to `41.6–44.4 °C`). (Repeat `logs/soak.npqx5CWR` hit `thermal_rise_stop` at `75.5 °C` during the same `uicache` burst.)
+  - `logs/soak.C1gfEWzu` (150 s, `SOAK_PCIE2_NR=1`, `root-varstore-3j.apfs`, `31.7 °C` pre-run battery, clean Android return): `nr5g(tried=1 deprio=0/0 pref=1/25 mode=0x7c)` confirmed `NAS 0x0127` succeeded (`0/0`) while `NAS 0x0033` NR5G-first returned `result=1 error=25`; `232 s` / `262 s` reports read `NAS5G: mode=124 pref=36 sys=16 reg=1 rat=8 lte_svc=2 vops=1 nr5g_svc=-1 dom=-1 cap=-1 endc=-1 dcnr=0` with `pdp_ip0 tx=64 rx=39 drop=0`, `pdp_ip1 tx=35 rx=26 drop=0`, and tail 60 s avg `47.56 °C` (`+15.52 °C` over `32.0 °C` battery, `0` throttles). `SOAK_PCIE2_NR=0` remains default while `Mav17` (`iPhone10,3`) + `CommCenter` camp LTE + VoLTE.
+  - Note (`logs/soak.Z4odgmLK`): `SOAK_RADIO_PROFILE=wlan-off` (`wifi=0`) with `pcie2_test=1` causes a CPU 0 `Kernel data abort` in `pcie2_bhi_try` (`far=0xfffffff427aa2c00`); keep `wifi=1` on boot when testing PCIe2 cellular.
+
+### Track 3 — 8-core NFC (`qcom,nq-nci`) & display TE verification
+- `logs/soak.mvWTQKJY` (60 s, `root-nfcpoll.apfs`, `eight-core`, `autounlock=1`, `var_store=1`, `32.5 °C` pre-run battery, clean Android return): `UMI nfc: nq-nci@0x28 write ACK (VEN pulsed)`, `CORE_RESET rsp` (`13 ms`), `CORE_RESET ntf (ver=0x20)`, `CORE_INIT rsp` (`3 ms len=33`), `/dev/hakios-nfc ready`, and `nfc_poll` accepted `CORE_RESET`, `CORE_INIT`, `RF_DISCOVER_MAP`, `RF_DISCOVER` (`0` targets in test run), and `RF_DEACTIVATE`. Display ran `89.002 Hz` TE sync (`1125x2436`, `fb_beam off`); thermal remained `nominal` (`42.40 °C` tail over `31.0 °C` battery, `0` throttles).
+
 ## Windows Apple AMDS & Lockdown discovery (`usb_gadget=3`, 2026-12-02)
 
 - Added `usb_gadget=3` in `devices/thyme/drivers/usb/hakios.thyme_usb.c`,

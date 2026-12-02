@@ -646,6 +646,7 @@ public:
 	bool            fRowHashSingle;
 	bool            fRowHashFilter;
 	bool            fBlitDirty;
+	bool            fWasBlanked;
 	int32_t         fRowHashKey[8];
 	void blitShadow(int32_t y0, int32_t y1);
 	void blitRange(int32_t y0, int32_t y1, bool clean);
@@ -945,6 +946,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	fColumnWeight = IONewZero(uint16_t, fPanelWidth);
 	fPanelRowHash = IONewZero(uint64_t, fPanelHeight);
 	fRowDirty = IONewZero(uint8_t, fPanelHeight);
+	fWasBlanked = false;
 	fDiff = gDiff != 0;
 	fDiffLeft = fDiffTop = ~0u;
 	IOLog("MiniIOMobileFramebuffer: display %ux%u on a panel of %ux%u (%u bytes per row), boot framebuffer at %p "
@@ -2359,6 +2361,13 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		    swapWord(swap, SWAP_SURFACE(2)), swapWord(swap, SWAP_SURFACE(3)), set, swapWord(swap, SWAP_LAYERS_CLEARED));
 	}
 	{
+		bool blanked = (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0);
+		if (blanked) {
+			fWasBlanked = true;
+		} else if (fWasBlanked) {
+			fRowHashValid = false;
+			fWasBlanked = false;
+		}
 		uint32_t activeLayers = 0;
 		for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 			if (swapWord(swap, SWAP_SURFACE(layer)) != 0 && surfaces[layer] != NULL &&
@@ -2371,6 +2380,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		    fPanelRowHash != NULL && fRowDirty != NULL);
 		if (!fRowHashSingle) {
 			fRowHashValid = false;
+		} else {
+			bzero(fRowDirty, fPanelHeight);
 		}
 	}
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
@@ -2721,7 +2732,12 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		if (cmdTe) {
 			const struct hakios_display_scan * scan = hakios_display_scan();
 			uint64_t wait_began = mach_absolute_time();
-			bool got = scan != NULL && hakios_display_wait_copy(fCmdCopyNs ? fCmdCopyNs : 1500000ULL, scan->frame_ns * 2) != 0;
+			uint32_t span = (uint32_t) (blit1 - blit0);
+			uint64_t est_copy = fCmdCopyNs ? fCmdCopyNs : 1800000ULL;
+			if (span >= fPanelHeight / 4 && est_copy < 1800000ULL) {
+				est_copy = 1800000ULL;
+			}
+			bool got = scan != NULL && hakios_display_wait_copy(est_copy, scan->frame_ns * 2) != 0;
 			fStatBeatWait += mach_absolute_time() - wait_began;
 			fStatScans++;
 			if (!got) {
@@ -2741,7 +2757,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				blitPanel(blit0, blit1);
 				fBlitDirty = false;
 				absolutetime_to_nanoseconds(mach_absolute_time() - copy_began, &copy_ns);
-				fCmdCopyNs = fCmdCopyNs == 0 ? copy_ns : (fCmdCopyNs * 7 + copy_ns) / 8;
+				if (span >= fPanelHeight / 2) {
+					fCmdCopyNs = fCmdCopyNs == 0 ? copy_ns : (fCmdCopyNs * 7 + copy_ns) / 8;
+				}
+			} else {
+				fRowHashValid = false;
 			}
 		} else {
 			/* the frame whole, to the panel's memory, shared out between the threads that drew it (blitPanel()) */

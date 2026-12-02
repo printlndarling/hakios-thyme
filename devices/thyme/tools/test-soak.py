@@ -162,6 +162,11 @@ case "$1" in
             *" hdb_screen="*) exit 25 ;;
             *":1") exit 26 ;;
         esac
+        case " $XL_CMDLINE :${TEST_PCIE2_NR:-0}" in
+            *" pcie2_nr=1 "*:1) ;;
+            *" pcie2_nr=0 "*:0) ;;
+            *) exit 1 ;;
+        esac
         case " $XL_CMDLINE :$TEST_USB_GADGET" in
             *" usb_gadget=1 "*:1) ;;
             *" usb_gadget=2 "*:2) ;;
@@ -626,6 +631,10 @@ esac
                             SOAK_USB_GADGET="3", TEST_USB_GADGET="3")
         self.assertEqual(result3.returncode, 0, result3.stderr)
 
+    def test_pcie2_nr_boot_arg(self):
+        result = self.soak(SOAK_PCIE2_NR="1", TEST_PCIE2_NR="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_legacy_timestamp_in_returned_log_path(self):
         result = self.soak(TEST_LOG_STAMP="123456")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -672,6 +681,7 @@ esac
             {"TEST_FASTBOOT": "OTHER fastboot"}, {"SOAK_STEP": "00"}, {"SOAK_USB_HANDOFF": "all"}, {"TEST_PAYLOAD_EXIT": "1"}, {"SOAK_METAL_APPS": "all"},
             {"SOAK_METAL_APPS": "1", "TEST_METAL_BUNDLE": "0"},
             {"SOAK_UFS_NATIVE": "4"},
+            {"SOAK_PCIE2_NR": "2"},
         ):
             with self.subTest(overrides=overrides):
                 result = self.soak(**overrides)

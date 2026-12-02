@@ -102,7 +102,12 @@ isolated|equal-quantum)
 	;;
 *) echo "soak: SOAK_POWER_PROFILE must be daily, startup-ramp, isolated, or equal-quantum" >&2; exit 1 ;;
 esac
-export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=$pcie2_test pcie2_bhi=$pcie2_bhi ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=$pcie2_mhi pcie2_nr=0"
+pcie2_nr=${SOAK_PCIE2_NR:-0}
+case "$pcie2_nr" in
+0|1) ;;
+*) echo "soak: SOAK_PCIE2_NR must be 0 or 1" >&2; exit 1 ;;
+esac
+export XL_CMDLINE="debug=0x8 rd=md0 $ARGS pcie2_test=$pcie2_test pcie2_bhi=$pcie2_bhi ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=$pcie2_mhi pcie2_nr=$pcie2_nr"
 case "${SOAK_PMIC_FG:-0}" in
 0) ;;
 1|2) XL_CMDLINE="$XL_CMDLINE pmic_fg=$SOAK_PMIC_FG" ;;

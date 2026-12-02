@@ -18,7 +18,7 @@ Status legend:
 | CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | The default keeps CPU0 in UEFI. A protected RAM Boot ran XNU on CPU0 and the seven secondary cores. After XNU returned, CPU1 took over recovery from the APSS watchdog. [Probe](docs/power-validation.md#psci-recovery-core). |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |
-| Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |
+| Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking; `skip_late` row-hash invalidation & TE copy-budget guard fixed (`soak.mvWTQKJY`) |
 | Touchscreen | FocalTech `FTS521` | P0 | ✅ | Multi-touch, edge/home gestures, coordinate latency logging |
 | Physical Buttons | Power, Vol+ / Vol- (`PM8150 PON` / `GPIO6`) | P0 | ✅ | Press/release, screenshot chord, reboot/wake |
 | Stereo Speakers & Earpiece | Dual `CS35L41` (`0x40` bottom + `0x42` top RCV) | P0 | ✅ | Stereo L/R, ADSP `0x1004`, VoLTE, 15 s keepalive & 5×500 ms retry recovery |
@@ -30,7 +30,7 @@ Status legend:
 | Camera OIS | `qcom,ois@1` (`umi_ois` @ CCI `0x1c`) | P1 | 🚧 | CCI `0x1c` HW readback verified (`ok=1`, `0xf0`); active servo control pending |
 | Aux Cameras (Ultra-wide / Macro / Depth) | `OV13B10` / `GC02M1` | P2 | 🚧 | Stock UMI module tables can be parsed. The real UMI capture backend and Camera expose rear main and front only. |
 | Cellular Modem (4G / VoLTE) | External `SDX55M` (`PCIe2 / MHI / pcie2_mhi=2`) | P0 | ✅ | `AppleBaseband` + `CommCenter`, default AP IMS/VoLTE (`umi_vops=1 umi_rtpok=1 umi_ims=1`), 4G LTE `pdp_ip0` dual-stack data + live two-way VoLTE (`10099`, `soak.IixSS7WC`, `soak.t8GiI2cQ`) |
-| 5G NR (SA/NSA) & Dual-SIM | `SDX55M` | P1 | 🚧 | HakiOS UIM and CommCenter report two READY SIMs with separate GW indices. The 165 s repeat reached registered and PS attached on both bound NAS clients, with both replies reporting NR. Android reported NR SA and LTE. Verify independent line service and 5G operation. |
+| 5G NR (SA/NSA) & Dual-SIM | `SDX55M` | P1 | 🚧 | `SOAK_PCIE2_NR=1` wired into `pcie2_mhi=2` bridge (`soak.3mdV0uz6`, `soak.C1gfEWzu`): `NAS 0x0127` (`deprioritize_nr5g=0`) succeeded (`0/0`), `NAS 0x0033` NR5G-first returned `1/25`; `Mav17` (`iPhone10,3`) + `CommCenter` camped LTE (`rat=8 lte_svc=2 vops=1 nr5g_svc=-1 dcnr=0`) with `10099` VoLTE (`dur=19.4 s`) + `pdp_ip0` HTTPS working. `SOAK_PCIE2_NR=0` kept default; 5G NR SA/NSA camping and DSDS line service remain open. |
 | GPS / everyday location | `SDX55M QMI LOC` + `umi_gnssd` | P0 | ✅ | Operator-confirmed position and map refresh on thyme. Indoor QMI satellite reports verified. Outdoor satellite-only acquisition is tracked separately. |
 | Wi-Fi | `QCA6390` (`PCIe0 / ath11k`) | P0 | ✅ | 2.4/5 GHz WPA2, DHCP/TLS, `CN` locale, 65 s lock/wake, auto-rejoin |
 | Bluetooth | `QCA6390` (`3 Mbaud H4`, `BlueTool`) | P0 | ✅ | Verified headphone connection, A2DP playback, and cross-phone pairing |
@@ -38,7 +38,7 @@ Status legend:
 | Front & Rear Ambient Light | `TCS3701` (under-OLED) & `TSL2540` (rear) | P1 | ✅ | Both streaming over SLPI QRTR -> `backboardd` HID |
 | Proximity (Ultrasonic) | ADSP `Xiaomi Proximity` | P1 | ❌ | Uses ADSP ultrasonic (not SLPI IR); unintegrated |
 | Hall Sensor | `hall_key` (`TLMM SOUTH GPIO14`) | P2 | ❌ | RAZ/XPU-guarded at `0x0f50e000`; polling disabled |
-| NFC Controller | `qcom,nq-nci` (`0x28` QUP1 `gpio4/5`) | P1 | 🚧 | `/dev/hakios-nfc` NCI 2.0 initialization and NFC-A polling start/stop verified with [the RAM scene](docs/ram-boot.md#nfc-a-passive-polling). Physical tag activation, NDEF and CoreNFC remain open. |
+| NFC Controller | `qcom,nq-nci` (`0x28` QUP1 `gpio4/5`) | P1 | 🚧 | `/dev/hakios-nfc` NCI 2.0 (`ver=0x20`) init and NFC-A polling start/stop (`CORE_RESET`/`CORE_INIT`/`RF_DISCOVER_MAP`/`RF_DISCOVER`/`RF_DEACTIVATE`) verified on 8-core daily kernel (`soak.mvWTQKJY`, `42.40 °C`, 0 throttles; see [the RAM scene](docs/ram-boot.md#nfc-a-passive-polling)). Physical tag activation, NDEF and CoreNFC remain open. |
 | IR Blaster | `ir-spi@0` (`gpio116`) | P2 | ✅ | `/dev/hakios-ir` 38 kHz NEC TX ready |
 | Under-Display Fingerprint (FOD) | `goodix,fingerprint` | P1 | ❌ | GPIOs surveyed (`10/23/24`); SPI/BiometricKit HAL pending |
 | USB Charging & Fuel Gauge | `PM8150B` + gauge | P0 | ✅ | UEFI battery monitor and guard. [Native FG Gen4 charge, temperature and discharge inputs](docs/power-validation.md#cpu0-uefi-decoupling-and-sm8250-psci_cpu_suspend-lpm-requirements) verified on USB |

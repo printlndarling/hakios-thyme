@@ -15240,6 +15240,93 @@ mhi_bb_qrtr_rx(struct mhi_channel *out, const uint8_t *frame, size_t got, unsign
 	}
 }
 
+static struct {
+	bool tried;
+	unsigned deprio_res, deprio_err, pref_res, pref_err, pref_after;
+} mhi_nr5g_state;
+
+/* Apply pcie2_nr=1 (deprioritize_nr5g=0 + NR5G-first acquisition order) before
+ * handing QRTR control over to AppleBaseband/CommCenter under pcie2_mhi=2. */
+static void
+mhi_nas_enable_nr5g(struct mhi_channel *out, struct mhi_channel *in,
+    uint8_t *answer, size_t answer_size)
+{
+	uint32_t nr_on = 0;
+	unsigned nas_node = 0, nas_port = 0;
+	unsigned result = ~0u, error = ~0u;
+	uint8_t nr_request[32];
+	uint8_t off = 0;
+	static const uint8_t order[] = { 4, 0x40, 0x10, 0x08, 0x04 };
+	uint16_t nr_want = 0x5c;
+	size_t nat, got;
+
+	mhi_nr5g_state.tried = false;
+	mhi_nr5g_state.deprio_res = ~0u;
+	mhi_nr5g_state.deprio_err = ~0u;
+	mhi_nr5g_state.pref_res = ~0u;
+	mhi_nr5g_state.pref_err = ~0u;
+	mhi_nr5g_state.pref_after = ~0u;
+
+	PE_parse_boot_argn("pcie2_nr", &nr_on, sizeof(nr_on));
+	if (!nr_on) {
+		return;
+	}
+	if (!mhi_qrtr_service(0x03, &nas_node, &nas_port)) {
+		hakios_tl("pcie2: bridge: pcie2_nr=1 skipped (NAS service absent)\n");
+		return;
+	}
+	mhi_nr5g_state.tried = true;
+	nat = mhi_qmi_open(nr_request, 0x8f, 0x0127);
+	nat = mhi_qmi_put(nr_request, nat, 0x01, &off, 1);
+	mhi_qmi_seal(nr_request, nat);
+	got = mhi_qmi_call(out, in, 0x1001, nas_node, nas_port,
+	    nr_request, (unsigned)nat, "IPCR NAS deprioritize NR5G (bridge)",
+	    answer, answer_size);
+	mhi_qmi_outcome(answer, got, &result, &error);
+	mhi_nr5g_state.deprio_res = result;
+	mhi_nr5g_state.deprio_err = error;
+	hakios_tl("pcie2: bridge: NAS 0x0127 (deprioritize_nr5g=0) result=%u error=%u%s\n",
+	    result, error, got == 0 ? " (no answer)" : "");
+	if (got != 0) {
+		mhi_qmi_tlvs(answer, got, "IPCR NAS deprioritize NR5G (bridge)");
+	}
+
+	nat = mhi_qmi_open(nr_request, 0x90, 0x0033);
+	nat = mhi_qmi_put(nr_request, nat, 0x11, &nr_want, sizeof(nr_want));
+	nat = mhi_qmi_put(nr_request, nat, 0x1e, order, sizeof(order));
+	mhi_qmi_seal(nr_request, nat);
+	got = mhi_qmi_call(out, in, 0x1001, nas_node, nas_port,
+	    nr_request, (unsigned)nat,
+	    "IPCR NAS set system selection preference (NR first, bridge)",
+	    answer, answer_size);
+	mhi_qmi_outcome(answer, got, &result, &error);
+	mhi_nr5g_state.pref_res = result;
+	mhi_nr5g_state.pref_err = error;
+	hakios_tl("pcie2: bridge: NAS 0x0033 (NR5G-first) result=%u error=%u%s\n",
+	    result, error, got == 0 ? " (no answer)" : "");
+
+	nat = mhi_qmi_open(nr_request, 0x91, 0x0034);
+	mhi_qmi_seal(nr_request, nat);
+	got = mhi_qmi_call(out, in, 0x1001, nas_node, nas_port,
+	    nr_request, (unsigned)nat,
+	    "IPCR NAS preference after NR-first (bridge)",
+	    answer, answer_size);
+	if (got != 0) {
+		mhi_nr5g_state.pref_after = mhi_qmi_u16(answer, got, 0x11);
+		mhi_qmi_tlvs(answer, got, "IPCR NAS preference after NR-first (bridge)");
+	}
+
+	nat = mhi_qmi_open(nr_request, 0x92, 0x004d);
+	mhi_qmi_seal(nr_request, nat);
+	got = mhi_qmi_call(out, in, 0x1001, nas_node, nas_port,
+	    nr_request, (unsigned)nat,
+	    "IPCR NAS system info (NR availability, bridge)",
+	    answer, answer_size);
+	if (got != 0) {
+		mhi_qmi_tlvs(answer, got, "IPCR NAS system info (NR availability, bridge)");
+	}
+}
+
 static int
 mhi_bb_bridge_run(struct mhi_channel *out, struct mhi_channel *in, unsigned modem)
 {
@@ -15251,7 +15338,7 @@ mhi_bb_bridge_run(struct mhi_channel *out, struct mhi_channel *in, unsigned mode
 	mhi_stage = "bridge";
 	mhi_bb_modem_node = modem;
 	mhi_bb_active_at = quiet_at;
-	mhi_bb_log_at = quiet_at + 60000000ull;
+	mhi_bb_log_at = quiet_at + 30000000ull;
 
 	if (mhi_qrtr_service(0x1a, &wda_node, &wda_port)) {
 		uint32_t dl_max = 0;
@@ -15323,11 +15410,15 @@ mhi_bb_bridge_run(struct mhi_channel *out, struct mhi_channel *in, unsigned mode
 		}
 		uint64_t now = mhi_now_us();
 		if (now >= mhi_bb_log_at) {
-			hakios_tl("pcie2: bridge: IP_HW0 tx=%llu rx=%llu drop=%llu\n",
+			hakios_tl("pcie2: bridge: IP_HW0 tx=%llu rx=%llu drop=%llu nr5g(tried=%u deprio=%u/%u pref=%u/%u mode=%#x)\n",
 			    (unsigned long long)mhi_bb_data_tx, (unsigned long long)mhi_bb_data_rx,
-			    (unsigned long long)mhi_bb_data_drop);
+			    (unsigned long long)mhi_bb_data_drop,
+			    mhi_nr5g_state.tried ? 1u : 0u,
+			    mhi_nr5g_state.deprio_res, mhi_nr5g_state.deprio_err,
+			    mhi_nr5g_state.pref_res, mhi_nr5g_state.pref_err,
+			    mhi_nr5g_state.pref_after);
 			umi_bb_report((unsigned)(now / 1000000ull));
-			mhi_bb_log_at = now + 60000000ull;
+			mhi_bb_log_at = now + 30000000ull;
 		}
 		uint64_t since_quiet = now - quiet_at, since_active = now - mhi_bb_active_at;
 		uint32_t hold_ms = (since_quiet < 50000ull || since_active < 50000ull) ? 1 :
@@ -15817,6 +15908,7 @@ mhi_amss_ipcr(void)
 			    !mhi_qrtr_service(0x1a, &dn, &dp)); w++) {
 				(void)mhi_qrtr_pump(out, in, 500, "before bridge handoff");
 			}
+			mhi_nas_enable_nr5g(out, in, answer, sizeof(answer));
 			return mhi_bb_bridge_run(out, in, modem);
 		}
 		/* The attach steering, second stage: the card work above is
