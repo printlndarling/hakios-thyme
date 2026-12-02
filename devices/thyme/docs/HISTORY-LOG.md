@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Calendar user and VM time split on hardware (2026-12-03)
+
+- A staged eight-core run completed the 180 s timer and returned
+  to Android. The recorded hotspot reached 60.0 °C at the stage
+  2 transition and its last nominal minute reading was 40.5 °C.
+- Over roughly 25 seconds, the Calendar extension used 23.95 s
+  of user CPU and 0.58 s of system CPU. Its 5422 `madvise` calls
+  took 0.14 s of summed elapsed handler time, with reuse advice
+  accounting for most calls. Caller attribution and manual
+  lock-screen use remain open.
+  [Evidence](power-validation.md#calendar-memory-advice-versus-task-cpu).
+
 ## Optional startup without synthetic PID 1 checks (2026-12-03)
 
 - `init_smoke=0` skips smoke tests that run before launchd, including

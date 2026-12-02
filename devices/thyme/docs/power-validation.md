@@ -1070,6 +1070,41 @@ The graphics tail fix was packaged and its untimed payload
 passed the offline size and loader checks. The timed run
 above used the previous graphics library.
 
+### Calendar memory advice versus task CPU
+
+A guarded eight-core, 90 Hz run used kernel `48fad488dc08`
+and companion `ce94e1bec053`, with the same restored generation
+2 and `startup_syscalls=2`. There was no PID 1 smoke-test change
+in this run. The preflight battery was 28.2 °C and the initial
+HakiOS prime sensor was 33.1 °C. The hottest reported reading
+at the stage 2 transition was 60.0 °C. It fell to 54.5 °C at
+the next stage transition, and the nominal minute readings were
+43.2 °C and 40.5 °C. The 180 s timer completed and Android
+rebooted. This run did not verify manual lock-screen interaction.
+
+For CalendarWidgetExtension PID 135, all 25 process samples
+between VM snapshots 10 and 35 were retained. The delta was
+23.950 s user CPU and 0.581 s system CPU over about 25.16 s.
+The same interval had 5422 successful `madvise` calls and
+0.141 s summed elapsed time in the syscall handler:
+
+| Advice | Numeric value | Calls |
+|---|---:|---:|
+| `MADV_FREE_REUSABLE` | 7 | 4819 |
+| `MADV_FREE_REUSE` | 8 | 533 |
+| `MADV_WILLNEED` | 3 | 70 |
+
+Of the `MADV_FREE_REUSABLE` calls, 4109 requested up to 16 KiB.
+The userspace CPU share was about 98%, and even the summed
+handler elapsed time was under 1% of the sampled task CPU time.
+This points to repeated userspace work associated with reclaim
+and reuse, with the caller and its exact work still unidentified.
+Do not change the VM semantics based on frequency alone. The
+earlier concurrent startup burst still has multiple contributors.
+
+Evidence is `logs/soak.na4cETe2/kernel.log`, SHA-256
+`36134aa4f50d5421e929f733bf298d50ff241f57d2550fce378cbe9cb849e630`.
+
 ### Remove synthetic work from a startup comparison
 
 Process 1 normally walks the companion and devfs, creates and
