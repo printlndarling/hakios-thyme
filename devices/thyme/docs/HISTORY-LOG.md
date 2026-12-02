@@ -1,5 +1,19 @@
 ## Chronological Verification Logs & Evidence
 
+## Startup process profile and IOSurface tail fix (2026-12-03)
+
+- Staged eight-core RAM Boot returned on its 180 s timer.
+  Cooling recovered after a rise at 57.2 °C and subsequent
+  one-minute readings were 40.1 °C and 37.4 °C.
+- Process sampling measured a brief 6.8-core aggregate
+  startup load. CalendarWidgetExtension then held about one
+  core through all 23 late samples. Display and physical
+  touch readiness remain unverified for this run.
+- Fixed software texture change detection for the final
+  one to seven IOSurface bytes. A host replay and an arm64
+  link passed. The phone run used the previous library.
+  [Run and profiler coverage](power-validation.md#profiled-eight-core-startup-2026-12-03).
+
 ## First hardware run with staged cooling (2026-12-02)
 
 - The timed eight-core RAM trial cooled the first Gold-cluster

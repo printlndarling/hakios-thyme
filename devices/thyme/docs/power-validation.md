@@ -953,6 +953,60 @@ The stock 78.3 °C trace does not identify the cause of the
 remaining HakiOS rise or show that it would settle if allowed
 to keep running. Leave staged mode opt-in pending evidence.
 
+### Profiled eight-core startup (2026-12-03)
+
+A separate 180 s timed run used the same staged kernel
+`553f53449f22`, loader `c5d1e93600c8`, generation 2 RAM data
+archive and 90 Hz settings as the first staged run. It added
+`/redwood/bin/cputop --profile 1 35 &` immediately before
+`exec /sbin/launchd.darwin` in the companion's `etc/rc`. The
+companion `8979f0ef65f5` passed apfsck and the kernel APFS
+reader's 971-entry census differed from `a009339c2f9b` only
+on that file. QEMU verified the profiler launches and emits
+samples concurrently with launchd. The phone started colder
+this time, at 24.7 °C battery and 30.3 °C on the initial
+HakiOS prime sensor, versus 26.5 °C and 31.9 °C respectively
+in the first run. This is an attribution run, with a matched
+starting temperature and interaction sequence still open.
+
+- Three consecutive windows ending at Mach monotonic
+  157.494, 158.500 and 159.515 s used **6.79, 6.86 and
+  6.80 CPU cores' worth of sampled task time** respectively.
+  The first of those windows included `locationd` at 181%,
+  SpringBoard at 71%, `chronod` at 66% and launchd at 59%.
+  Later windows included Weather, Stocks, Screen Time and
+  other extensions, with no single process explaining the
+  whole surge.
+- Launchd recorded `CalendarWidgetExtension` spawning on
+  demand under the `chronod` process domain. It held roughly
+  one full core (96–104%) across all 23 recorded intervals
+  from index 13 through 35. `locationd` and `geod` also did
+  substantial work in parts of that interval. Task samples
+  do not identify which code was executing or whether the
+  widget's CPU use continued after sample 35.
+- The rise detector selected stage 1 at 57.2 °C. The Gold
+  cap dropped to row 11, the hotspot cooled to 49.0 °C at
+  release, and the full cap resumed with a 45.9 °C reading.
+  The one-minute logs settled to 40.1 °C and 37.4 °C.
+  The reported battery was 25 °C. The 180 s timer completed
+  and Android rebooted normally. The retained log confirms
+  SpringBoard reached backboardd's boot UI handoff but does
+  not verify display readiness or physical touch.
+- The retained merged console has 29 complete CPU intervals
+  and is missing samples 1–6. The sampler itself used 68 ms
+  of CPU over the 35.9 s span. Kernel threads and interrupt
+  time are outside the process ranking. Evidence is
+  `logs/soak.kN1w1v4C/kernel.log`, SHA-256
+  `071316d5c256b6d6741878646b97dfe886f10537554e345b860e19f16ccf5e72`.
+
+Capture the Calendar extension's running thread or repeated
+requests in the same scenario before changing its startup
+or registration. The newer graphics library handles changes
+to IOSurface tail bytes in the software texture path. The
+arm64 build linked and a host replay covered lengths 1–16.
+That fix and the quieter GPU kernel were built separately
+and were not used in this run.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return
