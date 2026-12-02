@@ -33,9 +33,9 @@ if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
 	fi
 	ARGS=$(sed -E "s/\bthermal_stop=[0-9]+\b/thermal_stop=$SOAK_THERMAL_STOP_C/" <<<"$ARGS")
 fi
-case "${SOAK_TOUCH_TRACE:-1}" in
-0) ARGS=$(sed -E 's/(^| )touch_lat=1($| )/\1touch_lat=0\2/' <<<"$ARGS") ;;
-1) ;;
+touch_trace=${SOAK_TOUCH_TRACE:-1}
+case "$touch_trace" in
+0|1) ARGS=$(sed -E "s/\btouch_lat=[01]\b/touch_lat=$touch_trace/" <<<"$ARGS") ;;
 *) echo "soak: SOAK_TOUCH_TRACE must be 0 or 1" >&2; exit 1 ;;
 esac
 case "${SOAK_POWER_TRACE:-0}" in

@@ -109,7 +109,8 @@ samples to the guards. For 15 seconds a fresh sample can raise the guarded
 temperature, clear a charging hint during net discharge, or lower the
 charge used by the low-battery guard.
 
-Set `SOAK_TOUCH_TRACE=0` for a quiet startup or idle measurement.
+The daily launcher disables the touch latency observer. Timed soaks
+enable it by default. Set `SOAK_TOUCH_TRACE=0` for power measurements.
 This turns off the touch-latency instrumentation, including
 SpringBoard's 10 ms diagnostic polling and per-frame trace messages.
 Touch input, GPU rendering and display output use the same drivers.
