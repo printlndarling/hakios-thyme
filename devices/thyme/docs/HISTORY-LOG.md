@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Calendar startup syscall results on hardware (2026-12-03)
+
+- A staged eight-core run completed 180 seconds, settled at
+  39.7 °C in the last recorded minute sample, and returned to
+  Android. Desktop and physical touch readiness remain open.
+- The Calendar extension held about one core. In the final
+  5.032 s capture, 1702 of its 1757 BSD calls were successful
+  `madvise` calls. QEMU started the restored-state extension
+  and recorded far fewer calls. Advice flavor and CPU cost
+  remain to be measured.
+  [Run evidence](power-validation.md#calendar-startup-syscall-results).
+
 ## Capture startup calls before HDB is available (2026-12-03)
 
 - The optional process argument to `cputop --profile` records

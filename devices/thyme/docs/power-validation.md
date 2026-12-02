@@ -1014,6 +1014,55 @@ arm64 build linked and a host replay covered lengths 1–16.
 That fix and the quieter GPU kernel were built separately
 and were not used in this run.
 
+### Calendar startup syscall results
+
+An eight-core, 90 Hz staged run used kernel `14c5dcaec2f5`
+and companion `a8bb75def77f` with `startup_syscalls=2`.
+It restored the same generation 2 data archive. Startup began
+with a 27.2 °C battery and an initial 32.3 °C prime sensor.
+Stage 1 activated at 55.7 °C and cleared at 50.6 °C.
+The ordinary governor reported full caps restored at 46.3 °C.
+The following nominal readings were 42.0 °C and 39.7 °C,
+with the battery at 27 °C in its telemetry. The timer completed
+at 180 s and Android completed boot. Desktop interaction and
+physical touch were outside the recorded evidence.
+
+The restored-state load rose to 6.74–6.84 cores in three
+consecutive task-profile windows. CalendarWidgetExtension was
+at 99–102% of one core throughout the later displayed windows.
+The console retained all five syscall snapshot pairs. Its late
+counter deltas were:
+
+| Sample indices | Mach elapsed | All BSD calls | Successful madvise | ENOENT |
+|---|---:|---:|---:|---:|
+| 10–20 | 10.055 s | 2593 | 2080 | 30 |
+| 20–30 | 10.046 s | 3168 | 2855 | 50 |
+| 30–35 | 5.032 s | 1757 | 1702 | 2 |
+
+The repeatable late CPU use coincided with about 207 to 338
+successful `madvise` calls per second. Failed file lookup
+became sparse. The counters do not give the advice flavor,
+memory range size, caller stack or per-call CPU cost. The
+earlier system-wide burst remains distinct because its task
+samples include location services and multiple extensions.
+QEMU with the bundled generation 2 archive also started the
+real Calendar extension and returned on its timer. Its final
+report held 36 cumulative `madvise` calls and the visible
+process samples reported 19–61% of one core. The emulator's
+different scheduling and peripheral paths limit that comparison.
+
+The next VM investigation should identify the advice flavor,
+range-size distribution and user/system CPU split of the
+busy process. Keep the widget registered until the underlying
+work is understood. No thermal ceiling, driver default, or
+widget registration changed in the console capture.
+
+Evidence is `logs/soak.jc4zZpyh/kernel.log`, SHA-256
+`80b62c2af16466bd6afbba15ebfc8e4c075f148ee8c379fb897a6fa38bdc009a`.
+The graphics tail fix was packaged and its untimed payload
+passed the offline size and loader checks. The timed run
+above used the previous graphics library.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return
