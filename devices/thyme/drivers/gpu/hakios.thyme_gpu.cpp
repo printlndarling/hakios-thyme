@@ -1317,9 +1317,11 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 			keepSnapshot(request->fence, 0, NULL, 0);
 		}
 	}
-	if (request->fence != 0) {
+	if (gpu_log && request->fence != 0) {
 		static unsigned logged;
 
+		/* Keep verbose successful-submit dumps out of the normal frame path.
+		 * Failure reports below and the retained fault snapshots are independent. */
 		/* the big command streams (the window server's frames), with their ends: the one the core stops in is
 		 * among them, and the buffer's content at this moment is the frame it was given */
 		if (logged < 64 && count != 0 && words[0] >= 1024) {

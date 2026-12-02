@@ -878,8 +878,8 @@ strict and staged with the same eight-core setup, companion,
 display mode and starting temperature. Record the mitigation
 stage, TSENS windows, per-task CPU, whether the desktop presents a
 frame, and whether the chip naturally cools. Keep staged opt-in
-until those observations are available. No new device reboot
-was performed for the offline change.
+until both startup and interactive operation can be verified.
+The first staged device run is recorded below.
 
 Archived cold-data startup profiling attributes about 65% of
 sampled task CPU to `lsd` and `containermanagerd` (18.96 and
@@ -893,6 +893,65 @@ Retain the existing authenticated task profiler and capture
 the before-desktop interval to separate SpringBoard, backboardd,
 LaunchServices, drivers and optional app setup. Avoid adding a
 new blanket startup frequency ceiling.
+
+### First staged eight-core hardware run
+
+A single 180 s RAM trial (`logs/soak.ZIwgB4rO/kernel.log`, SHA-256
+`202b6d2f030251f28aa3ca4232a2f6f320fc3faf28d20d5679284362696ca5be`)
+used the staged kernel `553f53449f22`, loader `c5d1e93600c8`,
+the same restored-state scene `a009339c2f9b`, native UFS and
+the 90 Hz profile. Android had a 26.5 °C battery and thermal
+severity 0 before launch. The run used regular console diagnostics
+with high-frequency touch and broad power tracing disabled.
+The previous strict eight-core run was built from an earlier
+kernel and loader. This is evidence of response within one run,
+with a matched policy comparison still open.
+
+- The first rise qualified at 59.2 °C on `cpu-1-5`. The Gold cap
+  moved from row 17 to 11. The hotspot fell to 44.0 °C as the
+  staged request cleared, and Gold then returned to row 17.
+- A second rise started at 57.2 °C. At 61.5 °C the governor
+  selected stage 2 and capped Gold to row 8. A brief 59.6 °C
+  sample dropped the stage back to 1. At 62.3 °C it selected
+  stage 2 again. The `cpu-1-3` hotspot remained over the
+  60 °C floor for the configured four seconds and started
+  an orderly return at 65.8 °C with a 27.0 °C battery. This
+  was the staged sustained-hot path. The trace has no timed
+  return, watchdog bite, or panic marker.
+- The operator saw the lock screen and reported no touch
+  response. SpringBoard finished the boot UI handoff at
+  22:40:43.609. Backboardd sent the normal on-mode to the
+  digitizer at 22:40:44.218, immediately before thermal
+  teardown began. FTS521 initialized and logged hardware
+  contacts, its first poll summary reported zero transfer
+  errors, and backboardd created the touch service and read
+  input. SpringBoard logged cover-sheet dismissal during
+  teardown. These events establish that the controller and
+  reader were alive earlier. They cannot establish reliable
+  lock-screen input because the GPU was quiesced just as the
+  UI became ready.
+- One second into shutdown the on-chip hotspot had fallen to
+  52.6 °C, then to 49.4 °C after two seconds. XNU returned to
+  the loader after 2.694 s and Android completed boot. The
+  drop measures shutdown, during which caps and drivers change
+  together. It does not isolate the original heat source.
+
+Frame logs confirm Adreno rendering in this window. One
+SpringBoard transition frame refilled 26,305 KiB of textures
+and took 169 ms end to end. Whole-process or kernel CPU
+attribution was unavailable. Successful GPU command dumps
+ran under the submit lock during startup and are now opt-in
+via `gpu_log=1`. Fault snapshots and submit failure reports
+remain enabled. The change compiled in the local worktree
+and passed the QEMU checkpoint-10 smoke test. QEMU has no
+thyme Adreno or display path. A future controlled boot can
+run the existing
+`cputop --profile 1 35` in the background just before the
+launchd exec in the same scene's `etc/rc`. Correlate process
+CPU times, stage markers and actual lock-screen availability.
+The stock 78.3 °C trace does not identify the cause of the
+remaining HakiOS rise or show that it would settle if allowed
+to keep running. Leave staged mode opt-in pending evidence.
 
 ## Development thermal protection
 

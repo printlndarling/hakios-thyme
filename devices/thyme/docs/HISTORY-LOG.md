@@ -1,5 +1,20 @@
 ## Chronological Verification Logs & Evidence
 
+## First hardware run with staged cooling (2026-12-02)
+
+- The timed eight-core RAM trial cooled the first Gold-cluster
+  rise from 59.2 °C to 44.0 °C and reached the iOS lock screen.
+  The second rise stayed over 60 °C under cooling and triggered
+  an orderly return at 65.8 °C with a 27.0 °C battery. Android
+  completed boot.
+- The operator reported an unresponsive lock screen. FTS521
+  hardware events and backboardd input were present earlier.
+  The switch to normal digitizer mode coincided with thermal
+  teardown, leaving lock-screen interaction unverified.
+- Enabled successful GPU command dumps only for explicit
+  `gpu_log=1` tracing. Fault diagnostics are still available.
+  [Run evidence](power-validation.md#first-staged-eight-core-hardware-run).
+
 ## Untimed eight-core boot and staged thermal trial (2026-12-02)
 
 - Daily RAM Boot now selects all eight CPU cores with native UFS.
