@@ -12,7 +12,7 @@
 | 功能模块 | 状态 | 实测摘要 |
 |---|---|---|
 | 系统启动与桌面 | **PARTIAL** | 历史真机测试曾到达桌面。恢复保守温控后，7 核和 8 核复测均在 SpringBoard 启动阶段提前返回 Android。 |
-| CPU 与动态调频 | **PASS** | 默认 7 核在线，支持 EPSS 调频与温控。独立 RAM Boot 已验证真机 8 核与原生 UFS |
+| CPU 与动态调频 | **PARTIAL** | 日用 RAM 启动默认启用 8 核。真机工程测试已验证 8 核与原生 UFS，无计时的看门狗回退仍待真机验收。 |
 | 显示与刷新率 | **PARTIAL** | 硬件 90 Hz TE、DCS 亮度和灭屏已验证。桌面滑动花屏、撕裂和残影待复测。 |
 | GPU（OpenGL）与调频 | **PASS** | Adreno 650 经 Mesa/Freedreno 硬件渲染 + GMU HFI 运行时调频（305–587 MHz） |
 | Metal | **PARTIAL** | `hakios-metal` 可编译（已修 `metal_apps=1` `backboardd` 豁免）；系统 `MTLDevice` 稳定性待测 |

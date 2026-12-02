@@ -15,7 +15,7 @@ Status legend:
 | Component | Silicon / Device Tree | Priority | Status | Current Notes |
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz), thermal cap and staged startup-cap release |
-| CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | The default keeps CPU0 in UEFI. A protected RAM Boot ran XNU on CPU0 and the seven secondary cores. After XNU returned, CPU1 took over recovery from the APSS watchdog. [Probe](docs/power-validation.md#psci-recovery-core). |
+| CPU0 (8th Core) | Silver core 0 | P0 | 🚧 | The daily RAM launcher selects CPU0 and all seven secondaries. Timed return and native UFS passed on hardware. Matching untimed images pass host checks. Verify watchdog takeover, protected return and sustained desktop use on the phone. |
 | GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
 | GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); system `MTLDevice` stability pending |
 | Display & 90 Hz Refresh | 1080×2340 OLED | P0 | 🚧 | Hardware TE and DCS brightness/blanking verified. Swipe, animation and app switching need visual checks at 60 and 90 Hz after reports of tearing and stale pixels. |

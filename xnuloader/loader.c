@@ -973,6 +973,7 @@ struct kernel_live {
 	uint64_t stop;                  /* ours to write: the host wants the run to end ("oem stop") */
 	uint64_t magic2;                /* "XNULIVE2": the kernel is new enough to have what follows */
 	uint64_t sound;                 /* (a virtual address too) the same for a recording of the sound */
+	uint64_t magic3;                /* "XNULIVE3": supports an untimed APSS watchdog lease */
 };
 
 /*
@@ -1044,6 +1045,8 @@ static uint64_t recording_len;
 /* ... and the recording of the sound ("oem sound"). */
 static const char *sound_data;
 static uint64_t sound_len;
+#define KERNEL_LIVE_MAGIC3      0x334556494c554e58ULL
+#define CPU0_RAM_RECOVERY_S    55u
 #define KERNEL_LIVE_MAGIC2      0x324556494c554e58ULL
 #define KERNEL_LIVE_MAGIC       0x214556494c554e58ULL
 #define OTHER_CPU_NOT_STARTED   1000    /* run_on_other_cpu(): the firmware said yes but the core never arrived */
@@ -3413,6 +3416,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	/* "cpus=N" or "cpumask=M" there too: the kernel may have more cores than the one it starts on */
 	int more_cores = 0, battery_requested = 0, watchdog_requested = 0, ufs_requested = 0;
 	int apss_wdt_boot = 0, cpu0_reset_requested = 0, cpu0_reset_after_return = 0, guard_on_return = 0;
+	int cpu0_ram = 0;
 	uint64_t cpu0_reset_seconds = 0, guard_mpidr = UINT64_MAX;
 	/* "torch=N" (not 0) there too: the phone's flashlight is the kernel's (drivers/camera/hakios.torch.c) */
 	int torch_requested = 0;
@@ -3435,6 +3439,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	block_enabled = 0;
 	static const char reset_after_return[] = "cpu0_reset_after_return=1";
 	static const char start_on_return[] = "cpu0_guard_on_return=1";
+	static const char cpu0_ram_arg[] = "cpu0_ram=1";
 	for (const char *c = pi.cmdline; *c; c++) {
 		if (starts_with(c, "bootcpu=") && (c == pi.cmdline || c[-1] == ' ') && c[8] >= '0' && c[8] <= '7') {
 			kernel_mpidr = (uint64_t)(c[8] - '0') << PLAT->core_shift;
@@ -3446,6 +3451,10 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		    (c[5] == 0 || c[5] == ' ');
 		apss_wdt_boot |= starts_with(c, "apss_wdt_boot=1") && (c == pi.cmdline || c[-1] == ' ') &&
 		    (c[15] == 0 || c[15] == ' ');
+		if ((c == pi.cmdline || c[-1] == ' ') && starts_with(c, cpu0_ram_arg)) {
+			char end = c[sizeof(cpu0_ram_arg) - 1];
+			cpu0_ram |= end == 0 || end == ' ';
+		}
 		if ((c == pi.cmdline || c[-1] == ' ') && starts_with(c, reset_after_return)) {
 			char end = c[sizeof(reset_after_return) - 1];
 			cpu0_reset_after_return |= end == 0 || end == ' ';
@@ -3544,9 +3553,23 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		return 0;
 	}
 
+	if (cpu0_ram) {
+		if (PLAT != &platform_thyme || !from_usb || checkpoint != 0 ||
+		    kernel_budget != 0 || cpu0_reset_requested || cpu0_reset_after_return ||
+		    guard_on_return || !apss_wdt_boot || !battery_requested || !watchdog_requested ||
+		    ufs_requested != 2 || !hc_requested || kernel_live == NULL ||
+		    kern_hi - (uint64_t)(uintptr_t)kernel_live < sizeof(*kernel_live) ||
+		    kernel_live->magic3 != KERNEL_LIVE_MAGIC3) {
+			print("CPU0 RAM boot: requires matching untimed thyme images, native UFS, battery and watchdog\n");
+			return 0;
+		}
+		cpu0_reset_requested = cpu0_reset_after_return = guard_on_return = 1;
+		cpu0_reset_seconds = CPU0_RAM_RECOVERY_S;
+	}
+
 	if (apss_wdt_boot && (kernel_mpidr != this_mpidr || usb_handoff || block_write_requested ||
 	    !has_return_stub || (checkpoint == 0 &&
-	    (!watchdog_requested || kernel_budget == 0 || kernel_budget > 999999)))) {
+	    (!watchdog_requested || (!cpu0_ram && kernel_budget == 0) || kernel_budget > 999999)))) {
 		print("APSS watchdog: requires a timed, read-only CPU0 run with wdt=1 or a checkpoint\n");
 		return 0;
 	}
@@ -3558,7 +3581,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		}
 		if (this_mpidr != 0 || kernel_mpidr != this_mpidr || usb_handoff || block_write_requested ||
 		    !has_return_stub || cpu0_reset_seconds < 2 ||
-		    (checkpoint == 0 && (kernel_budget == 0 || kernel_budget > cpu0_reset_seconds - 2))) {
+		    (checkpoint == 0 && !cpu0_ram && (kernel_budget == 0 || kernel_budget > cpu0_reset_seconds - 2))) {
 			print("CPU0 recovery: requires a read-only CPU0 checkpoint or a timed run with a later reset deadline\n");
 			return 0;
 		}
@@ -3770,7 +3793,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		dt_prop_u32(&w, "hakios-usb-handoff", 1);
 	}
 	if (apss_wdt_boot) {
-		dt_prop_u32(&w, "hakios-apss-wdt-loader", 1);
+		dt_prop_u32(&w, "hakios-apss-wdt-loader", cpu0_ram ? 2 : 1);
 	}
 	/* how the kernel is to ask the firmware for more cores (PSCI) */
 	dt_prop_str(&w, "psci-method", plat->psci_hvc ? "hvc" : "smc");
@@ -4026,7 +4049,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	wdt_set_ms(60000);
 
 	/* --- hand off (UEFI is left resident, see loader_save_ctx) ------------ */
-	uint64_t guard_started = guard_on_return ? READ_SYSREG(CNTVCT_EL0) : 0;
+	uint64_t guard_started = guard_on_return && !cpu0_ram ? READ_SYSREG(CNTVCT_EL0) : 0;
 	if (loader_save_ctx() == 0) {
 		if (guard_mpidr != UINT64_MAX && !guard_on_return) {
 			screen_quiet = screen_quiet_before_run;
@@ -4173,7 +4196,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	}
 	if (guard_on_return) {
 		/* XNU has switched off its secondaries. Take over before disabling APSS. */
-		uint64_t elapsed = seconds_since(guard_started);
+		uint64_t elapsed = cpu0_ram ? 0 : seconds_since(guard_started);
 
 		if (elapsed >= cpu0_reset_seconds || !cpu0_guard_start(guard_mpidr, cpu0_reset_seconds - elapsed)) {
 			print("CPU0 recovery: could not start the post-return guard, resetting\n");
@@ -4185,7 +4208,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 		apss_wdt_stop();
 	}
 	if (guard_mpidr != UINT64_MAX && cpu0_reset_after_return) {
-		/* Keep the original deadline even if EFI USB stops answering. */
+		/* Keep the recovery deadline even if EFI USB stops answering. */
 		cpu0_guard_waiting_reset = 1;
 		print("CPU0 recovery: core %x remains armed through USB return\n", guard_mpidr);
 	} else if (guard_mpidr != UINT64_MAX) {

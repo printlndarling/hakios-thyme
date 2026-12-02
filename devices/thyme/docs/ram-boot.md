@@ -7,7 +7,14 @@ and sends the loader and system images to RAM. Restarting the phone returns
 to Android. The daily RAM kernel uses the existing low-battery, thermal, and
 watchdog settings from [ram.args](../ram.args). The daily launcher omits
 test return timers. On development hosts, use `XL_SECS=0` with the same
-RAM arguments to omit the timer in `xl`.
+RAM arguments to omit the timer in `xl`. The daily launcher selects
+CPU0, all eight cores and native UFS, and checks that the loader and
+kernel both support the untimed watchdog mode. Its watchdog monitors
+progress while XNU runs. The 55-second reset fallback begins only
+after XNU returns to EFI. The timed engineering tools can still use
+the seven-core watcher or the explicit `SOAK_CPU_PROFILE=eight-core`
+profile. Rebuild both the kernel and the USB boot image before using
+the new daily profile.
 
 ## Where the images go
 

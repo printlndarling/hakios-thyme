@@ -96,7 +96,7 @@ def local_bundle(directory):
     return files
 
 
-def check_loader(path, *, eight_cores=False):
+def check_loader(path, *, eight_cores=False, untimed_cpu0=False):
     """Require a thyme USB loader that keeps diagnostics in RAM."""
     failure = "Rebuild xnu-usb.img with the current devices/thyme/build-loader.sh for RAM-only logs"
     with path.open("rb") as source:
@@ -134,6 +134,8 @@ def check_loader(path, *, eight_cores=False):
                     and loader.startswith(b"MZ") and RAM_LOG_POLICY in loader):
                 if eight_cores and b"cpu0_guard_on_return=1\0" not in loader:
                     raise ValueError("Eight-core soak needs a thyme RAM loader with post-return recovery")
+                if untimed_cpu0 and b"cpu0_ram=1\0" not in loader:
+                    raise ValueError("Rebuild xnu-usb.img for untimed eight-core RAM boot")
                 return
             break
         data_end = at + length
@@ -249,9 +251,13 @@ def check_app_metal(root_image):
 
 
 def build_payload(files, payload, metal_apps=False):
-    args = " ".join((ROOT / "devices/thyme/ram.args").read_text().split())
+    if b"XNULIVE3" not in files["hakios-kernel"].read_bytes():
+        raise ValueError("Rebuild hakios-kernel for untimed eight-core RAM boot")
+    base_args = (ROOT / "devices/thyme/ram.args").read_text().split()
+    args = " ".join(arg for arg in base_args if not arg.startswith(("bootcpu=", "cpus=")))
     cmdline = (f"epoch={int(time.time())} sb_delay=8 debug=0x8 rd=md0 "
-               f"{args} pcie2_test=1 pcie2_bhi=2 ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=0")
+               f"{args} bootcpu=0 cpus=8 small_cores_after=0 cpu0_ram=1 apss_wdt_boot=1 "
+               "pcie2_test=1 pcie2_bhi=2 ufs=2 ufs_native=1 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=0")
     if metal_apps:
         check_app_metal(files["root.apfs"])
         cmdline += " metal=1 metal_apps=2"
@@ -332,7 +338,7 @@ def main():
             check_app_metal(args.check_metal_apps)
             return
         files = bundle_from_url(url) if url else local_bundle(args.bundle_dir)
-        check_loader(files["xnu-usb.img"])
+        check_loader(files["xnu-usb.img"], untimed_cpu0=True)
         with tempfile.TemporaryDirectory() as folder:
             payload = Path(folder) / "run-payload.bin"
             build_payload(files, payload, metal_apps=args.metal_apps)

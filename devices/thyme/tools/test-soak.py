@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -670,6 +671,36 @@ esac
                 result = self.soak(TEST_LOG=log)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("does not show a clean timed return", result.stderr)
+
+    def test_daily_ram_boot_requires_untimed_eight_core_images(self):
+        loader = self.root / "xnu-usb.img"
+        loader.write_bytes(boot_image(b"MZ" + LOG_POLICY + b"cpu0_guard_on_return=1\0"))
+        for name in ("root.apfs", "system.apfs", "hakios-kernel"):
+            (self.root / name).write_bytes(b"image")
+        build = self.root / "xnuloader"
+        build.mkdir()
+        (build / "mkpayload.py").write_text(
+            "from pathlib import Path\nimport sys\n"
+            "Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(b'payload')\n"
+            "Path('boot-cmdline').write_text(sys.argv[sys.argv.index('--cmdline') + 1])\n"
+        )
+        args = [sys.executable, str(self.root / "devices/thyme/ram-boot.py"),
+                "--check", "--bundle-dir", str(self.root)]
+        result = subprocess.run(args, cwd=self.root, text=True, capture_output=True)
+        self.assertIn("Rebuild xnu-usb.img", result.stderr)
+        loader.write_bytes(boot_image(b"MZ" + LOG_POLICY + b"cpu0_ram=1\0"))
+        result = subprocess.run(args, cwd=self.root, text=True, capture_output=True)
+        self.assertIn("Rebuild hakios-kernel", result.stderr)
+        (self.root / "hakios-kernel").write_bytes(b"XNULIVE3")
+        result = subprocess.run(args, cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tokens = (self.root / "boot-cmdline").read_text().split()
+        self.assertEqual([arg for arg in tokens if arg.startswith("cpus=")], ["cpus=8"])
+        self.assertEqual([arg for arg in tokens if arg.startswith("bootcpu=")], ["bootcpu=0"])
+        self.assertTrue({"cpu0_ram=1", "apss_wdt_boot=1", "ufs_native=1",
+                         "thermal_stop=60", "thermal_battery_stop=40",
+                         "thermal_rise_stop=1", "wdt=1"} <= set(tokens))
+        self.assertFalse(any(arg.startswith(("loader_return_after=", "cpu0_reset_after=")) for arg in tokens))
 
     def test_loader_policy_checked_before_usb(self):
         for contents in (boot_image(b"MZlegacy"), boot_image(b"MZlegacy", LOG_POLICY), b"ANDROID!"):
