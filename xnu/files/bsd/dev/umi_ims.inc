@@ -669,14 +669,15 @@ static bool ims_switch_present(const char *path)
  * never answers with a sample up to a second old (v29i: 0x28 refused at client allocation). */
 static void ims_sample_switch(void)
 {
-    const bool enabled = ims_switch_present("/var/db/hakios-voice/ims-on");
+    const bool file_on = ims_switch_present("/var/db/hakios-voice/ims-on");
     const bool modem = ims_switch_present("/var/db/hakios-voice/modem-ims");
+    const bool enabled = file_on || (ims_boot_on && !modem);
     IOLockLock(bb_lock);
     ims_switch_wanted = enabled;
     /* One registration owner. ims-on keeps the AP stack, so route B's modem IMS stays off; the
      * line is emitted on the transition only, never every sample. */
     modem_ims_wanted = !enabled && modem;
-    if (enabled && modem) {
+    if (file_on && modem) {
         if (!ims_modem_ignored_logged) {
             ims_modem_ignored_logged = true;
             IMS_LOG("modem-ims ignored: ims-on present\n");

@@ -29,7 +29,7 @@ Status legend:
 | Camera Flash / Torch | `PM8150L` WLED | P1 | ✅ | Torch & shutter flash (`torch=3`) |
 | Camera OIS | `qcom,ois@1` (`umi_ois` @ CCI `0x1c`) | P1 | 🚧 | CCI `0x1c` HW readback verified (`ok=1`, `0xf0`); active servo control pending |
 | Aux Cameras (Ultra-wide / Macro / Depth) | `OV13B10` / `GC02M1` | P2 | 🚧 | Stock UMI module tables can be parsed. The real UMI capture backend and Camera expose rear main and front only. |
-| Cellular Modem (4G / VoLTE) | External `SDX55M` (`PCIe2 / MHI / pcie2_mhi=2`) | P0 | ✅ | `AppleBaseband` + `CommCenter`, 4G LTE dual-stack + VoLTE (`10099`) |
+| Cellular Modem (4G / VoLTE) | External `SDX55M` (`PCIe2 / MHI / pcie2_mhi=2`) | P0 | ✅ | `AppleBaseband` + `CommCenter`, default AP IMS/VoLTE (`umi_vops=1 umi_rtpok=1 umi_ims=1`), 4G LTE `pdp_ip0` dual-stack data + live two-way VoLTE (`10099`, `soak.IixSS7WC`, `soak.t8GiI2cQ`) |
 | 5G NR (SA/NSA) & Dual-SIM | `SDX55M` | P1 | 🚧 | HakiOS UIM and CommCenter report two READY SIMs with separate GW indices. The 165 s repeat reached registered and PS attached on both bound NAS clients, with both replies reporting NR. Android reported NR SA and LTE. Verify independent line service and 5G operation. |
 | GPS / everyday location | `SDX55M QMI LOC` + `umi_gnssd` | P0 | ✅ | Operator-confirmed position and map refresh on thyme. Indoor QMI satellite reports verified. Outdoor satellite-only acquisition is tracked separately. |
 | Wi-Fi | `QCA6390` (`PCIe0 / ath11k`) | P0 | ✅ | 2.4/5 GHz WPA2, DHCP/TLS, `CN` locale, 65 s lock/wake, auto-rejoin |

@@ -9776,3 +9776,31 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - Passed `xnu/export.sh`, `test-soak.py` (44/44 OK), and `test-thermal-rise.c`;
   closed P0 staged power track in `CHECKLIST.md` with non-blocking floor items
   recorded for unified follow-up.
+
+### Default IMS/VoPS/IMSRTP activation & live cellular/VoLTE `10099` verification
+
+- Added `umi_ims=1` (`devices/thyme/drivers/modem/hakios.thyme_baseband.cpp`,
+  `xnu/files/bsd/dev/umi_ims.inc`) and enabled `umi_vops=1 umi_rtpok=1 umi_ims=1`
+  by default in `devices/thyme/ram.args` so daily boots activate the AP IMS/SIP
+  stack and `IMSRTP` (`0x28`) without requiring a manual
+  `/var/db/hakios-voice/ims-on` file (preserving `/var/db/hakios-voice/modem-ims`
+  override).
+- **Daily 8-core soak (`logs/soak.IixSS7WC`, 150 s, kernel `598fd28c514b`,
+  `var_store=1`, no `ims-on` file)**: `ims: switch on`, `umi_vops: forcing LTE VoPS
+  supported` (`vops flips 8`), `THYME BB: UIM inventory: 2 reported slots, 1 cards
+  present, 1 ready SIMs, primary GW index 0x0`, `pdp_ip0` (`families 3 tx 53 rx 36`)
+  and `pdp_ip1` (`families 3 tx 34 rx 25`) stayed up with zero `reason 1008`
+  disconnect loops, `ims: UIM authenticate rx type 2 result 0`, `slowed 0 times`,
+  tail 60 s avg `42.37 °C` (`+10.77 °C` over `31.6 °C` battery), clean Android return.
+- **Cellular data + live `10099` VoLTE call (`logs/soak.t8GiI2cQ`, 150 s, temporary
+  `out/thyme-boot/root-cellverify.apfs`, Wi-Fi `net_test power 0`)**: `en0` held no IP,
+  `pdp_ip0` (`10.17.86.235` + IPv6) transferred `tx 12283 rx 11868` packets with
+  live HTTPS connections (`amsengagementd`/`akd` over `pdp_ip0`, RTT `45–122 ms`),
+  and `volte_probe dial 10099 20` held an active VoLTE call (`status=1 dur=19.3
+  disc=0`) with `volte_rtp` streaming two-way audio (`rx=889/889 bad=0 peak=29544`,
+  `tx=880 err=0 mic_reads=880 mic_peak=13649`). Transient `73.6 °C` (`slowed 10 times`
+  at `t=115–124 s`) coincided with one-shot `hk-pkgsetup.sh` (`uicache -a`) on the
+  fresh test image and cooled to `47.5–49.4 °C` once `pkgsetup` exited; clean
+  Android return verified. During the call, `mic: second 1..3` measured
+  `-14.1` to `-12.5 dBFS` (`rms 6734–7839`, `peak 27940–29754`), confirming the
+  Track 2 microphone static noise floor for follow-up.

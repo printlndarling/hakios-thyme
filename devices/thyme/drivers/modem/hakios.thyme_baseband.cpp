@@ -470,6 +470,7 @@ static void imsrtp_dev_init(void)
   }
 }
 
+static bool ims_boot_on;
 #include "../../bsd/dev/umi_ims.inc"
 
 // ------------------------------------------------- LTE VoPS override (boot argument umi_vops=1)
@@ -1967,6 +1968,9 @@ extern "C" void umi_bb_publish(void)
   bb_vops_on = PE_parse_boot_argn("umi_vops", &vops, sizeof vops) && vops == 1;
   int rtpok = 0;   /* umi_rtpok=1: IMSRTP 0x28 session lifecycle answered success (umi_ims.inc) */
   ims_rtpok_on = PE_parse_boot_argn("umi_rtpok", &rtpok, sizeof rtpok) && rtpok == 1;
+  int ims_arg = 0; /* umi_ims=1: enable AP IMS stack unless /var/db/hakios-voice/modem-ims overrides */
+  ims_boot_on = PE_parse_boot_argn("umi_ims", &ims_arg, sizeof ims_arg) && ims_arg == 1;
+  ims_switch_wanted = ims_boot_on;
   cbq_init(&bb_qmux);
   cbc_init(&bb_control);
   cbs_init(&bb_sahara, bb_sahara_images, sizeof bb_sahara_images / sizeof bb_sahara_images[0], 0x10000);
