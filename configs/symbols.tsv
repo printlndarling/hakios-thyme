@@ -213,6 +213,7 @@ HAPTIC_F0_TRACE	arg	haptic_f0_trace	Haptics and torch	k	hakios.thyme_haptic.c	pr
 HAPTIC_GAIN	arg	haptic_gain	Haptics and torch	k	hakios.thyme_haptic.c	diagnostic AW8697 waveform gain, capped at 0x40
 HDB_SCREEN	arg	hdb_screen	GPU and display	k	MiniIOMobileFramebuffer.cpp	expose a root-only snapshot of the composited frame
 HDB_USB_LOG	arg	hdb_usb_log	CPU, memory and boot	k	(patch)	
+INIT_SMOKE	arg	init_smoke	User space	u	init.c	omit the synthetic tests before launchd starts
 M2V_UTRACE	arg	m2v_utrace	User space	u	HakiosMetalCA.m	Turnip's GPU trace of every render pass (u_trace) into a file, printed during the run
 MACHINE_NAME	arg	machine_name	CPU, memory and boot	k	GenericARMPE.cpp	
 MDM_DUMP	arg	mdm_dump	Storage and APFS	k	hakios.ufs.c	

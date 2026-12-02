@@ -1070,6 +1070,25 @@ The graphics tail fix was packaged and its untimed payload
 passed the offline size and loader checks. The timed run
 above used the previous graphics library.
 
+### Remove synthetic work from a startup comparison
+
+Process 1 normally walks the companion and devfs, creates and
+removes 300 files, touches each page of a 64 MiB anonymous
+mapping, starts test children, and sleeps for 200 ms to check
+its wall clock. These bring-up checks precede launchd. The
+optional `init_smoke=0` argument skips those checks while still
+mounting the writable data volume, restoring data, loading the
+injection configuration and handing off to launchd.
+
+A QEMU comparison used the same kernel, companion and generation
+2 data archive on both boots. The default completed 38 checks.
+The opt-in boot logged five setup checks and reached launchd as
+well. Its pre-handoff snapshot was about 0.34 s earlier in guest
+time and the capture through launchd was about 61 kB shorter.
+This was one pair. The result measures avoided diagnostic work
+and console volume, with the effects on device power and startup
+timing still to measure. The default retains the smoke tests.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

@@ -1723,13 +1723,20 @@ main(int argc, char **argv, char **envp)
 	show_system();
 	mount_writable();
 	restore_var();
-	test_files();
-	test_writable();
-	test_memory();
-	test_processes();
-	test_dynamic();
-	test_devices();
-	test_time();
+
+	/* init_smoke=0: omit the synthetic tests before launchd starts. */
+	const char *smoke = boot_arg("init_smoke");
+	if (smoke == NULL || strcmp(smoke, "0") != 0) {
+		test_files();
+		test_writable();
+		test_memory();
+		test_processes();
+		test_dynamic();
+		test_devices();
+		test_time();
+	} else {
+		printf("init: startup smoke tests skipped\n");
+	}
 
 	printf("\n=== %d checks, %d failed ===\n", checks, failures);
 	/* daemons that do not run as root get the console as their standard error too */

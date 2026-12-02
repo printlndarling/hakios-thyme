@@ -226,6 +226,7 @@ haptic_gain	k
 hdb_screen	k
 hdb_usb_log	k
 hv_wdt_pet	k
+init_smoke	u
 loader_return_after	kl
 m2v_utrace	u
 machine_name	k

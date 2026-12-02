@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## Optional startup without synthetic PID 1 checks (2026-12-03)
+
+- `init_smoke=0` skips smoke tests that run before launchd, including
+  the 64 MiB paging exercise and temporary file workload. The
+  QEMU pair restored the same archive and reached launchd with
+  either profile. Default behavior still runs all checks.
+  [Comparison](power-validation.md#remove-synthetic-work-from-a-startup-comparison).
+
 ## Memory advice attribution in the startup profile (2026-12-03)
 
 - Added opt-in `madvise` counts and elapsed handler time grouped by
