@@ -99,6 +99,7 @@ struct thermal_gov {
 	int cap[THERMAL_DOMAINS];               /* the row each group may run at now */
 	int cool[THERMAL_DOMAINS];              /* ticks in a row it has been cool enough to speed up */
 	int level;                              /* THERMAL_NOMINAL..THERMAL_SLEEPING */
+	int rise_stage, rise_zone;              /* optional fast-rise cooling request */
 	int hottest;                            /* the zone furthest past (or nearest to) its limit; -1 none */
 	int16_t hottest_temp;
 	int hot_ticks;                          /* ticks in a row past a critical limit */
@@ -198,6 +199,15 @@ thermal_gov_step(struct thermal_gov *g, const int16_t *tenths, int battery)
 			}
 		} else {
 			g->cool[d] = 0;                 /* between the two: hold where it is */
+		}
+		if (g->rise_stage != 0) {
+			int domain = hakios_thermal_zones[g->rise_zone].domain;
+			int limit = g->rise_stage == 1 ? g->top[d] * 2 / 3 : g->top[d] / 2;
+
+			if ((domain < 0 || d == domain) && g->cap[d] > limit) {
+				g->cap[d] = limit;
+				g->cool[d] = 0;
+			}
 		}
 		if (battery >= THERMAL_BATTERY_DANGER) {
 			g->cap[d] = 0;
@@ -318,6 +328,65 @@ thermal_rise_step(struct thermal_rise_guard *g, const int16_t temperatures[THERM
 	g->previous_ms = now_ms;
 	g->have_previous = true;
 	return zone;
+}
+
+/* Experimental passive response. Temperatures are raw TSENS tenths of a
+ * degree; these are project limits, independent of hardware critical trips. */
+#define THERMAL_MANAGED_STOP_C   60u
+#define THERMAL_MANAGED_HOT      600
+#define THERMAL_MANAGED_HARD     700
+#define THERMAL_MANAGED_HOT_MS   4000
+#define THERMAL_MANAGED_RISE_MS  2000
+#define THERMAL_MANAGED_HOLD_MS  2000
+
+enum thermal_managed_exit {
+	THERMAL_MANAGED_CONTINUE,
+	THERMAL_MANAGED_HOT_EXIT,
+	THERMAL_MANAGED_HARD_EXIT,
+	THERMAL_MANAGED_RISE_EXIT,
+};
+
+struct thermal_rise_response {
+	bool rising, hot;
+	uint64_t first_rise_ms, last_rise_ms, hot_since_ms;
+	int rise_zone, stage, zone;
+};
+
+static inline enum thermal_managed_exit
+thermal_rise_response_step(struct thermal_rise_response *r, uint64_t now_ms, int rising_zone,
+    int hottest_zone, int hottest_temp)
+{
+	if (rising_zone >= 0) {
+		if (!r->rising || now_ms - r->last_rise_ms > THERMAL_RISE_MAX_WINDOW_MS) {
+			r->first_rise_ms = now_ms;
+		}
+		r->rising = true;
+		r->last_rise_ms = now_ms;
+		r->rise_zone = rising_zone;
+	} else if (r->rising && now_ms - r->last_rise_ms >= THERMAL_MANAGED_HOLD_MS) {
+		r->rising = false;
+	}
+	if (hottest_temp >= THERMAL_MANAGED_HOT) {
+		if (!r->hot || now_ms < r->hot_since_ms) {
+			r->hot_since_ms = now_ms;
+		}
+		r->hot = true;
+	} else {
+		r->hot = false;
+	}
+
+	r->zone = r->hot ? hottest_zone : r->rising ? r->rise_zone : -1;
+	r->stage = r->hot ? 2 : r->rising ? 1 : 0;
+	if (hottest_temp >= THERMAL_MANAGED_HARD) {
+		return THERMAL_MANAGED_HARD_EXIT;
+	}
+	if (r->hot && now_ms - r->hot_since_ms >= THERMAL_MANAGED_HOT_MS) {
+		return THERMAL_MANAGED_HOT_EXIT;
+	}
+	if (rising_zone >= 0 && now_ms - r->first_rise_ms >= THERMAL_MANAGED_RISE_MS) {
+		return THERMAL_MANAGED_RISE_EXIT;
+	}
+	return THERMAL_MANAGED_CONTINUE;
 }
 
 static inline const char *

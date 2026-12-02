@@ -93,6 +93,63 @@ test_absolute_temperature_uses_raw_maximum(void)
     assert(governor.hottest == 0 && governor.hottest_temp == 610);
 }
 
+static void
+test_managed_transient_and_recovery(void)
+{
+    struct thermal_rise_response response = { 0 };
+    struct thermal_gov governor;
+    int16_t temperatures[THERMAL_ZONES];
+    const int top[THERMAL_DOMAINS] = { 18, 18, 18 };
+    init_temperatures(temperatures);
+    thermal_gov_init(&governor, top);
+
+    assert(thermal_rise_response_step(&response, 1000, 12, 12, 580) == THERMAL_MANAGED_CONTINUE);
+    assert(response.stage == 1 && response.zone == 12);
+    governor.rise_stage = response.stage;
+    governor.rise_zone = response.zone;
+    temperatures[12] = 580;
+    assert(thermal_gov_step(&governor, temperatures, 280) & THERMAL_CAPS_CHANGED);
+    assert(governor.cap[0] == 18 && governor.cap[1] == 12 && governor.cap[2] == 18);
+
+    assert(thermal_rise_response_step(&response, 1500, -1, 12, 618) == THERMAL_MANAGED_CONTINUE);
+    assert(response.stage == 2);
+    governor.rise_stage = response.stage;
+    temperatures[12] = 618;
+    assert(thermal_gov_step(&governor, temperatures, 280) & THERMAL_CAPS_CHANGED);
+    assert(governor.cap[1] == 9);
+    assert(thermal_rise_response_step(&response, 2500, -1, 12, 596) == THERMAL_MANAGED_CONTINUE);
+    assert(thermal_rise_response_step(&response, 3000, -1, 12, 575) == THERMAL_MANAGED_CONTINUE);
+    assert(response.stage == 0);
+
+    governor.rise_stage = response.stage;
+    temperatures[12] = 575;
+    for (int n = 0; n < THERMAL_COOL_TICKS * 9; n++) {
+        (void)thermal_gov_step(&governor, temperatures, 280);
+    }
+    assert(governor.cap[1] == governor.top[1]);
+}
+
+static void
+test_managed_unsafe_trajectories(void)
+{
+    struct thermal_rise_response response = { 0 };
+
+    assert(thermal_rise_response_step(&response, 1000, -1, 12, 605) == THERMAL_MANAGED_CONTINUE);
+    assert(thermal_rise_response_step(&response, 4999, -1, 12, 600) == THERMAL_MANAGED_CONTINUE);
+    assert(thermal_rise_response_step(&response, 5000, -1, 12, 600) == THERMAL_MANAGED_HOT_EXIT);
+    assert(thermal_rise_response_step(&response, 5001, -1, 12, 700) == THERMAL_MANAGED_HARD_EXIT);
+
+    response = (struct thermal_rise_response){ 0 };
+    assert(thermal_rise_response_step(&response, 1000, 12, 12, 550) == THERMAL_MANAGED_CONTINUE);
+    assert(thermal_rise_response_step(&response, 2000, 12, 12, 580) == THERMAL_MANAGED_CONTINUE);
+    assert(thermal_rise_response_step(&response, 3000, 12, 12, 610) == THERMAL_MANAGED_RISE_EXIT);
+
+    response = (struct thermal_rise_response){ 0 };
+    assert(thermal_rise_response_step(&response, 1000, 12, 12, 550) == THERMAL_MANAGED_CONTINUE);
+    assert(thermal_rise_response_step(&response, 2200, 12, 12, 580) == THERMAL_MANAGED_CONTINUE);
+    assert(thermal_rise_response_step(&response, 3000, 12, 12, 604) == THERMAL_MANAGED_CONTINUE);
+}
+
 int
 main(void)
 {
@@ -100,5 +157,7 @@ main(void)
     test_short_peak_and_cool_trend();
     test_sensor_and_time_gaps();
     test_absolute_temperature_uses_raw_maximum();
+    test_managed_transient_and_recovery();
+    test_managed_unsafe_trajectories();
     return 0;
 }

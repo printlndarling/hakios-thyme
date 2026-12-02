@@ -800,6 +800,100 @@ Native output
 SHA-256
 `32ea3846a2e5a824f3ec551c98c063600df0bc0bb506470db79ce3afd3514fb5`.
 
+## Stock cooling policy and staged HakiOS response
+
+### Stock policy measured on this Mi 10S
+
+The archived cold boot peaked at 78.3 °C on `cpu-1-7-usr` at
+34.76 s. At the same sample `cpu-1-5-usr` was 74.4 °C. CPU/GPU
+maximum fell to 36.2 °C by 111.16 s, with the battery in the
+28.7–29.5 °C range during the trace. These are chip measurements
+and a battery measurement. They do not measure case temperature
+or establish a safe HakiOS limit.
+
+After Android returned to idle, a read-only sysfs audit on the
+same phone found these enabled cooling policies.
+
+| Stock zone | Governor | Relevant trip and cooling device |
+|---|---|---|
+| `cpu-1-5-step` and `cpu-1-7-step` | `step_wise` | 75 °C passive cooling through `cpufreq-hw-7`. `cpu-1-5-step` separately binds 110 °C to `cpu-isolate5`. |
+| `cpu-1-5-usr` and `cpu-1-7-usr` | `user_space` | Separate notification zones with 115 and 125 °C entries. These are not HakiOS safety limits. |
+| `gpuss-max-step` | `step_wise` | 95 °C passive trip bound to `thermal-devfreq-0`. |
+
+The three CPU policies use Qualcomm hardware DVFS and `schedutil`.
+Observed settled maximums were 1.805, 2.419 and 3.187 GHz for
+CPU 0–3, 4–6 and 7 respectively. MIUI runs `mi_thermald` and
+the QTI Thermal HAL. The vendor policy files were opaque in this
+audit. Which cooling devices were active during the archived
+78.3 °C peak was not captured. Evidence for the read-only audit
+is under `out/thyme-boot/stock-thermal-policy/android-sysfs.txt`.
+[Linux step-wise governor](https://raw.githubusercontent.com/torvalds/linux/master/drivers/thermal/gov_step_wise.c)
+and [Linux CPUFreq and schedutil](https://docs.kernel.org/admin-guide/pm/cpufreq.html#schedutil).
+
+Android also separates cooling and severity reporting from
+workload management. The Thermal HAL reports severity to
+framework clients, while init service triggers and task profiles
+control when work starts and which resources it competes for.
+For HakiOS, this supports separating required SpringBoard
+dependencies from optional HakiOS-owned jobs and measuring both
+before changing job ordering.
+[Android thermal mitigation](https://source.android.com/docs/core/power/thermal-mitigation),
+[Android init](https://android.googlesource.com/platform/system/core/+/refs/heads/main/init/README.md)
+and [Android task profiles](https://source.android.com/docs/core/perf/cgroups).
+
+The bundled thyme device tree identifies TSENS TM bases
+`0x0c263000` and `0x0c265000`. HakiOS uses the documented
+v2 status offset, validity bit and signed deci-Celsius value.
+A settled Android sample read 30.7 °C from `cpu-1-5-usr`. This
+is a reference for the named sensor, not calibration evidence
+for HakiOS at the time of the trip.
+[Linux TSENS v2 registers](https://raw.githubusercontent.com/torvalds/linux/master/drivers/thermal/qcom/tsens-v2.c).
+
+### Proposed managed mode and workload controls
+
+The strict profile skips directly from a 55 °C slope qualification
+to orderly exit, often before the regular thermal governor gets
+a chance to lower clocks. The 60 °C stop then uses eight samples.
+The new **opt-in** `SOAK_THERMAL_RISE=staged` profile retains the
+same rise detector and adds a passive response before shutdown.
+
+| Condition in the staged trial | Action |
+|---|---|
+| A sensor qualifies for rapid rise at or above 55 °C | Apply a temporary cooling cap to its CPU cluster. Shared or non-CPU zones request cooling of all CPU clusters. |
+| Any valid hotspot reaches 60 °C | Strengthen cooling. An excursion may settle. If the sample stays at or above 60 °C for 4 s, exit. |
+| Rapid rise continues across 2 s of qualifying windows after mitigation | Exit early. |
+| Any valid hotspot reaches 70 °C | Exit immediately through the independent chip ceiling. |
+| Battery reaches 40 °C, or the active battery reading is missing | Preserve the battery return. Without a battery reading, use strict chip and rise conditions. |
+| The trend ends and the chip cools below 60 °C | Release the temporary response after the rise hold. Restore normal DVFS with the governor's gradual cap release. |
+
+This is a bounded engineering trial below the measured stock CPU
+passive trip. Eight samples in the archived Android boot were at
+or above the trial's 70 °C ceiling. The HakiOS candidate is a
+conservative test of earlier cooling, and does not attempt to
+reproduce the Android temperature curve. It keeps the existing
+emergency cutoff, charge
+protection and watchdog. It requires an active DVFS cooling driver
+and the standard development chip and battery limits. Compare
+strict and staged with the same eight-core setup, companion,
+display mode and starting temperature. Record the mitigation
+stage, TSENS windows, per-task CPU, whether the desktop presents a
+frame, and whether the chip naturally cools. Keep staged opt-in
+until those observations are available. No new device reboot
+was performed for the offline change.
+
+Archived cold-data startup profiling attributes about 65% of
+sampled task CPU to `lsd` and `containermanagerd` (18.96 and
+10.48 core-s out of 45.24 core-s). Restored state greatly reduced
+both services in the earlier controlled comparison. The two
+recent guarded runs still exited with the archive restored.
+The seven-core trace shows backboardd display setup before
+the trip, with no completed frame or package-setup run observed.
+Timing alone is insufficient to attribute that remaining burst.
+Retain the existing authenticated task profiler and capture
+the before-desktop interval to separate SpringBoard, backboardd,
+LaunchServices, drivers and optional app setup. Avoid adding a
+new blanket startup frequency ceiling.
+
 ## Development thermal protection
 
 The historical daily RAM profile requested a 95 °C on-chip return

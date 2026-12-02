@@ -54,6 +54,7 @@ class SoakTest(unittest.TestCase):
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
             SOAK_RADIO_PROFILE="daily", TEST_WLAN="1", TEST_BLUETOOTH="1",
             SOAK_TOUCH_TRACE="1", TEST_TOUCH_TRACE="1", SOAK_FB_HZ="", TEST_FB_HZ="90",
+            SOAK_THERMAL_RISE="strict", TEST_THERMAL_RISE="1",
             SOAK_TURNSTILE_BATCH="0", TEST_TURNSTILE_BATCH="0",
             SOAK_ADSP_DELAY_S="0", TEST_ADSP_DELAY_S="0",
             SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
@@ -87,7 +88,7 @@ case "$1" in
     ramdisk) touch uploaded ;;
     run)
         [ "$XL_REBOOT_AFTER:$XL_DETACH:$XL_ADB_SERIAL" = '1:0:TEST' ] || exit 1
-        for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-60}" thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
+        for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-60}" thermal_battery_stop=40 "thermal_rise_stop=$TEST_THERMAL_RISE" battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
         set -- $(printf '%s\n' "$XL_CMDLINE" | tr ' ' '\n' | grep '^fb_hz=')
@@ -544,6 +545,20 @@ esac
                 result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
                                    SOAK_THERMAL_STOP_C="55", SOAK_POWER_TRACE="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_staged_thermal_profile_is_opt_in(self):
+        for args in ({"SOAK_THERMAL_RISE": "off"}, {"SOAK_THERMAL_RISE": "staged", "SOAK_THERMAL_STOP_C": "55"}):
+            result = self.soak(**args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.root / "uploaded").exists())
+        kernel = self.root / "hakios-kernel"
+        kernel.write_bytes(b"legacy kernel")
+        result = self.soak(SOAK_THERMAL_RISE="staged", TEST_THERMAL_RISE="2")
+        self.assertIn("rebuild the kernel", result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
+        kernel.write_bytes(b"thermal: staged chip limit:")
+        result = self.soak(SOAK_THERMAL_RISE="staged", TEST_THERMAL_RISE="2")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_refresh_rate_is_explicit_and_validated(self):
         invalid = self.soak(SOAK_FB_HZ="120")

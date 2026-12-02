@@ -79,6 +79,7 @@ static uint32_t thermal_stop_celsius = 105;
 static uint32_t thermal_battery_stop_celsius;
 static uint32_t thermal_rise_stop;
 static struct thermal_rise_guard rise_guard;
+static struct thermal_rise_response rise_response;
 static unsigned thermal_stop_strikes;
 static bool thermal_stopping;
 static uint64_t thermal_exit_started_ns;
@@ -768,12 +769,34 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		char a[16];
 
 		battery = battery <= -273 ? -2730 : battery * 10;
+		const bool staged = thermal_rise_stop == 2 && battery != -2730;
+		int hottest_zone = -1, hottest_temp = THERMAL_INVALID;
 		for (int z = 0; z < THERMAL_ZONES; z++) {
 			readings[z] = read_sensor(hakios_thermal_zones[z].block, hakios_thermal_zones[z].sensor);
+			if (staged && readings[z] > hottest_temp) {
+				hottest_zone = z;
+				hottest_temp = readings[z];
+			}
 		}
 		int rising_zone = -1;
-		if (thermal_rise_stop == 1 && !thermal_stopping) {
-			rising_zone = thermal_rise_step(&rise_guard, readings, thermal_now_ns() / NSEC_PER_MSEC);
+		enum thermal_managed_exit reason = THERMAL_MANAGED_CONTINUE;
+		if (thermal_rise_stop != 0 && !thermal_stopping) {
+			uint64_t now_ms = thermal_now_ns() / NSEC_PER_MSEC;
+
+			rising_zone = thermal_rise_step(&rise_guard, readings, now_ms);
+			if (staged) {
+				reason = thermal_rise_response_step(&rise_response, now_ms, rising_zone, hottest_zone, hottest_temp);
+				if (gov.rise_stage != rise_response.stage) {
+					tell("thermal-rise: cooling stage=%d zone=%s hottest_deci_C=%d\n",
+					    rise_response.stage, rise_response.zone >= 0 ?
+					    hakios_thermal_zones[rise_response.zone].name : "-", hottest_temp);
+				}
+				gov.rise_stage = rise_response.stage;
+				gov.rise_zone = rise_response.zone;
+			} else if (gov.rise_stage != 0) {
+				rise_response = (struct thermal_rise_response){ 0 };
+				gov.rise_stage = 0;
+			}
 		}
 		flags = thermal_gov_step(&gov, readings, battery);
 		if (flags & THERMAL_EMERGENCY) {
@@ -832,7 +855,10 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		} else {
 			thermal_stop_strikes = 0;
 		}
-		if (battery_hot || rising_zone >= 0 || thermal_stop_strikes >= THERMAL_STOP_TICKS) {
+		const bool rise_exit = staged ? reason == THERMAL_MANAGED_RISE_EXIT : rising_zone >= 0;
+		const bool chip_exit = staged ? reason != THERMAL_MANAGED_CONTINUE :
+		    thermal_stop_strikes >= THERMAL_STOP_TICKS;
+		if (battery_hot || rise_exit || chip_exit) {
 			thermal_stopping = true;
 			thermal_exit_started_ns = thermal_now_ns();
 			if (thermal_caps_on) {
@@ -843,13 +869,17 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			if (battery_hot) {
 				tell("\n--- thermal: battery reads %s C, at or above thermal_battery_stop=%u: back to the loader ---\n",
 				    tenths_text(battery, a, sizeof(a)), thermal_battery_stop_celsius);
-			} else if (rising_zone >= 0) {
+			} else if (rise_exit) {
 				tell("\n--- thermal: %s reads %s C during sustained rise: back to the loader ---\n",
 				    hakios_thermal_zones[rising_zone].name, tenths_text(readings[rising_zone], a, sizeof(a)));
 				const struct thermal_rise_observation *trip = &rise_guard.trip;
 				tell("thermal-rise: zone=%s samples_deci_C=%d,%d,%d windows_ms=%u,%u\n",
 				    hakios_thermal_zones[rising_zone].name, trip->earlier, trip->previous,
 				    readings[rising_zone], trip->earlier_window_ms, trip->latest_window_ms);
+			} else if (staged) {
+				tell("\n--- thermal: %s reads %s C, %s: back to the loader ---\n",
+				    hakios_thermal_zones[gov.hottest].name, tenths_text(gov.hottest_temp, a, sizeof(a)),
+				    reason == THERMAL_MANAGED_HARD_EXIT ? "staged hard ceiling" : "stayed hot under staged cooling");
 			} else {
 				tell("\n--- thermal: %s reads %s C, at or above thermal_stop=%u for %d ms: back to the loader ---\n",
 				    hakios_thermal_zones[gov.hottest].name, tenths_text(gov.hottest_temp, a, sizeof(a)),
@@ -897,6 +927,9 @@ hakios_thermal_init(void)
 	PE_parse_boot_argn("thermal", &mode, sizeof(mode));
 	PE_parse_boot_argn("power_trace", &power_trace, sizeof(power_trace));
 	PE_parse_boot_argn("thermal_rise_stop", &thermal_rise_stop, sizeof(thermal_rise_stop));
+	if (thermal_rise_stop > 2) {
+		thermal_rise_stop = 1;
+	}
 	uint32_t battery_stop = 0;
 	if (PE_parse_boot_argn("thermal_battery_stop", &battery_stop, sizeof(battery_stop)) && battery_stop <= 45) {
 		thermal_battery_stop_celsius = battery_stop;
@@ -914,6 +947,11 @@ hakios_thermal_init(void)
 		return;
 	}
 	thermal_caps_on = raised && mode != 2;
+	if (thermal_rise_stop == 2 && (!thermal_caps_on || thermal_stop_celsius != THERMAL_MANAGED_STOP_C ||
+	    thermal_battery_stop_celsius == 0 || thermal_battery_stop_celsius > 40)) {
+		tell("thermal: staged policy needs active cooling and the standard chip and battery limits; using strict rise protection\n");
+		thermal_rise_stop = 1;
+	}
 	tsens[0] = ml_io_map(TSENS0_TM, TSENS_TM_SIZE);
 	tsens[1] = ml_io_map(TSENS1_TM, TSENS_TM_SIZE);
 	thermal_gov_init(&gov, top);
@@ -924,9 +962,13 @@ hakios_thermal_init(void)
 	tell("thermal: %d sensors; the prime core reads %s C; caps %s; stop at %u C; every %d ms\n", THERMAL_ZONES,
 	    tenths_text(readings[13], a, sizeof(a)), thermal_caps_on ? "on" : "off (thermal=2: watching only)",
 	    thermal_stop_celsius, THERMAL_TICK_MS);
-	if (thermal_battery_stop_celsius != 0 || thermal_rise_stop == 1) {
+	if (thermal_battery_stop_celsius != 0 || thermal_rise_stop != 0) {
 		tell("thermal: supplemental guards: battery stop=%u C, sustained rise=%s\n",
-		    thermal_battery_stop_celsius, thermal_rise_stop == 1 ? "on" : "off");
+		    thermal_battery_stop_celsius, thermal_rise_stop == 2 ? "staged" : thermal_rise_stop != 0 ? "on" : "off");
+	}
+	if (thermal_rise_stop == 2) {
+		tell("thermal: staged chip limit: %u C after %u ms, hard limit %u C\n",
+		    THERMAL_MANAGED_STOP_C, THERMAL_MANAGED_HOT_MS, THERMAL_MANAGED_HARD / 10);
 	}
 	{
 		extern bool psci_smp_get_features(uint64_t *ver, uint64_t *susp_feat, uint32_t *idle_mode);

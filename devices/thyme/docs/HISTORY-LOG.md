@@ -1,5 +1,18 @@
 ## Chronological Verification Logs & Evidence
 
+## Untimed eight-core boot and staged thermal trial (2026-12-02)
+
+- Daily RAM Boot now selects all eight CPU cores with native UFS.
+  The APSS watchdog covers handoff and runtime. The secondary
+  recovery deadline starts only after XNU returns. The launcher
+  rejects older loader or kernel images.
+- Stock Android sysfs confirmed cooling-device bindings at 75 °C
+  for the relevant CPU zones. Added an opt-in staged protection
+  experiment with temporary DVFS cooling and explicit exit
+  conditions. Host tests, compilation and the QEMU checkpoint
+  passed. Device validation remains open.
+  [Research and policy](power-validation.md#stock-cooling-policy-and-staged-hakios-response).
+
 ## Seven-core guarded startup retest (2026-12-02)
 
 - The new framebuffer kernel calibrated TE at 89.103 Hz. The

@@ -39,6 +39,21 @@ if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
 	fi
 	ARGS=$(sed -E "s/\bthermal_stop=[0-9]+\b/thermal_stop=$SOAK_THERMAL_STOP_C/" <<<"$ARGS")
 fi
+case "${SOAK_THERMAL_RISE:-strict}" in
+strict) ;;
+staged)
+	if [[ " $ARGS " != *" thermal_stop=60 "* ]]; then
+		echo "soak: staged thermal protection requires thermal_stop=60" >&2
+		exit 1
+	fi
+	if ! LC_ALL=C grep -aqF "thermal: staged chip limit:" "${XL_KERNEL:-hakios-kernel}"; then
+		echo "soak: rebuild the kernel with staged thermal protection" >&2
+		exit 1
+	fi
+	ARGS=$(sed -E 's/\bthermal_rise_stop=1\b/thermal_rise_stop=2/' <<<"$ARGS")
+	;;
+*) echo "soak: SOAK_THERMAL_RISE must be strict or staged" >&2; exit 1 ;;
+esac
 touch_trace=${SOAK_TOUCH_TRACE:-1}
 case "$touch_trace" in
 0|1) ARGS=$(sed -E "s/\btouch_lat=[01]\b/touch_lat=$touch_trace/" <<<"$ARGS") ;;

@@ -124,6 +124,11 @@ Touch input, GPU rendering and display output use the same drivers.
 Use `SOAK_FB_HZ=60` or `SOAK_FB_HZ=90` for matched display runs.
 Confirm the panel's measured TE rate in the kernel log for each run.
 
+`SOAK_THERMAL_RISE=staged` opts into the bounded thermal trial with
+transient cooling, a timed hot limit and an independent chip ceiling.
+It requires the new kernel and the standard 60 °C profile. See
+[the staged thermal policy](power-validation.md#stock-cooling-policy-and-staged-hakios-response).
+
 For a staged startup measurement, `SOAK_POWER_PROFILE=startup-ramp`
 keeps the daily hardware settings and requests at most 1200 MHz for
 the first 60 seconds of EPSS initialization, then releases one
