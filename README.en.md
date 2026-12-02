@@ -11,7 +11,7 @@ Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM
 
 | Subsystem | Status | Summary |
 |---|---|---|
-| Boot & SpringBoard | **PASS** | Detached daily RAM boot (`SCENE=daily`) to `launchd`, `backboardd`, SpringBoard, and Settings |
+| Boot & SpringBoard | **PARTIAL** | Earlier RAM boots reached the desktop. Recent protected 7- and 8-core retests returned to Android during SpringBoard startup. |
 | CPU & Runtime DVFS | **PASS** | 7 cores active; 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz) + thermal cap |
 | Display & Refresh | **PARTIAL** | Hardware 90 Hz TE and DCS brightness/blanking verified. Interactive tearing and stale frames need retesting. |
 | GPU (OpenGL) & DVFS | **PASS** | Adreno 650 Mesa/Freedreno HW rendering + GMU HFI runtime DVFS (305–587 MHz) |

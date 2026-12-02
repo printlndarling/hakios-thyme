@@ -25,6 +25,8 @@ test_sustained_rise(void)
     assert(thermal_rise_step(&guard, temperatures, 1000) == -1);
     temperatures[3] = 550;
     assert(thermal_rise_step(&guard, temperatures, 1500) == 3);
+    assert(guard.trip.earlier == 520 && guard.trip.previous == 535);
+    assert(guard.trip.earlier_window_ms == 500 && guard.trip.latest_window_ms == 500);
 }
 
 static void
@@ -68,7 +70,9 @@ test_sensor_and_time_gaps(void)
     temperatures[1] = 810;
     assert(thermal_rise_step(&guard, temperatures, 3000) == -1);
     temperatures[1] = 830;
-    assert(thermal_rise_step(&guard, temperatures, 3500) == 1);
+    assert(thermal_rise_step(&guard, temperatures, 3600) == 1);
+    assert(guard.trip.earlier == 790 && guard.trip.previous == 810);
+    assert(guard.trip.earlier_window_ms == 500 && guard.trip.latest_window_ms == 600);
 }
 
 static void

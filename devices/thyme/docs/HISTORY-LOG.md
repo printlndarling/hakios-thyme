@@ -1,5 +1,15 @@
 ## Chronological Verification Logs & Evidence
 
+## Seven-core guarded startup retest (2026-12-02)
+
+- The new framebuffer kernel calibrated TE at 89.103 Hz. The
+  device returned during SpringBoard startup at a TSENS hotspot
+  reading of 58.0 °C, with a 28.0 °C battery and no usable
+  desktop observed.
+- Added a trip-only record of the temperatures and intervals
+  that qualified the triggering sensor. The guard policy is
+  unchanged. [Run evidence](power-validation.md#seven-core-framebuffer-retest).
+
 ## Preserve pending framebuffer rows across TE misses (2026-12-02)
 
 - A superseded partial update could leave changed shadow rows

@@ -259,11 +259,19 @@ thermal_gov_step(struct thermal_gov *g, const int16_t *tenths, int battery)
 #define THERMAL_RISE_MAX_WINDOW_MS 1000
 #define THERMAL_RISE_WINDOWS 2
 
+struct thermal_rise_observation {
+	int16_t earlier, previous;
+	uint32_t earlier_window_ms, latest_window_ms;
+};
+
 struct thermal_rise_guard {
 	bool have_previous;
 	uint64_t previous_ms;
+	uint32_t previous_window_ms;
+	int16_t earlier[THERMAL_ZONES];
 	int16_t previous[THERMAL_ZONES];
 	uint8_t streak[THERMAL_ZONES];
+	struct thermal_rise_observation trip;  /* available when thermal_rise_step returns a zone */
 };
 
 /* Return the hottest qualifying sensor, or -1. A changing hottest zone
@@ -295,12 +303,18 @@ thermal_rise_step(struct thermal_rise_guard *g, const int16_t temperatures[THERM
 		} else if (g->streak[z] < THERMAL_RISE_WINDOWS) {
 			g->streak[z]++;
 		}
-		g->previous[z] = current;
 		if (g->streak[z] >= THERMAL_RISE_WINDOWS && current >= THERMAL_RISE_FLOOR_DECI_C &&
 		    (zone < 0 || current > temperatures[zone])) {
 			zone = z;
+			g->trip.earlier = g->earlier[z];
+			g->trip.previous = g->previous[z];
+			g->trip.earlier_window_ms = g->previous_window_ms;
+			g->trip.latest_window_ms = (uint32_t)elapsed;
 		}
+		g->earlier[z] = g->previous[z];
+		g->previous[z] = current;
 	}
+	g->previous_window_ms = reset ? 0 : (uint32_t)elapsed;
 	g->previous_ms = now_ms;
 	g->have_previous = true;
 	return zone;

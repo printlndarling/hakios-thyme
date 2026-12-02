@@ -846,6 +846,10 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			} else if (rising_zone >= 0) {
 				tell("\n--- thermal: %s reads %s C during sustained rise: back to the loader ---\n",
 				    hakios_thermal_zones[rising_zone].name, tenths_text(readings[rising_zone], a, sizeof(a)));
+				const struct thermal_rise_observation *trip = &rise_guard.trip;
+				tell("thermal-rise: zone=%s samples_deci_C=%d,%d,%d windows_ms=%u,%u\n",
+				    hakios_thermal_zones[rising_zone].name, trip->earlier, trip->previous,
+				    readings[rising_zone], trip->earlier_window_ms, trip->latest_window_ms);
 			} else {
 				tell("\n--- thermal: %s reads %s C, at or above thermal_stop=%u for %d ms: back to the loader ---\n",
 				    hakios_thermal_zones[gov.hottest].name, tenths_text(gov.hottest_temp, a, sizeof(a)),

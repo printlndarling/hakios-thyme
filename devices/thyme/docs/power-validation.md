@@ -73,6 +73,38 @@ The initial attempt staged the system image and returned through the
 loader without starting XNU after the script changed during execution.
 The retry ran from a frozen script.
 
+### Seven-core framebuffer retest
+
+With the updated framebuffer kernel `eed2a92b5b18`, the same
+restored-state companion `a009339c2f9b` and the default seven-core
+profile, Android started at 27.7 °C battery. The 240 s timed run
+requested 90 Hz and measured a TE frequency of 89.103 Hz. The
+captured framebuffer still showed the boot screen. The user
+observed the return to Android before a usable desktop appeared.
+The console records SpringBoard spawning, with no observed
+package setup or `uicache` invocation before return. The new
+framebuffer behavior remains unverified on the phone.
+
+At device monotonic time 153.054 s, TSENS zone `cpu-1-5` triggered
+sustained rise at 58.0 °C, with the battery reading 28.0 °C. The
+maximum chip reading dropped to 45.9 °C after 1.003 s of protected
+shutdown. Loader handoff took 1.883 s and Android boot completed.
+The 58.0 °C sample was a chip hotspot. The outside of the phone
+was not instrumented. Seven- and eight-core trials share the
+early return, with different kernels and starting conditions.
+
+The guard now logs the three samples and the two measured time
+intervals that qualified the triggering zone. It emits the line
+only on a rise-triggered return. Host tests cover the stored
+values across cold start and sensor gaps. The decision thresholds
+and sample cadence stay unchanged. The updated kernel
+`6e8bb64ca9fc` compiled offline.
+
+Console `logs/soak.UwAaOVIv/kernel.log`, SHA-256
+`db8ef75ec19837ed7071722f0b4ff86dbbd595a00a10ae1aacc2a9f6677c482e`.
+Framebuffer `logs/soak.UwAaOVIv/screen-35.png`, SHA-256
+`0a627e1a9c4703f089fc78ab9b4f8abe9ba6e4e479b1abba4157212eb0e95432`.
+
 ### Display and input controls
 
 - The framebuffer reads IOSurface data on the CPU, scales and blends
