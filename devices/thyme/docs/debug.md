@@ -214,6 +214,24 @@ startup does not make it as far as LAN authentication. Preserve
 the CPU profile and counter headers together to align their
 windows, and check that the rows you need survived log recovery.
 
+### Sample the busy startup process's stack
+
+The stock `/usr/sbin/spindump` in the system image can sample one
+process with the existing stackshot permissions. On a guarded
+diagnostic boot, use the same task and CPU profile for comparison.
+
+```text
+/usr/sbin/spindump CalendarWidgetExtension 1 100 -onlyTarget -noFile -noBinary -noSymbolicate
+```
+
+In QEMU a one-second run produced a text report for a named test
+process with ten samples and its binary image offsets. The local
+Calendar diagnostic companion schedules this command 20 seconds
+after HakiOS starts the pre-launchd CPU profiler. The offset-based
+report stays in the console and can be matched to the system
+image from the same boot. Check that it lists the intended
+process and samples before using it for attribution.
+
 ## Windows-native OpenSSH
 
 Generate a separate client key with Windows OpenSSH in your Windows
