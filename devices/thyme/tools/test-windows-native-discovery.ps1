@@ -22,7 +22,7 @@ $result = [ordered]@{
             DriverInf = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_DriverInfPath -ErrorAction SilentlyContinue).Data
         }
     })
-    AppleServiceState = if ($apple) { $apple.State }
+    AppleServiceState = $(if ($apple) { $apple.State } else { $null })
     AppleServiceOwnsSocket = [bool]($apple -and $listener -and $listener.OwningProcess -eq $apple.ProcessId)
     I4ToolsConnectedToAppleService = [bool]($apple -and $listener -and @($connections | Where-Object {
         $_.State -eq 'Established' -and $_.RemotePort -eq 27015 -and $_.OwningProcess -in $apps.Id
@@ -69,8 +69,8 @@ if ($result.AppleServiceOwnsSocket) {
         $nativeError = $dict.SelectSingleNode("key[text()='Number']/following-sibling::*[1][self::integer]")
         if (!$deviceList -and !$nativeError) { throw 'Apple discovery reply has neither a device list nor a result code' }
         $result.AppleListDevices = [ordered]@{
-            DeviceCount = if ($deviceList) { $deviceList.SelectNodes('dict').Count }
-            ResultCode = if ($nativeError) { [int]$nativeError.InnerText }
+            DeviceCount = $(if ($deviceList) { $deviceList.SelectNodes('dict').Count } else { 0 })
+            ResultCode = $(if ($nativeError) { [int]$nativeError.InnerText } else { $null })
         }
     } catch {
         $result.AppleListDevices = [ordered]@{ ProbeError = $_.Exception.GetBaseException().Message }

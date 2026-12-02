@@ -45,7 +45,7 @@ Status legend:
 | 33W Wired Fast Charge | `bq25970@0x66` (`QUP15`) + `fsa4480@0x42` | P1 | 🚧 | Live 10 s I2C ADC & USB-C audio switch telemetry; active QC/PD pump control pending |
 | 30W Wireless / 10W Reverse Charge | `idt,p9415@0x3b` / `ln8282@0x55` (`QUP16`) | P1 | ❌ | QUP16 bus probed idle-high; active WLC power/pad bring-up pending |
 | Real-device debug bridge | Wi-Fi / OpenSSH, then USB | P0 | 🚧 | Key-only LAN shell and SFTP verified from native Windows and WSL2. Kernel logs and a deployed arm64 command verified from WSL2. See the [debug checklist](docs/debug.md). |
-| USB Data Gadget (PC Connect) | `dwc3@a600000` (`snps,dwc3` `id=0x33313130`) | P0 | 🚧 | Windows native WinUSB enumeration, bulk transfers, and usbmux v1 verified in the explicit development profile. See the USB acceptance table below. |
+| USB Data Gadget (PC Connect) | `dwc3@a600000` (`snps,dwc3` `id=0x33313130`) | P0 | 🚧 | Native WinUSB (`usb_gadget=2`) bulk/Lockdown/AFC/screenshots verified; Windows Apple `AMDS` mode (`usb_gadget=3`, `05ac:12a8`, `oem91.inf`, pure `TCP_ACK`, XML Lockdown `QueryType`/`GetValue`) verified live on Mi 10S (`soak.MlkSs3tF`, `soak.JIyV1dnM`). See the USB acceptance table below. |
 | USB OTG Host Mode | `dwc3@a600000` / `a800000` | P1 | ❌ | External USB drives / HID / USB-C audio host unsupported |
 | UFS Internal Storage | `ufshc@1d84000` | P0 | 🚧 | Native reads verified on thyme (492 reads, 0 errors, SHA-256 matches UEFI). Native DMA write and cache-sync code builds; device write and readback pending. |
 | Real-Time Clock (RTC) | `qcom,pm8150_rtc` (`SPMI PPID 0x60`) | P1 | ✅ | SPMI RTC tick + `epoch=` Unix sync (`kern.hakios.umi_rtc_unix_time`) |
@@ -138,7 +138,7 @@ remains open until that test passes.
 | USB Gadget enumeration and endpoints | 🚧 Hardware | Native WinUSB passed 1,536 bulk round trips and interleaved Lockdown/diagnostics/AFC across software reattach; physical cable replug pending. |
 | usbmux, lockdown and trust | 🚧 Hardware | `libimobiledevice` QueryType/GetValue, Pair/ValidatePair, and mutual TLS 1.2 verified with RAM approval; interactive trust alert pending. |
 | Standard iOS device services | 🚧 Hardware | `idevicediagnostics`, 4 MiB AFC transfer, `ideviceinstaller -l` (176 apps), and `idevicescreenshot` verified; app install & USB syslog pending. |
-| Vendor device tools | ❌ Manual | Windows binds `1209:0001` to WinUSB while AMDS expects `VID_05AC`; native discovery for i4Tools/3uTools/iMazing/iTunes pending. |
+| Vendor device tools | 🚧 Manual | `usb_gadget=3` binds Windows Apple `oem91.inf` (`05ac:12a8`), registers `DeviceCount=1` in `Apple Mobile Device Service`, completes XML `QueryType`/`GetValue`/`Goodbye` (`soak.MlkSs3tF`, `soak.JIyV1dnM`), and exchanges 13 Lockdown replies with `i4Tools 9.23` (`mux_connections=5`, `mux_replies=16`); interactive SpringBoard "Trust This Computer" `Pair` flow and `>512 B` RX `Pair` frames remain open. |
 | USB OTG and external storage | ❌ Hardware | Verify host role detection, safe connect/disconnect and filesystem access with a test drive. |
 | USB keyboard and mouse | ❌ Hardware | Check USB HID enumeration and input in OTG mode. |
 | USB-C audio | ❌ Hardware | Test analog routing and digital USB audio separately. Check playback, microphone and unplug recovery. |

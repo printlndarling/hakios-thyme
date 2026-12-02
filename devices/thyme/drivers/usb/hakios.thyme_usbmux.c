@@ -39,7 +39,13 @@ static bool request_read, response_ready;
 static uint32_t offered_services;
 static uint8_t stream[2 * MUX_FRAME_MAX];
 static unsigned used;
-static bool negotiated, online;
+static bool negotiated, online, ack_only;
+
+void
+thyme_usbmux_set_ack_only(bool enabled)
+{
+	ack_only = enabled;
+}
 
 static uint16_t
 be16(const uint8_t *bytes)
@@ -220,7 +226,7 @@ send_response_segment(struct mux_connection *connection, uint8_t *reply)
 	unsigned size = remaining > MUX_SEGMENT_MAX ? MUX_SEGMENT_MAX : remaining;
 	bool last = size == remaining;
 	int length = tcp_reply(reply, connection->local_port, connection->peer_port, connection->device_next,
-	    connection->peer_next, last && !connection->continue_response ? TCP_ACK | TCP_PSH : TCP_ACK,
+	    connection->peer_next, (!ack_only && last && !connection->continue_response) ? TCP_ACK | TCP_PSH : TCP_ACK,
 	    connection->response + connection->response_offset, size);
 	connection->device_next += size;
 	connection->response_offset += size;

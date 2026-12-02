@@ -113,6 +113,12 @@ identity(void)
 	CFDictionarySetValue(info, CFSTR("HardwareModel"), CFSTR("thyme"));
 	CFDictionarySetValue(info, CFSTR("HardwarePlatform"), CFSTR("SM8250-AC"));
 	CFDictionarySetValue(info, CFSTR("ProductName"), CFSTR("HakiOS"));
+	CFDictionarySetValue(info, CFSTR("UniqueDeviceID"), CFSTR("000000000000000000000000000000005290780a"));
+	CFDictionarySetValue(info, CFSTR("ProductType"), CFSTR("iPhone10,3"));
+	CFDictionarySetValue(info, CFSTR("DeviceClass"), CFSTR("iPhone"));
+	CFDictionarySetValue(info, CFSTR("CPUArchitecture"), CFSTR("arm64"));
+	CFDictionarySetValue(info, CFSTR("ActivationState"), CFSTR("Activated"));
+	CFDictionarySetValue(info, CFSTR("SerialNumber"), CFSTR("THYME5290780A"));
 	read_system_version(info);
 	return info;
 }
@@ -399,7 +405,7 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		}
 	}
 	if (list) CFRelease(list);
-	CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, reply, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+	CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, reply, kCFPropertyListXMLFormat_v1_0, 0, NULL);
 	CFRelease(reply);
 	size_t written = 0;
 	if (data) {

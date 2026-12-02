@@ -136,12 +136,12 @@ case "${SOAK_DISABLE_AUTO_UNLOCK:-0}" in
 esac
 case "${SOAK_USB_GADGET:-0}" in
 0) ;;
-1|2) if [ "$XL_USB_HANDOFF" != 1 ]; then
+1|2|3) if [ "$XL_USB_HANDOFF" != 1 ]; then
        echo "soak: SOAK_USB_GADGET requires SOAK_USB_HANDOFF=1" >&2
        exit 1
    fi
    XL_CMDLINE="$XL_CMDLINE usb_gadget=$SOAK_USB_GADGET" ;;
-*) echo "soak: SOAK_USB_GADGET must be 0, 1 or 2" >&2; exit 1 ;;
+*) echo "soak: SOAK_USB_GADGET must be 0, 1, 2 or 3" >&2; exit 1 ;;
 esac
 case "${SOAK_METAL_APPS:-0}" in
 0) ;;

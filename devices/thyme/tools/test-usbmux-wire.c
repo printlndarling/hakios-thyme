@@ -491,6 +491,19 @@ main(void)
 	concurrent_connections(reply);
 	parallel_service_offers(reply);
 	streamed_tls_response(reply);
+	thyme_usbmux_set_ack_only(true);
+	thyme_usbmux_reset();
+	thyme_usbmux_service(true);
+	open_lockdown(reply);
+	const uint8_t plist[] = {0, 0, 0, 1, 'x'};
+	struct thyme_lockdown_message ack_message;
+	assert(data(plist, sizeof(plist), 0, 1, reply) == 0);
+	assert(read_request(&ack_message, sizeof(ack_message.data)) == sizeof(plist));
+	assert(thyme_usbmux_submit(&ack_message, sizeof(plist)));
+	assert(thyme_usbmux_complete(reply, false) == 28 + sizeof(plist) && reply[21] == 0x10);
+	thyme_usbmux_set_ack_only(false);
+	thyme_usbmux_reset();
+	thyme_usbmux_service(false);
 	puts("usbmux v1 replay passed (small and 32 KiB records, stale ACKs, closed ports, TLS upgrade, concurrent connections and streamed replies)");
 	return 0;
 }

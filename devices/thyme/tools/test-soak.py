@@ -165,6 +165,7 @@ case "$1" in
         case " $XL_CMDLINE :$TEST_USB_GADGET" in
             *" usb_gadget=1 "*:1) ;;
             *" usb_gadget=2 "*:2) ;;
+            *" usb_gadget=3 "*:3) ;;
             *" usb_gadget="*) exit 1 ;;
             *:0) ;;
             *) exit 1 ;;
@@ -621,6 +622,9 @@ esac
         result = self.soak(SOAK_USB_HANDOFF="1", TEST_USB_HANDOFF="1",
                            SOAK_USB_GADGET="2", TEST_USB_GADGET="2")
         self.assertEqual(result.returncode, 0, result.stderr)
+        result3 = self.soak(SOAK_USB_HANDOFF="1", TEST_USB_HANDOFF="1",
+                            SOAK_USB_GADGET="3", TEST_USB_GADGET="3")
+        self.assertEqual(result3.returncode, 0, result3.stderr)
 
     def test_legacy_timestamp_in_returned_log_path(self):
         result = self.soak(TEST_LOG_STAMP="123456")

@@ -1,5 +1,35 @@
 ## Chronological Verification Logs & Evidence
 
+## Windows Apple AMDS & Lockdown discovery (`usb_gadget=3`, 2026-12-02)
+
+- Added `usb_gadget=3` in `devices/thyme/drivers/usb/hakios.thyme_usb.c`,
+  advertising `VID_05AC&PID_12A8` (`Apple Inc.` / `iPhone` / 40-char UDID
+  `000000000000000000000000000000005290780a`, `0xFF/0xFE/0x02` usbmux), answering
+  Apple vendor requests `0xc052` (usbmux mode) and `0x4040` (USB charging current)
+  while stalling Microsoft OS descriptor queries (`0xee` / `MS_VENDOR_CODE`) so
+  Windows binds Apple's `oem91.inf` (`WINUSB` + `AppleKmdfFilter` + `AppleUsbFilter`).
+- Disassembly of `AppleMobileDeviceService_main.dll` (`MuxTCPInputConnected`)
+  showed AMDS strictly requires `th_flags == 0x10` (`TCP_ACK`) on device-to-host
+  usbmux data frames (dropping `0x18` `TCP_ACK|TCP_PSH` as `"TCP packet with no ACK"`).
+  Added `thyme_usbmux_set_ack_only(profile == 3)` in `hakios.thyme_usbmux.c`,
+  software reattach in `lockdown_dev_open()` when early boot probes were refused,
+  automatic recovery in `poll_events()` on unexpected DWC3 halts, and standard XML
+  plist replies (`kCFPropertyListXMLFormat_v1_0`) + iOS identity keys in `lockdown-usb.c`.
+- Verified on physical Xiaomi Mi 10S (`5290780a`):
+  - `logs/soak.MlkSs3tF` (151 s full Android return): Windows PnP bound `oem91.inf`
+    (`Status=OK`), `AMDS` (`127.0.0.1:27015`) `ListDevices` reported `DeviceCount=1`,
+    `Connect(62078)` returned `0`, and Lockdown `QueryType`, `GetValue` (`Xiaomi Mi 10S`,
+    `iPhone10,3`, `16.5`, UDID), and `Goodbye` succeeded with `mux_invalid=0`,
+    `mux_timeouts=0`, `dctl=0x80000000`.
+  - `logs/soak.JIyV1dnM` (returned to Android around 115 s from `34.7 °C` battery):
+    `lockdown_dev_open` soft reattach triggered (`reconnects=1`), XML Lockdown RPCs
+    passed through `AMDS`, and `i4Tools 9.23` (`PID 11132`) opened 4 connections and
+    received 13 Lockdown replies (`mux_connections=5`, `mux_replies=16`), writing
+    `C:\ProgramData\Apple\Lockdown\SystemConfiguration.plist`; `Pair` frames `> 512 B`
+    (`mux_invalid=10`) and SpringBoard interactive Trust UI remain follow-up work.
+- Host checks (`xnu/export.sh`, `test-soak.py` 44/44, `test-thermal-rise`,
+  `tools/boot-args-test.py`, and `test-usbmux-wire` including `ack_only`) all passed.
+
 ## Eight-core desktop heat (2026-12-01)
 
 An optional Adreno governor used measured GPU time and held 305 MHz

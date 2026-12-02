@@ -53,6 +53,7 @@ struct thyme_lockdown_message {
 
 #define THYME_LOCKDOWN_HEADER_SIZE offsetof(struct thyme_lockdown_message, data)
 
+void thyme_usbmux_set_ack_only(bool enabled);
 void thyme_usbmux_reset(void);
 void thyme_usbmux_service(bool online);
 int thyme_usbmux_feed(const uint8_t *input, unsigned length, uint8_t *reply);
