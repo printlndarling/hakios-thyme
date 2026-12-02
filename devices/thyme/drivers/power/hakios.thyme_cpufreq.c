@@ -245,16 +245,12 @@ hakios_cpufreq_requested_row(uint32_t domain)
 static int
 cpufreq_idle_row(uint32_t domain, int cap)
 {
-	int idle_row = cap / 3;
-
-	for (int r = 0; r <= cap; r++) {
-		if (epss_khz[domain][r] >= 600000) {
-			idle_row = r;
-			break;
-		}
-	}
-	return idle_row <= cap ? idle_row : cap;
+	(void)domain;
+	return cap >= 0 ? 0 : cap;
 }
+
+extern int hakios_gpu_perf_level(void);
+static void cpufreq_ddr_step(uint32_t max_busy_all);
 
 struct cpu_idle_sample {
 	uint64_t idle;
@@ -393,6 +389,14 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 				    log_release ? "startup release" : "dvfs", d, target, epss_khz[d][target] / 1000);
 			}
 		}
+
+		uint32_t max_busy_all = 0;
+		for (uint32_t d = 0; d < EPSS_DOMAINS; d++) {
+			if (max_busy[d] > max_busy_all) {
+				max_busy_all = max_busy[d];
+			}
+		}
+		cpufreq_ddr_step(max_busy_all);
 	}
 }
 
@@ -720,6 +724,9 @@ ddr_slots(void)
 static vm_offset_t ddr_rsc;
 static uint32_t ddr_mc0, ddr_sh0, ddr_acv;
 static bool ddr_voted;
+static uint32_t ddr_cur_vote, ddr_quiet_ticks;
+static bool ddr_fixed_vote;
+static unsigned ddr_dvfs_switches;
 
 static uint32_t
 cmd_db_address(const char *name)
@@ -807,7 +814,9 @@ ddr_raise(void)
 	uint32_t vote = 0x3fff;
 
 	/* ddr_vote=N: initial DDR bandwidth vote in the command database (default 0x3fff) */
-	PE_parse_boot_argn("ddr_vote", &vote, sizeof(vote));
+	if (PE_parse_boot_argn("ddr_vote", &vote, sizeof(vote))) {
+		ddr_fixed_vote = true;
+	}
 	ddr_mc0 = cmd_db_address("MC0");
 	ddr_sh0 = cmd_db_address("SH0");
 	ddr_acv = cmd_db_address("ACV");
@@ -817,7 +826,74 @@ ddr_raise(void)
 	}
 	ddr_rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
 	ddr_voted = ddr_vote(vote);
+	if (ddr_voted) {
+		ddr_cur_vote = vote;
+	}
 	tell("ddr: memory bandwidth vote %u on MC0 (%#x) and SH0 (%#x)%s\n", vote, ddr_mc0, ddr_sh0, ddr_voted ? "" : ": FAILED");
+}
+
+static void
+cpufreq_ddr_step(uint32_t max_busy_all)
+{
+	int gpu_lvl = hakios_gpu_perf_level();
+	uint32_t target;
+
+	if (ddr_fixed_vote || !__atomic_load_n(&ddr_voted, __ATOMIC_ACQUIRE)) {
+		return;
+	}
+	if (max_busy_all >= 75 || gpu_lvl >= 4) {
+		target = 0x3fff;
+	} else if (max_busy_all >= 35 || gpu_lvl >= 2) {
+		target = 4096;
+	} else if (max_busy_all < 20 && gpu_lvl <= 1) {
+		target = 256;
+	} else {
+		ddr_quiet_ticks = 0;
+		return;
+	}
+
+	lck_mtx_lock(&epss_lock);
+	if (!__atomic_load_n(&ddr_voted, __ATOMIC_ACQUIRE)) {
+		lck_mtx_unlock(&epss_lock);
+		return;
+	}
+	if (target >= ddr_cur_vote) {
+		ddr_quiet_ticks = 0;
+		if (target == ddr_cur_vote) {
+			lck_mtx_unlock(&epss_lock);
+			return;
+		}
+	} else if (++ddr_quiet_ticks < 5) {
+		lck_mtx_unlock(&epss_lock);
+		return;
+	}
+	uint32_t prev = ddr_cur_vote;
+	bool ok = ddr_vote(target);
+	if (ok) {
+		ddr_cur_vote = target;
+		ddr_quiet_ticks = 0;
+	}
+	lck_mtx_unlock(&epss_lock);
+	if (ok && ++ddr_dvfs_switches <= 12) {
+		tell("cpufreq: ddr: vote %u -> %u (cpu=%u%% gpu=%d)\n", prev, target, max_busy_all, gpu_lvl);
+	}
+}
+
+void hakios_cpufreq_state(uint32_t khz_out[3], uint32_t *ddr_vote_out, int *gpu_lvl_out);
+
+void
+hakios_cpufreq_state(uint32_t khz_out[3], uint32_t *ddr_vote_out, int *gpu_lvl_out)
+{
+	for (int d = 0; d < EPSS_DOMAINS; d++) {
+		int r = os_atomic_load(&epss_cur_row[d], relaxed);
+		khz_out[d] = (r >= 0 && r < EPSS_TABLE_ROWS) ? epss_khz[d][r] : 0;
+	}
+	if (ddr_vote_out != NULL) {
+		*ddr_vote_out = os_atomic_load(&ddr_cur_vote, relaxed);
+	}
+	if (gpu_lvl_out != NULL) {
+		*gpu_lvl_out = hakios_gpu_perf_level();
+	}
 }
 
 /* On the way back to the loader (osfmk/arm64/loader_return.c: loader_return(), whatever the reason; the other processors are stopped) */

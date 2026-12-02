@@ -59,6 +59,7 @@ static struct {
 	unsigned again;				/* ... and how many writes to it in a row have not been said */
 	volatile bool looking;			/* the thread that looks at the copy engines is wanted ... */
 	volatile bool looks;			/* ... and runs */
+	volatile bool in_looks;			/* ... is currently inside its poll pass */
 	volatile bool data;			/* ... and looks at the data path's rings as well */
 	unsigned same;				/* it has written a ring's pointer what it held so many times */
 
@@ -228,7 +229,7 @@ said_write(u32 offset, u32 value)
 {
 	static struct {
 		u32 offset, value;
-	} pointers[24];				/* while the copy engines are looked at: what each pointer was moved to last */
+	} pointers[128];			/* while the copy engines are looked at: what each pointer was moved to last */
 	static unsigned row;
 
 	if (bus.looks) {
@@ -294,6 +295,9 @@ bus_write32(struct ath11k_base *ab, u32 offset, u32 value)
 		__asm __volatile("dsb sy");	/* (what was written to a ring is in memory before the radio is told of it) */
 		iowrite32(value, (u8 *)ab->mem + window(ab, offset));
 		if (bus.umi) mutex_unlock(&bus.window_lock);
+		if (bus.looks && !bus.irq && !bus.in_looks) {
+			lx_os_wakeup(&bus);
+		}
 	}
 }
 
@@ -317,10 +321,12 @@ bus_looks(void *argument)
 {
 	struct ath11k_base *ab = argument;
 	unsigned long long said = lx_os_nanoseconds();
+	unsigned quiet = 0, pause_ms = 1;
 
 	bus.looks = true;
 	while (bus.looking) {
-		bool more = false;
+		bool more = false, active = false;
+		unsigned moved_before = bus.writes - bus.same;
 
 		if (lx_os_nanoseconds() - said > 300000000000ull) {	/* every five minutes: how the station and memory stand */
 			said = lx_os_nanoseconds();
@@ -334,6 +340,7 @@ bus_looks(void *argument)
 		if (bus.irq) {
 			mutex_lock(&bus.service);
 		}
+		bus.in_looks = true;
 		for (unsigned i = 0; i < ab->hw_params.ce_count; i++) {
 			ath11k_ce_per_engine_service(ab, i);
 		}
@@ -341,14 +348,43 @@ bus_looks(void *argument)
 			int done = ath11k_dp_service_srng(ab, &ab->ext_irq_grp[i], DATA_BUDGET);
 
 			more |= done >= DATA_BUDGET;
+			active |= done > 0;
 			bus.late += bus.irq && done > 0;
 		}
+		bus.in_looks = false;
 		if (bus.irq) {
 			mutex_unlock(&bus.service);
 		}
-		if (!more) {
-			lx_pause_ms(bus.irq ? 100 : 1);
+		active |= (bus.writes - bus.same) != moved_before;
+		if (more) {
+			quiet = 0;
+			pause_ms = 1;
+			continue;
 		}
+		if (bus.irq) {
+			lx_pause_ms(250);
+			continue;
+		}
+		if (active) {
+			quiet = 0;
+			pause_ms = 1;
+		} else if (quiet < 200) {
+			quiet++;
+		}
+		if (!active && quiet >= 2) {
+			unsigned max_ms = bus.data ? 20 : 4;
+			if (pause_ms < max_ms) {
+				pause_ms = pause_ms * 2;
+				if (pause_ms > max_ms) {
+					pause_ms = max_ms;
+				}
+			}
+		}
+		lx_os_lock();
+		if (bus.looking) {
+			lx_os_sleep(&bus, (unsigned long long)pause_ms * 1000000ull);
+		}
+		lx_os_unlock();
 	}
 	bus.looks = false;
 }
@@ -370,6 +406,7 @@ bus_quiet(void)
 	}
 	bus.data = false;
 	bus.looking = false;
+	lx_os_wakeup(&bus);
 	while (bus.looks) {
 		lx_pause_ms(1);
 	}
@@ -491,11 +528,14 @@ irq_attach(struct ath11k_base *ab)
 	for (unsigned i = 0; i < ATH11K_EXT_IRQ_GRP_NUM_MAX; i++) {
 		bus.group_vector[i] = -1;
 	}
+	unsigned ce_base = bus.umi ? 3u : msi_users[0].base_vector;
+	unsigned dp_base = bus.umi ? 14u : msi_users[1].base_vector;
+
 	for (unsigned i = 0; i < ab->hw_params.ce_count; i++) {
 		if (ath11k_ce_get_attr_flags(ab, i) & CE_ATTR_DIS_INTR) {
 			continue;
 		}
-		bus.ce_vector[i] = (int)(index++ % msi_users[0].num_vectors + msi_users[0].base_vector);
+		bus.ce_vector[i] = (int)(index++ % msi_users[0].num_vectors + ce_base);
 		if ((ret = lx_os_irq_attach((unsigned)bus.ce_vector[i], irq_ce, &ab->ce.ce_pipe[i])) != 0) {
 			return (ret);
 		}
@@ -509,7 +549,7 @@ irq_attach(struct ath11k_base *ab)
 		    mask->rxdma2host[i] || mask->host2rxdma[i] || mask->rx_mon_status[i])) {
 			continue;
 		}
-		bus.group_vector[i] = (int)(i % msi_users[1].num_vectors + msi_users[1].base_vector);
+		bus.group_vector[i] = (int)(i % msi_users[1].num_vectors + dp_base);
 		if ((ret = lx_os_irq_attach((unsigned)bus.group_vector[i], irq_group, &ab->ext_irq_grp[i])) != 0) {
 			return (ret);
 		}
@@ -522,16 +562,19 @@ static void
 irq_say(void)
 {
 	char line[400] = "";
+	unsigned total = bus.umi ? 32u : msi_config.total_vectors;
 
-	for (unsigned v = 0; v < msi_config.total_vectors; v++) {
+	for (unsigned v = 0; v < total; v++) {
 		unsigned long long count = lx_os_irq_count(v);
 
 		if (count != 0) {
 			snprintf(line + strlen(line), sizeof(line) - strlen(line), " %u: %llu,", v, count);
 		}
 	}
-	lx_tell("lx: the radio's interrupts by vector (copy engines 0-9, the data path's groups 10-27):%s the thread found %llu "
-	    "times work no interrupt had brought\n", line[0] ? line : " NONE", bus.late);
+	lx_tell("lx: the radio's interrupts by vector (copy engines %s, the data path's groups %s):%s the thread found %llu "
+	    "times work no interrupt had brought\n",
+	    bus.umi ? "3-12" : "0-9", bus.umi ? "14-31" : "10-27",
+	    line[0] ? line : " NONE", bus.late);
 }
 
 static int

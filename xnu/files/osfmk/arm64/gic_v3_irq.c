@@ -33,6 +33,7 @@
 #include <arm/machine_cpu.h>
 #include <arm/machine_routines.h>
 #include <arm/rtclock.h>
+#include <arm/hakios_idle_trace.h>
 #include <arm64/psci_smp.h>
 #include <arm64/proc_reg.h>
 #include <pexpert/pexpert.h>
@@ -117,6 +118,7 @@ void gic_v3_spi_unmask(uint32_t intid);
 void gic_v3_spi_detach(uint32_t intid);
 uint64_t gic_v3_spi_count(uint32_t intid);
 void gic_v3_irq_cpu_shutdown(void);
+void gic_v3_irq_cpu_resume(void);
 void gic_v3_irq_signal(uint32_t phys_id);
 void gic_v3_irq_signal_stop(uint32_t phys_id);
 
@@ -294,6 +296,35 @@ gic_v3_spi_count(uint32_t intid)
 		}
 	}
 	return 0;
+}
+
+uint32_t
+gic_v3_spi_trace_snapshot(uint32_t intids[HAKIOS_SPI_TRACE_SLOTS],
+    uint64_t counts[HAKIOS_SPI_TRACE_SLOTS], uint64_t *unhandled, uint32_t *last_unhandled)
+{
+	uint32_t found = 0;
+
+	for (unsigned i = 0; i < HAKIOS_SPI_TRACE_SLOTS; i++) {
+		intids[i] = 0;
+		counts[i] = 0;
+	}
+	for (unsigned i = 0; i < GIC_SPI_MOST && found < HAKIOS_SPI_TRACE_SLOTS; i++) {
+		uint32_t id = os_atomic_load(&gic_spi[i].intid, acquire);
+		uint64_t cnt = os_atomic_load(&gic_spi[i].count, relaxed);
+
+		if (id != 0 && cnt != 0) {
+			intids[found] = id;
+			counts[found] = cnt;
+			found++;
+		}
+	}
+	if (unhandled != NULL) {
+		*unhandled = os_atomic_load(&gic_unhandled_count, relaxed);
+	}
+	if (last_unhandled != NULL) {
+		*last_unhandled = os_atomic_load(&gic_last_unhandled, relaxed);
+	}
+	return found;
 }
 
 static void
@@ -503,6 +534,44 @@ gic_v3_irq_cpu_init(void)
 	ml_install_interrupt_handler(NULL, 0, NULL, gic_irq_handler, NULL);
 	kprintf("gic: v3, distributor %p, cpu %d's redistributor %p, virtual timer on PPI %d\n",
 	    (void *)gicd_base, cpu, (void *)gicr, GIC_INTID_VTIMER);
+}
+
+/* Warm-boot GIC redistributor & CPU interface restore after PSCI power-collapse (keeps pending wake IRQs). */
+void
+gic_v3_irq_cpu_resume(void)
+{
+	int cpu = cpu_number();
+	vm_offset_t gicr = (cpu >= 0 && cpu < MAX_CPUS) ? gicr_cpu_base[cpu] : 0;
+	uint32_t mine = 1u << GIC_INTID_VTIMER;
+
+	if (gicd_base == 0 || gicr == 0) {
+		return;
+	}
+	__builtin_arm_wsr64("ICC_SRE_EL1", __builtin_arm_rsr64("ICC_SRE_EL1") | 1);
+	__builtin_arm_isb(ISB_SY);
+
+	uint32_t waker = gic_read32(gicr + GICR_WAKER);
+	if (waker & (GICR_WAKER_PROCSLEEP | GICR_WAKER_CHILDASLEEP)) {
+		gic_write32(gicr + GICR_WAKER, waker & ~GICR_WAKER_PROCSLEEP);
+		while (gic_read32(gicr + GICR_WAKER) & GICR_WAKER_CHILDASLEEP) {
+		}
+	}
+	if (ml_get_cpu_count() > 1) {
+		uint32_t sgis = (1u << GIC_SGI_SIGNAL) | (1u << GIC_SGI_STOP);
+		*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_SGI_SIGNAL)) = GIC_PRIORITY_DEFAULT;
+		*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_SGI_STOP)) = GIC_PRIORITY_DEFAULT;
+		mine |= sgis;
+	}
+	gic_write32(gicr + GICR_IGROUPR0, gic_read32(gicr + GICR_IGROUPR0) | mine);
+	gic_write32(gicr + GICR_IGRPMODR0, gic_read32(gicr + GICR_IGRPMODR0) & ~mine);
+	*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_INTID_VTIMER)) = GIC_PRIORITY_DEFAULT;
+	gic_write32(gicr + GICR_ISENABLER0, mine);
+
+	__builtin_arm_wsr64("ICC_AP1R0_EL1", 0);
+	__builtin_arm_wsr64("ICC_PMR_EL1", 0xff);
+	__builtin_arm_wsr64("ICC_BPR1_EL1", 0);
+	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);
+	__builtin_arm_isb(ISB_SY);
 }
 
 #endif /* GENERIC_GIC_V3_IRQ */

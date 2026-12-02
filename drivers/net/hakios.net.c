@@ -379,7 +379,7 @@ net_thread(void *parameter, __unused wait_result_t result)
 			    n->unit, n->count.sent, n->count.sent_bytes, n->count.received, n->count.received_bytes,
 			    n->count.dropped_out, n->count.dropped_in);
 		}
-		delay_for_interval(quiet < 100 ? 2 : 10, NSEC_PER_MSEC);
+		delay_for_interval(n->link->poll == NULL ? 1000 : (quiet < 100 ? 2 : 10), NSEC_PER_MSEC);
 	}
 }
 

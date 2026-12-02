@@ -35,6 +35,7 @@
 #include <kern/kalloc.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <libkern/libkern.h>
 #include <os/atomic_private.h>
 #include <mach/mach_types.h>
@@ -816,6 +817,7 @@ static struct block aoss = { "mailbox", 0x0c300000, 0x400 };
 #define IPCC_SMP2P              2u
 
 static struct block ipcc = { "ipcc", 0x00408000, 0x1000 };
+static void slpi_link_wake(void);
 
 static struct {
 	uint32_t glink, smp2p, said;
@@ -827,15 +829,17 @@ static struct {
  * processor's) is left for whoever listens for it: IPCC names the same one until it is cleared,
  * so the look ends there.
  */
-static void
+static bool
 doorbells(void)
 {
+	bool heard = false;
 	for (unsigned i = 0; i < 8; i++) {
 		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
 
 		if (who == IPCC_NOBODY || who >> 16 != IPCC_SLPI) {
-			return;
+			return heard;
 		}
+		heard = true;
 		wr(ipcc.base + IPCC_CLEAR, who);
 		doorbell.glink += (who & 0xffff) == IPCC_GLINK;
 		doorbell.smp2p += (who & 0xffff) == IPCC_SMP2P;
@@ -847,6 +851,7 @@ doorbells(void)
 			    who & 0xffff);
 		}
 	}
+	return heard;
 }
 
 static uint32_t our_box;                /* where in the message memory our mailbox is; 0: not open */
@@ -2818,6 +2823,7 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
 	settle();
 	wr(ipcc.base + IPCC_SEND, IPCC_SLPI << 16 | IPCC_GLINK);
 	glink.said++;
+	slpi_link_wake();
 	return true;
 }
 
@@ -5852,6 +5858,7 @@ static struct {
 	volatile bool claimed;
 } fastrpc_responses[FASTRPC_RESPONSES];
 static volatile int fastrpc_response_lock;
+static volatile bool link_wanted;
 static int32_t fastrpc_call_retval;      /* the return value of this thread's last fastrpc_call */
 
 static int
@@ -5890,10 +5897,19 @@ fastrpc_response_deliver(uint64_t ctx, int32_t retval)
 		if (fastrpc_responses[i].claimed && fastrpc_responses[i].ctx == ctx && !fastrpc_responses[i].seen) {
 			fastrpc_responses[i].retval = retval;
 			__atomic_store_n(&fastrpc_responses[i].seen, true, __ATOMIC_RELEASE);
+			thread_wakeup((event_t)&fastrpc_responses[i]);
 			return;
 		}
 	}
 	printf("slpi: fastrpc: a response for ctx %#llx matches no outstanding call\n", ctx);
+}
+
+static void
+fastrpc_responses_wake_all(void)
+{
+	for (int i = 0; i < FASTRPC_RESPONSES; i++) {
+		thread_wakeup((event_t)&fastrpc_responses[i]);
+	}
 }
 
 static void
@@ -6086,11 +6102,31 @@ fastrpc_call_as(uint32_t client_id, uint32_t tid, uint32_t handle, uint32_t sc, 
 	}
 	printf("slpi: fastrpc: > %s client %u tid %u handle %u sc %#x ctx %#x addr %#llx size %u\n", what, client_id, tid, handle, sc,
 	    context, physical, size);
-	for (unsigned ms = 0; ms < wait_ms; ms++) {
-		if (fastrpc_responses[slot].seen && fastrpc_responses[slot].ctx == context) {
-			break;
+	{
+		uint64_t deadline;
+
+		clock_interval_to_deadline(wait_ms, NSEC_PER_MSEC, &deadline);
+		for (;;) {
+			if (__atomic_load_n(&fastrpc_responses[slot].seen, __ATOMIC_ACQUIRE) &&
+			    fastrpc_responses[slot].ctx == context) {
+				break;
+			}
+			if (!link_wanted) {
+				break;
+			}
+			wait_result_t wr = assert_wait_deadline((event_t)&fastrpc_responses[slot], THREAD_UNINT, deadline);
+			if ((__atomic_load_n(&fastrpc_responses[slot].seen, __ATOMIC_ACQUIRE) &&
+			     fastrpc_responses[slot].ctx == context) || !link_wanted) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+				break;
+			}
+			if (wr == THREAD_WAITING) {
+				wr = thread_block(THREAD_CONTINUE_NULL);
+			}
+			if (wr == THREAD_TIMED_OUT || mach_absolute_time() >= deadline) {
+				break;
+			}
 		}
-		sleep_ms(1);
 	}
 	if (!(fastrpc_responses[slot].seen && fastrpc_responses[slot].ctx == context)) {
 		printf("slpi: fastrpc: %s: no response in %u ms\n", what, wait_ms);
@@ -10855,19 +10891,49 @@ diag_ask_mask(void)
 	diag_asked_at = now_us();
 }
 
+static int slpi_link_wait_chan;
+static volatile uint32_t slpi_link_kick;
+
+static void
+slpi_link_wake(void)
+{
+	os_atomic_inc(&slpi_link_kick, release);
+	thread_wakeup((event_t)&slpi_link_wait_chan);
+}
+
+static void
+link_wait_us(uint32_t us)
+{
+	uint64_t deadline;
+	uint32_t kick = os_atomic_load(&slpi_link_kick, acquire);
+	clock_interval_to_deadline(us, NSEC_PER_USEC, &deadline);
+	(void)assert_wait_deadline((event_t)&slpi_link_wait_chan, THREAD_UNINT, deadline);
+	if (!link_wanted || os_atomic_load(&slpi_link_kick, acquire) != kick) {
+		clear_wait(current_thread(), THREAD_AWAKENED);
+	} else {
+		thread_block(THREAD_CONTINUE_NULL);
+	}
+}
+
 static void
 link_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	struct smp2p words, last;
 	struct glink_packet *packet;
 	bool gave_up = false;
+	uint32_t idle_us = 2000;
 
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
-		sleep_us(1000);
-		doorbells();
+		bool active = false;
+		uint32_t kick_before = os_atomic_load(&slpi_link_kick, acquire);
+
+		if (doorbells()) {
+			active = true;
+		}
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
+			active = true;
 			last = words;
 			dsp_listen(&words);
 			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
@@ -10895,6 +10961,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			if (packet == NULL) {
 				break;
 			}
+			active = true;
 			if (from == CHANNEL_QRTR) {
 				qrtr_input(packet->data, packet->length);
 			} else if (from == CHANNEL_PMIC) {
@@ -10912,6 +10979,15 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		    (diag_mask_tries == 0 || now_us() - diag_asked_at >= (uint64_t)DIAG_ASK_MS * 1000)) {
 			diag_ask_mask();
 		}
+		if (!link_wanted) {
+			break;
+		}
+		if (active || os_atomic_load(&slpi_link_kick, acquire) != kick_before) {
+			idle_us = 2000;
+		} else {
+			idle_us = (idle_us < 8000) ? 8000 : (idle_us < 20000) ? 20000 : 50000;
+		}
+		link_wait_us(idle_us);
 	}
 	link_runs = false;
 	thread_terminate(current_thread());
@@ -10925,6 +11001,8 @@ link_stop(void)
 	fastrpc_listener_wanted = false;
 	if (link_runs) {
 		link_wanted = false;
+		slpi_link_wake();
+		fastrpc_responses_wake_all();
 		for (unsigned ms = 0; ms < 2000 && link_runs; ms++) {
 			sleep_ms(1);
 		}

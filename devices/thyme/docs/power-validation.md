@@ -2466,3 +2466,89 @@ returned on the 60.7 °C CPU guard. The GPU reported 305 MHz and
 1,565 ms of execution in a 5,026 ms window. The four big cores were
 82–86% busy (median per core in the last five samples). Android
 recovered on the same slot with matching `logdump` (`5aab2656aa0a`).
+
+## Eight-core power and thermal investigation (2026-12)
+
+### Development thermal wall adjustment (`60 °C -> 85 °C`)
+
+Earlier development runs configured `thermal_stop=60` and
+`THERMAL_RISE_FLOOR_DECI_C=550`. Under eight-core bring-up, legitimate cold-boot
+bursts (`51–55 °C`) frequently collided with that ceiling or confused short-term
+warm transients with runaway heating. The thermal wall in
+[`devices/thyme/ram.args`](../../ram.args) and
+[`xnu/files/bsd/sys/hakios.thermal.h`](../../../xnu/files/bsd/sys/hakios.thermal.h)
+was raised to `thermal_stop=85` and `THERMAL_RISE_FLOOR_DECI_C=750`, keeping
+hardware EPSS passive throttling (`95 °C`), emergency panic (`115 °C`),
+`thermal_battery_stop=40`, `thermal_rise_stop=1`, `battery_stop=25`, and APSS
+`wdt=1` intact (`test-soak.py` 44/44 OK, `test-thermal-rise.c` exit 0).
+
+### Root causes isolated and fixed
+
+1. **Dynamic DDR/SH0 BCM voting & Silver idle floor**:
+   `hakios.thyme_cpufreq.c` and `hakios.thyme_adreno.c` moved from static high DDR
+   bandwidth votes to dynamic `256 <-> 4096 <-> 16383` scaling and restored the
+   300 MHz Silver EPSS idle floor (`powerspi:` / `powerdvfs:` telemetry added to
+   `hakios.thyme_thermal.c`).
+2. **QCA6390 `bus.umi` MSI vector offset storm (`logs/soak.nl4K9Ehe`)**:
+   In `wifi/lx/src/lx_bus.c`, `irq_attach()` registered base vector `0` instead of
+   `3` (CE) and `14` (DP) when `bus.umi` is active, and `irq_say()` stopped before
+   vector 32. Fixing the offsets cut WLAN SPI interrupts by **50×–100×**
+   (`1,035–2,415/s -> 19–36/s`).
+3. **Full 8-core `PSCI_CPU_SUSPEND` `rail-pc` + CPU0 broadcast QTimer**:
+   Fixed lock-free `recount.c` races (`powercputop:` accuracy), added
+   `gic_v3_irq_cpu_resume()` and `arm_timer_migrate_to_master()` on secondary cores
+   (`psci_idle=2`), then enabled CPU0 `rail-pc` (`psci_idle=3`) using SM8250 MMIO
+   QTimer `frame@17c21000` (SPI 6 / INTID 38). Eight-core `rail-pc` ran with
+   `pc_fail=0` (`cpu0_pc=9,416`, `pc_enter=68,218` in 90 s).
+4. **Quantum-expire `powercputop` blind spot (`logs/soak.y8Ndjti7`, `soak.Dq4ZNpea`)**:
+   Calling `hakios_cputime_trace_record_thread()` from `thread_quantum_expire()`
+   aligned `powercputop:` totals with hardware `cpu_busy_permille` (99–100% match)
+   and isolated three hidden consumers in settled 180 s runs:
+   `CalendarWidgetExtension` (`~1,008 ms/s` until `t~106 s` post-boot),
+   blanked 50 Hz HID sensor polling (`backboardd` `117–155 ms/s`), and nonstop
+   48 kHz silence playback in `sound=4` (`ADSP link_thread` `29 ms/s`).
+5. **Blanked sensor backoff, audio silence pause & `llcc-off` (`logs/soak.3CyLasSi`, `soak.djMBzJUz`)**:
+   - `userland/src/inject.c`: `sensor_thread()` drops to `2 Hz` (`500 ms`) when
+     `thyme_display_blanked` is set (`backboardd` `117–155 -> 1.7–2.2 ms/s`, **70×** reduction).
+   - `devices/thyme/drivers/audio/hakios.thyme_sound.c`: `feeder_thread()` pauses
+     the ADSP ASM/ADM stream after 15 s of silence (`ADSP link_thread` `29 -> 2.8 ms/s`).
+   - `devices/thyme/drivers/audio/hakios.thyme_mic.c` &
+     `devices/thyme/drivers/bluetooth/hakios.thyme_bluetooth.c`: increased idle loop
+     backoff to `200 ms`.
+   - `xnu/files/osfmk/arm64/psci_smp.{h,c}` (`psci_idle=4`): added SM8250 cluster
+     `llcc-off` (`0x4000c244`, `>=10 ms` threshold); secondary cores entered
+     `llcc=265–452/s` with `pc_fail=0`.
+
+### Verified Mi 10S (`5290780a`) measurements
+
+| Run / Mode | Conditions (`VAR_STORE=1`, 8 cores except stock) | Settled Window (`t=115–175 s`) / Screen-On Temp | Battery Temp | Total 8-Core CPU | Key Observation |
+|---|---|---|---|---|---|
+| Stock Android (baseline) | USB ADB idle, locked standby | `28.0–30.3 °C` (`cpu-0-1-usr`), `gpuss=28.0 °C` | `27.5 °C` | Idle | `+2.8 °C` max die elevation over battery |
+| Pre-investigation baseline (`c5617f8`) | 8-core desktop / locked standby | `55–63 °C` (desktop thermal stop) / `45.5 °C` (locked) | `31–35 °C` | `~3,300 ms/s` big cores busy | No `rail-pc`, WLAN MSI storm, 50 Hz blank sensors |
+| `logs/soak.nl4K9Ehe` | 90 s locked (`psci_idle=3`) | `39.x °C` end (`psci: pc_fail=0`, `cpu0_pc=9,416`) | `25–26 °C` | Post-MSI fix | WLAN SPI storm reduced 50×–100× |
+| `logs/soak.3CyLasSi` | 180 s locked (`psci_idle=3`, `root-varstore-3j.apfs`) | `38.9–40.1 °C` (1-min avg `39.3 °C`, avg `ΔT +10.28 °C`) | `29.0 °C` | `59–648 ms/s` (avg `170`) | `backboardd` `1.7–2.2 ms/s`; `sound` paused after 15 s (`163 mA` FG) |
+| `logs/soak.djMBzJUz` | 180 s locked (`psci_idle=4`, `llcc-off` + `mic`/`bt` backoff) | `36.6–37.4 °C` (1-min avg `37.0 °C`, avg `ΔT +10.94 °C`) | `26.0–27.0 °C` | `73–747 ms/s` (avg `196`) | `300/710/844 MHz`, `DDR=256`, `gpu=1`, `pc_fail=0`, `92–175 mA` FG |
+| `logs/soak.FJj8tBn0` | 180 s unlocked 90 Hz screen-on (`t=55–105 s`) -> auto-lock (`t=107–175 s`) | Screen-on `44.0–48.3 °C` (1-min `46.7 °C`); locked `38.9–40.5 °C` (1-min `39.7 °C`) | `27.0–29.0 °C` | Locked avg `230 ms/s` (`min=67`) | Screen-on triggers `IOMobileFramebuffer` `1.35`-core CPU blit (`DDR=16383`) |
+
+### Remaining bottlenecks identified
+
+1. **Screen-on 90 Hz CPU software blitting (`IOMobileFramebuffer`)**:
+   During `t=98–107 s` of `logs/soak.FJj8tBn0` (unlocked SpringBoard), `llvm-nm`
+   resolution of `powercputop` PCs (`0xaf4cfc`, `0xaf4d08`) shows
+   `IOMobileFramebuffer::presenterMain` (`tid 180`, `~440 ms/s`) and two
+   `IOMobileFramebuffer::helperMain` workers (`tids 181, 182`, `~440 ms/s` each,
+   total `~1,350 ms/s`) continuously blitting while `backboardd` uses `230–285 ms/s`
+   and DDR holds `16383`. All three kernel threads drop to `0 ms/s` when the screen blanks.
+2. **CPU0 ~300 Hz timer wakeups block all-CPU `llcc-off`**:
+   In `logs/soak.djMBzJUz`, secondary cores entered `llcc-off` (`265–452/s`), while
+   CPU0 had `llcc=0` and `qtmr=0` because ~300 Hz kernel/userland timers (`slpi`
+   `link_thread` `132/s`, `ath11k` `lx_thread_runs` `91/s`, `pcie2_thread` `57–142/s`,
+   `keys_thread` `48/s`, `umi_touch_thread` `39/s`, and `pid 14` `85/s`) wake CPU0
+   before the `10 ms` `llcc-off` threshold, preventing Platform-Coordinated EL3
+   from collapsing shared cluster/CX rails.
+3. **Display / static rail draw while blanked**:
+   Even at `< 1–2.4%` CPU busy (`300 MHz` Silver, `DDR=256`, `gpu=1`), die
+   temperature settles at `+10.3 to +10.9 °C` over battery (`~143–175 mA` FG)
+   versus `+2.8 °C` on stock Android, pointing to remaining static rail consumers
+   (DPU/DSI powered when blanked rather than panel-sleep + clock-gating, PCIe/peripheral
+   votes, and un-collapsed cluster/CX rails).

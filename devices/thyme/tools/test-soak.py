@@ -86,7 +86,7 @@ case "$1" in
     ramdisk) touch uploaded ;;
     run)
         [ "$XL_REBOOT_AFTER:$XL_DETACH:$XL_ADB_SERIAL" = '1:0:TEST' ] || exit 1
-        for arg in thermal=1 thermal_stop=60 thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
+        for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-85}" thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
         if [ "$SOAK_CPU_PROFILE" = eight-core ]; then
@@ -662,7 +662,7 @@ esac
     def test_preflight_refuses_before_uploading(self):
         for overrides in (
             {"TEST_LEVEL": "39"}, {"TEST_PRODUCT": "umi"}, {"XL_ADB_SERIAL": "OTHER"},
-            {"TEST_TEMP": "400"}, {"SOAK_THERMAL_STOP_C": "61"},
+            {"TEST_TEMP": "400"}, {"SOAK_THERMAL_STOP_C": "86"},
             {"SOAK_UIM_READONLY": "all"}, {"SOAK_DSDS_PROBE": "all"},
             {"SOAK_DISABLE_AUTO_UNLOCK": "no"},
             {"TEST_FASTBOOT": "OTHER fastboot"}, {"SOAK_STEP": "00"}, {"SOAK_USB_HANDOFF": "all"}, {"TEST_PAYLOAD_EXIT": "1"}, {"SOAK_METAL_APPS": "all"},

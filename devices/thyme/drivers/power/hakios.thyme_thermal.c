@@ -383,6 +383,265 @@ trace_mpsc_work(uint64_t governor_ms)
 	}
 }
 
+static void
+trace_timer_calls(uint64_t governor_ms)
+{
+	uint32_t offsets[HAKIOS_TIMER_TRACE_SLOTS], counts[HAKIOS_TIMER_TRACE_SLOTS];
+	uint32_t overflow = 0;
+	uint32_t total = ml_hakios_timer_trace_drain(offsets, counts, &overflow);
+
+	if (governor_ms == 0 || (total == 0 && overflow == 0)) {
+		return;
+	}
+	uint32_t top_off[4] = { 0 }, top_cnt[4] = { 0 };
+	for (unsigned r = 0; r < 4; r++) {
+		int best = -1;
+		for (unsigned i = 0; i < HAKIOS_TIMER_TRACE_SLOTS; i++) {
+			if (counts[i] > top_cnt[r]) {
+				top_cnt[r] = counts[i];
+				best = (int)i;
+			}
+		}
+		if (best < 0) {
+			break;
+		}
+		top_off[r] = offsets[best];
+		counts[best] = 0;
+	}
+	tell("powertimer: governor_ms=%llu total=%u overflow=%u top=%#x:%u,%#x:%u,%#x:%u,%#x:%u\n",
+	    governor_ms, total, overflow, top_off[0], top_cnt[0], top_off[1], top_cnt[1],
+	    top_off[2], top_cnt[2], top_off[3], top_cnt[3]);
+}
+
+static void
+trace_wait_timers(uint64_t governor_ms)
+{
+	static uint32_t kbefore[HAKIOS_SCHED_TID_LIMIT + 1];
+	static uint32_t pbefore[HAKIOS_SCHED_PID_LIMIT + 1];
+	uint32_t know[HAKIOS_SCHED_TID_LIMIT + 1];
+	uint32_t pnow[HAKIOS_SCHED_PID_LIMIT + 1];
+	uint32_t ktotal = 0, utotal = 0;
+
+	ml_hakios_wait_timer_trace_totals(know, pnow);
+	for (unsigned int tid = 0; tid <= HAKIOS_SCHED_TID_LIMIT; tid++) {
+		uint32_t val = know[tid];
+		know[tid] -= kbefore[tid];
+		kbefore[tid] = val;
+		ktotal += know[tid];
+	}
+	for (unsigned int pid = 0; pid <= HAKIOS_SCHED_PID_LIMIT; pid++) {
+		uint32_t val = pnow[pid];
+		pnow[pid] -= pbefore[pid];
+		pbefore[pid] = val;
+		if (pid != 0) {
+			utotal += pnow[pid];
+		}
+	}
+	if (governor_ms == 0 || (ktotal == 0 && utotal == 0)) {
+		return;
+	}
+	unsigned int ktid[6] = { 0 };
+	uint32_t kcnt[6] = { 0 }, koff[6] = { 0 };
+	for (unsigned int r = 0; r < 6; r++) {
+		unsigned int best = 0;
+		for (unsigned int tid = 1; tid < HAKIOS_SCHED_TID_LIMIT; tid++) {
+			if (know[tid] > know[best]) {
+				best = tid;
+			}
+		}
+		if (know[best] == 0) {
+			break;
+		}
+		ktid[r] = best;
+		kcnt[r] = know[best];
+		koff[r] = ml_hakios_sched_kernel_entry_offset(best);
+		know[best] = 0;
+	}
+	int upid[4] = { -1, -1, -1, -1 };
+	uint32_t ucnt[4] = { 0 };
+	for (unsigned int r = 0; r < 4; r++) {
+		unsigned int best = 1;
+		for (unsigned int pid = 2; pid < HAKIOS_SCHED_PID_LIMIT; pid++) {
+			if (pnow[pid] > pnow[best]) {
+				best = pid;
+			}
+		}
+		if (pnow[best] == 0) {
+			break;
+		}
+		upid[r] = (int)best;
+		ucnt[r] = pnow[best];
+		pnow[best] = 0;
+	}
+	tell("powerwaittimer: governor_ms=%llu ktotal=%u utotal=%u kover=%u uover=%u "
+	    "ktop=%u(%#x):%u,%u(%#x):%u,%u(%#x):%u,%u(%#x):%u,%u(%#x):%u,%u(%#x):%u "
+	    "utop=%d:%u,%d:%u,%d:%u,%d:%u\n",
+	    governor_ms, ktotal, utotal, know[HAKIOS_SCHED_TID_LIMIT], pnow[HAKIOS_SCHED_PID_LIMIT],
+	    ktid[0], koff[0], kcnt[0], ktid[1], koff[1], kcnt[1],
+	    ktid[2], koff[2], kcnt[2], ktid[3], koff[3], kcnt[3],
+	    ktid[4], koff[4], kcnt[4], ktid[5], koff[5], kcnt[5],
+	    upid[0], ucnt[0], upid[1], ucnt[1], upid[2], ucnt[2], upid[3], ucnt[3]);
+}
+
+static void
+trace_cputop(uint64_t governor_ms)
+{
+	static uint64_t kbefore[HAKIOS_SCHED_TID_LIMIT + 1];
+	static uint64_t pbefore[HAKIOS_SCHED_PID_LIMIT + 1];
+	static uint64_t know[HAKIOS_SCHED_TID_LIMIT + 1];
+	static uint64_t pnow[HAKIOS_SCHED_PID_LIMIT + 1];
+	uint64_t ktotal_ns = 0, utotal_ns = 0;
+
+	ml_hakios_cputime_trace_totals(know, pnow);
+	for (unsigned int tid = 0; tid <= HAKIOS_SCHED_TID_LIMIT; tid++) {
+		uint64_t val = know[tid];
+		uint64_t dt = val - kbefore[tid];
+		kbefore[tid] = val;
+		absolutetime_to_nanoseconds(dt, &know[tid]);
+		ktotal_ns += know[tid];
+	}
+	for (unsigned int pid = 0; pid <= HAKIOS_SCHED_PID_LIMIT; pid++) {
+		uint64_t val = pnow[pid];
+		uint64_t dt = val - pbefore[pid];
+		pbefore[pid] = val;
+		absolutetime_to_nanoseconds(dt, &pnow[pid]);
+		if (pid != 0) {
+			utotal_ns += pnow[pid];
+		}
+	}
+	if (governor_ms == 0 || (ktotal_ns == 0 && utotal_ns == 0)) {
+		return;
+	}
+	unsigned int ktid[6] = { 0 };
+	uint64_t kus[6] = { 0 };
+	uint32_t koff[6] = { 0 };
+	for (unsigned int r = 0; r < 6; r++) {
+		unsigned int best = 0;
+		for (unsigned int tid = 1; tid < HAKIOS_SCHED_TID_LIMIT; tid++) {
+			if (know[tid] > know[best]) {
+				best = tid;
+			}
+		}
+		if (know[best] == 0) {
+			break;
+		}
+		ktid[r] = best;
+		kus[r] = know[best] / 1000;
+		koff[r] = ml_hakios_sched_kernel_entry_offset(best);
+		know[best] = 0;
+	}
+	int upid[6] = { -1, -1, -1, -1, -1, -1 };
+	uint64_t uus[6] = { 0 };
+	for (unsigned int r = 0; r < 6; r++) {
+		unsigned int best = 1;
+		for (unsigned int pid = 2; pid < HAKIOS_SCHED_PID_LIMIT; pid++) {
+			if (pnow[pid] > pnow[best]) {
+				best = pid;
+			}
+		}
+		if (pnow[best] == 0) {
+			break;
+		}
+		upid[r] = (int)best;
+		uus[r] = pnow[best] / 1000;
+		pnow[best] = 0;
+	}
+	tell("powercputop: governor_ms=%llu ktotal_us=%llu utotal_us=%llu "
+	    "ktop=%u(%#x):%llu,%u(%#x):%llu,%u(%#x):%llu,%u(%#x):%llu,%u(%#x):%llu,%u(%#x):%llu "
+	    "utop=%d:%llu,%d:%llu,%d:%llu,%d:%llu,%d:%llu,%d:%llu\n",
+	    governor_ms, ktotal_ns / 1000, utotal_ns / 1000,
+	    ktid[0], koff[0], kus[0], ktid[1], koff[1], kus[1],
+	    ktid[2], koff[2], kus[2], ktid[3], koff[3], kus[3],
+	    ktid[4], koff[4], kus[4], ktid[5], koff[5], kus[5],
+	    upid[0], uus[0], upid[1], uus[1], upid[2], uus[2],
+	    upid[3], uus[3], upid[4], uus[4], upid[5], uus[5]);
+}
+
+static void
+trace_spi(uint64_t governor_ms)
+{
+	static uint32_t prev_ids[HAKIOS_SPI_TRACE_SLOTS];
+	static uint64_t prev_cnts[HAKIOS_SPI_TRACE_SLOTS];
+	static uint64_t prev_unhandled;
+	uint32_t ids[HAKIOS_SPI_TRACE_SLOTS];
+	uint64_t cnts[HAKIOS_SPI_TRACE_SLOTS];
+	uint64_t deltas[HAKIOS_SPI_TRACE_SLOTS] = { 0 };
+	uint64_t unhandled = 0, total = 0, un_delta = 0;
+	uint32_t last_un = 0;
+	uint32_t n = gic_v3_spi_trace_snapshot(ids, cnts, &unhandled, &last_un);
+
+	for (uint32_t i = 0; i < n; i++) {
+		uint64_t old = 0;
+		for (uint32_t j = 0; j < HAKIOS_SPI_TRACE_SLOTS; j++) {
+			if (prev_ids[j] == ids[i]) {
+				old = prev_cnts[j];
+				break;
+			}
+		}
+		deltas[i] = cnts[i] - old;
+		total += deltas[i];
+	}
+	for (uint32_t i = 0; i < HAKIOS_SPI_TRACE_SLOTS; i++) {
+		prev_ids[i] = ids[i];
+		prev_cnts[i] = cnts[i];
+	}
+	un_delta = unhandled - prev_unhandled;
+	prev_unhandled = unhandled;
+	if (governor_ms == 0 || (total == 0 && un_delta == 0)) {
+		return;
+	}
+	uint32_t top_id[4] = { 0 };
+	uint64_t top_cnt[4] = { 0 };
+	for (unsigned int r = 0; r < 4; r++) {
+		int best = -1;
+		for (uint32_t i = 0; i < n; i++) {
+			if (deltas[i] > 0 && (best < 0 || deltas[i] > deltas[best])) {
+				best = (int)i;
+			}
+		}
+		if (best < 0) {
+			break;
+		}
+		top_id[r] = ids[best];
+		top_cnt[r] = deltas[best];
+		deltas[best] = 0;
+	}
+	tell("powerspi: governor_ms=%llu total=%llu unhandled=%llu last_un=%u top=%u:%llu,%u:%llu,%u:%llu,%u:%llu\n",
+	    governor_ms, total, un_delta, last_un,
+	    top_id[0], top_cnt[0], top_id[1], top_cnt[1], top_id[2], top_cnt[2], top_id[3], top_cnt[3]);
+}
+
+static void
+trace_psci(uint64_t governor_ms)
+{
+	extern void psci_smp_idle_stats(uint64_t *wfi, uint64_t *pc_enter, uint64_t *pc_resume,
+	    uint64_t *pc_migrated, uint64_t *pc_skip_tmr, uint64_t *pc_fail);
+	extern void psci_smp_cpu0_idle_stats(uint64_t *cpu0_pc, uint64_t *qtimer_irq);
+	extern uint64_t psci_smp_llcc_enter_count(void);
+	static uint64_t pw, pe, pr, pm, ps, pf, pc0, pq, pl;
+	uint64_t nw = 0, ne = 0, nr = 0, nm = 0, ns = 0, nf = 0, nc0 = 0, nq = 0, nl = 0;
+
+	psci_smp_idle_stats(&nw, &ne, &nr, &nm, &ns, &nf);
+	psci_smp_cpu0_idle_stats(&nc0, &nq);
+	nl = psci_smp_llcc_enter_count();
+	uint64_t dw = nw - pw, de = ne - pe, dr = nr - pr, dm = nm - pm, ds = ns - ps, df = nf - pf;
+	uint64_t dc0 = nc0 - pc0, dq = nq - pq, dl = nl - pl;
+	pw = nw; pe = ne; pr = nr; pm = nm; ps = ns; pf = nf; pc0 = nc0; pq = nq; pl = nl;
+	if (governor_ms == 0 || (dw == 0 && de == 0 && dr == 0 && dm == 0 && ds == 0 && df == 0 && dc0 == 0 && dq == 0 && dl == 0)) {
+		return;
+	}
+	tell("powerpsci: governor_ms=%llu wfi=%llu pc_enter=%llu pc_resume=%llu pc_migrated=%llu pc_skip_tmr=%llu pc_fail=%llu cpu0_pc=%llu qtmr=%llu llcc=%llu\n",
+	    governor_ms, dw, de, dr, dm, ds, df, dc0, dq, dl);
+	{
+		extern void hakios_cpufreq_state(uint32_t khz_out[3], uint32_t *ddr_vote_out, int *gpu_lvl_out);
+		uint32_t khz[3] = { 0, 0, 0 }, ddr_v = 0;
+		int gpu_l = -1;
+		hakios_cpufreq_state(khz, &ddr_v, &gpu_l);
+		tell("powerdvfs: governor_ms=%llu cpu_mhz=%u,%u,%u ddr=%u gpu=%d\n",
+		    governor_ms, khz[0] / 1000, khz[1] / 1000, khz[2] / 1000, ddr_v, gpu_l);
+	}
+}
+
 /* Debug sampling starts before userland and uses the existing governor tick. */
 static void
 trace_power(uint64_t ticks, int battery)
@@ -519,6 +778,11 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 			trace_sched_tasks(ticks * THERMAL_TICK_MS);
 			trace_sched_kernel_threads(ticks * THERMAL_TICK_MS);
 			trace_mpsc_work(ticks * THERMAL_TICK_MS);
+			trace_timer_calls(ticks * THERMAL_TICK_MS);
+			trace_wait_timers(ticks * THERMAL_TICK_MS);
+			trace_cputop(ticks * THERMAL_TICK_MS);
+			trace_spi(ticks * THERMAL_TICK_MS);
+			trace_psci(ticks * THERMAL_TICK_MS);
 		}
 
 		if ((flags & THERMAL_CAPS_CHANGED) && thermal_caps_on) {
@@ -637,8 +901,24 @@ hakios_thermal_init(void)
 		tell("thermal: supplemental guards: battery stop=%u C, sustained rise=%s\n",
 		    thermal_battery_stop_celsius, thermal_rise_stop == 1 ? "on" : "off");
 	}
-	if (power_trace == 1) {
-		ml_hakios_idle_trace_start();
+	{
+		extern bool psci_smp_get_features(uint64_t *ver, uint64_t *susp_feat, uint32_t *idle_mode);
+		extern bool psci_smp_init_broadcast_timer(vm_offset_t phys_base, uint32_t intid);
+		uint64_t psci_v = 0, psci_f = 0;
+		uint32_t psci_m = 0;
+		bool have_psci = psci_smp_get_features(&psci_v, &psci_f, &psci_m);
+		if (have_psci && psci_m >= 3) {
+			bool qtmr_ok = psci_smp_init_broadcast_timer(0x17c21000UL, 38u);
+			tell("psci: broadcast QTimer %s (0x17c21000 intid=38)\n", qtmr_ok ? "ready" : "FAILED");
+		}
+		if (power_trace == 1) {
+			if (have_psci) {
+				tell("psci: version=%#llx cpu_suspend_features=%#llx psci_idle=%u\n",
+				    psci_v, psci_f, psci_m);
+			}
+			ml_hakios_idle_trace_start();
+			ml_hakios_timer_trace_start();
+		}
 	}
 	if (kernel_thread_start(thermal_thread, NULL, &thread) != KERN_SUCCESS) {
 		tell("thermal: no thread: the cores are NOT watched\n");

@@ -678,6 +678,7 @@ brightness_fixes(void)
 
 static float thyme_brightness = 0.6f;
 static float thyme_backlight_factor = 1.0f;
+static int thyme_display_blanked;
 static bool thyme_brightness_user_set;
 static id thyme_bk_controller;
 static id thyme_tx_manager;
@@ -725,6 +726,7 @@ thyme_apply_backlight_factor(float factor, const char *source)
 	if (factor > 1.0f) factor = 1.0f;
 	edge = (factor <= 0.001f) != (thyme_backlight_factor <= 0.001f);
 	thyme_backlight_factor = factor;
+	__atomic_store_n(&thyme_display_blanked, factor <= 0.001f ? 1 : 0, __ATOMIC_RELAXED);
 	permille = (int)(factor * 1000.0f + 0.5f);
 	(void)sysctlbyname("kern.hakios.backlight_factor", NULL, NULL, &permille, sizeof(permille));
 	if (thyme_factor_logs < 32 || edge) {
@@ -1332,6 +1334,7 @@ sensor_thread(void *arg)
 
 	pthread_setname_np("redwood sensors");
 	for (;;) {
+		bool blanked = (__atomic_load_n(&thyme_display_blanked, __ATOMIC_RELAXED) != 0);
 		struct hakios_sensor_state st;
 		size_t sz = sizeof(st);
 
@@ -1360,7 +1363,9 @@ sensor_thread(void *arg)
 			mag_svc = make_service(client, "HakiOS magnetometer", 0xff00, 0x0006, false);
 			say("hakios: sensor: magnetometer HID service %p\n", (void *)mag_svc);
 		}
-		if (accel_svc != NULL && st.accel_seq != last_accel) {
+		if (blanked) {
+			last_accel = st.accel_seq;
+		} else if (accel_svc != NULL && st.accel_seq != last_accel) {
 			/* Convert m/s^2 (milli-units) to g in Apple HID frame (flat face-up = -1g on Z). */
 			double gx = (double)st.accel_mmps2[0] / -9806.65;
 			double gy = (double)st.accel_mmps2[1] / -9806.65;
@@ -1379,7 +1384,9 @@ sensor_thread(void *arg)
 			}
 			last_accel = st.accel_seq;
 		}
-		if (gyro_svc != NULL && st.gyro_seq != last_gyro) {
+		if (blanked) {
+			last_gyro = st.gyro_seq;
+		} else if (gyro_svc != NULL && st.gyro_seq != last_gyro) {
 			/* Convert milli-rad/s to deg/s for Apple IOHIDEventCreateGyroEvent. */
 			double dx = (double)st.gyro_mradps[0] * 0.0572957795;
 			double dy = (double)st.gyro_mradps[1] * 0.0572957795;
@@ -1398,7 +1405,9 @@ sensor_thread(void *arg)
 			}
 			last_gyro = st.gyro_seq;
 		}
-		if (mag_svc != NULL && st.mag_seq != last_mag) {
+		if (blanked) {
+			last_mag = st.mag_seq;
+		} else if (mag_svc != NULL && st.mag_seq != last_mag) {
 			double ux = (double)st.mag_mut[0] / 1000.0;
 			double uy = (double)st.mag_mut[1] / 1000.0;
 			double uz = (double)st.mag_mut[2] / 1000.0;
@@ -1511,7 +1520,7 @@ sensor_thread(void *arg)
 			}
 			last_orient = st.orient_seq;
 		}
-		usleep(20000);
+		usleep(blanked ? 500000 : 20000);
 	}
 	return NULL;
 }

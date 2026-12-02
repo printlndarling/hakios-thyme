@@ -23,12 +23,21 @@ extern void             psci_smp_cpu_off(void) __dead2;
 
 extern void             psci_smp_stop_others(void);
 extern void             psci_smp_stop_here(void);
+extern bool             psci_smp_cpu_standby(void);
+extern void             psci_smp_log_features(void);
+extern bool             psci_smp_get_features(uint64_t *ver, uint64_t *susp_feat, uint32_t *idle_mode);
+extern void             psci_smp_cpu_idle_resumed(void);
+extern void             psci_smp_idle_stats(uint64_t *wfi, uint64_t *pc_enter, uint64_t *pc_resume, uint64_t *pc_migrated, uint64_t *pc_skip_tmr, uint64_t *pc_fail);
+extern bool             psci_smp_init_broadcast_timer(vm_offset_t phys_base, uint32_t intid);
+extern void             psci_smp_cpu0_idle_stats(uint64_t *cpu0_pc, uint64_t *qtimer_irq);
+extern uint64_t         psci_smp_llcc_enter_count(void);
 
 /* osfmk/arm64/gic_v3_irq.c */
 extern void             gic_v3_irq_signal(uint32_t phys_id);
 extern void             gic_v3_irq_signal_stop(uint32_t phys_id);
 extern void             gic_v3_irq_quiesce(void);
 extern void             gic_v3_irq_cpu_shutdown(void);
+extern void             gic_v3_irq_cpu_resume(void);
 
 __END_DECLS
 

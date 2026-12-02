@@ -405,12 +405,20 @@ umi_touch_run(void)
 		printf("UMI FTS: initialization failed\n");
 		return;
 	}
-	unsigned ticks = 0, events = 0, errors = 0;
+	unsigned ticks = 0, events = 0, errors = 0, idle_polls = 0;
 	while (!st.dead) {
 		/* Match the working recovery IRQ path: leave an empty FIFO alone. */
 		if (touch_rd(st.gpio, TOUCH_GPIO_IO(TOUCH_GPIO_IRQ)) & 1u) {
 			/* no pending controller interrupt */
+			if (st.active == 0) {
+				if (idle_polls < 200) {
+					++idle_polls;
+				}
+			} else {
+				idle_polls = 0;
+			}
 		} else if (!umi_fts_fifo(event)) {
+			idle_polls = 0;
 			unsigned count = event[7] & 0x1fu;
 			if (event[0]) {
 				++events;
@@ -430,6 +438,7 @@ umi_touch_run(void)
 				}
 			}
 		} else {
+			idle_polls = 0;
 			++errors;
 		}
 		if (++ticks % 625u == 0) {
@@ -438,7 +447,7 @@ umi_touch_run(void)
 			    touch_rd(st.gpio, TOUCH_GPIO_IO(TOUCH_GPIO_IRQ)) & 1u, st.active);
 
 		}
-		touch_wait(8);
+		touch_wait(idle_polls >= 60 ? 25 : 8);
 	}
 }
 

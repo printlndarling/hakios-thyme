@@ -57,7 +57,7 @@ Status legend:
 | Capability | Priority | Status | Current Notes |
 |---|---|---|---|
 | All 8 CPU Cores Online | P1 | 🚧 | Protected RAM Boot confirmed 8 of 8 cores, native UFS reads and automatic return to Android. Daily use and installed boot remain to verify. [Probe](docs/power-validation.md#eight-core-ram-boot) |
-| CPU Idle / Deep Sleep | P0 | 🚧 | All 7 XNU cores enter `WFI` (`99.86%` Gold idle residency, `0–27` WFI/s) and `CPU0` enters event-stream `WFE` (`40.5 °C` steady state); EL3 `PSCI_CPU_SUSPEND` rail collapse pending |
+| CPU Idle / Deep Sleep | P0 | 🚧 | All 8 CPUs enter EL3 `PSCI_CPU_SUSPEND` `rail-pc` (`0x40000004`, CPU0 via MMIO QTimer `0x17c21000` INTID 38) + secondary `llcc-off` (`0x4000c244`, `pc_fail=0`); all-CPU cluster `llcc-off` and XO shutdown remain pending (300 Hz CPU0 wakeups prevent CPU0 `>=10 ms` residency). [Validation](docs/power-validation.md#eight-core-power-and-thermal-investigation-2026-12) |
 | GPU Dynamic Frequency Scaling | P1 | ✅ | GMU HFI `305 / 400 / 441.6 / 525 / 587 MHz` runtime scaling verified |
 | VPU Hardware Video Decode | P0 | 🚧 | `venus=1` prepares firmware, `venus=2` cycles GCC/MVS0C power, `venus=3` verifies the reversible MVS0C XO clock path, and `venus=4` also verifies the AXI0 gate. `venus=5` surveyed the non-secure DMA stream on thyme. PAS execution, an owned SMMU mapping and HFI decode remain pending. |
 | VPU Hardware Video Encode | P0 | ❌ | Depends on `pil-venus` HFI encode pipeline |
@@ -147,12 +147,12 @@ remains open until that test passes.
 
 | Feature | Status | Acceptance on thyme |
 |---|---|---|
-| Abnormal temperature rise | ✅ Hardware | Eliminated first-boot `lsd`/`containermanagerd` storm via `/private/var` archive restore (`var_store=1`) and added stepwise EPSS DVFS + `CPU0` `WFE` ([details](docs/power-validation.md)). |
-| Development thermal return | ✅ Hardware | 60 °C chip stop, 40 °C battery stop, and sustained-rise guard verified with orderly subsystem teardown (< 3.2 s handoff) and intact `logdump` SHA-256. |
-| Startup temperature and CPU load | ✅ Hardware | With `/private/var` restore (`var_store=1`), `lsd`/`containermanagerd` startup calls dropped > 98% and startup peak cooled from > 60 °C to `51.0–53.7 °C` (`slowed 0 times`). |
-| Screen-on idle power | 🚧 Hardware | Unlocked 90 Hz home-screen desktop settled at `48%–50%` total CPU (`backboardd` `44%–46%`, `SpringBoard` `2%`) and `50.2–51.4 °C`; external power-meter W/mW unmeasured. |
-| Locked standby | ✅ Hardware | Locked standby under ordinary DVFS settled at `1%–7%` total CPU (median `3.0%`), `99.86%` Gold WFI residency, `CPU0` event-stream `WFE`, and `40.5–40.9 °C` (`143 mA`). |
-| Deep sleep and wake | ❌ Hardware | `WFI`/`WFE` clock gating verified; EL3 `PSCI_CPU_SUSPEND` rail collapse and cable-disconnected standby current remain pending. |
+| Abnormal temperature rise | 🚧 Hardware | Reduced 8-core unlocked 90 Hz desktop from `55–63 °C` thermal stop to `44.0–46.7 °C` (0 throttles) and 8-core locked standby to `36.6–37.4 °C` (`73–196 ms/s` total CPU); gaps remain in `IOMobileFramebuffer` screen-on CPU blitting (`~1.35` cores) and locked die elevation (`+10.9 °C` over battery vs `+2.8 °C` stock Android). [Details](docs/power-validation.md#eight-core-power-and-thermal-investigation-2026-12) |
+| Development thermal return | ✅ Hardware | `85 °C` chip stop (`THERMAL_RISE_FLOOR_DECI_C=750`, raised from `60 °C` to stop aborting normal boot transients while keeping `95 °C` EPSS throttling and `115 °C` panic), `40 °C` battery stop, sustained-rise guard, and `wdt=1` verified cleanly. |
+| Startup temperature and CPU load | ✅ Hardware | With `var_store=1` + startup EPSS caps, 8-core boot peak stays at `49.0–52.6 °C` (`slowed 0 times`) with no thermal abort. |
+| Screen-on idle power | 🚧 Hardware | Unlocked 8-core 90 Hz SpringBoard desktop held `44.0–48.3 °C` (1-min avg `46.7 °C`, 0 throttles, `soak.FJj8tBn0`); `IOMobileFramebuffer::presenterMain` + `helperMain` 3-thread software blitting (`~1,350 ms/s`) keeps DDR at `16383` until screen blank. |
+| Locked standby | 🚧 Hardware | Settled 8-core locked standby (`soak.djMBzJUz`) reached `36.6–37.4 °C` (1-min avg `37.0 °C`, `battery 26–27 °C`), `73–196 ms/s` total 8-core CPU (`~1–2.4%`), `300/710/844 MHz`, `DDR=256`, `gpu=1`, PMIC FG `92–175 mA`; stock Android on the same unit measures `28.0–30.3 °C` at `27.5 °C` battery. |
+| Deep sleep and wake | 🚧 Hardware | Full 8-core `PSCI_CPU_SUSPEND` `rail-pc` (`0x40000004`, CPU0 MMIO QTimer INTID 38) + secondary `llcc-off` (`0x4000c244`, `pc_fail=0`) verified; all-CPU `llcc-off`, DPU/DSI panel power-off in blank, and cable-disconnected drain remain pending. |
 
 [Power validation and evidence](docs/power-validation.md)
 

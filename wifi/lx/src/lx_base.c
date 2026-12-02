@@ -43,7 +43,7 @@
 #include <lx_os.h>
 #include "lx.h"
 
-#define SLICE_NS	(5 * 1000000ull)	/* how long a sleep lasts before it looks again */
+#define SLICE_NS	(50 * 1000000ull)	/* how long a sleep lasts before it looks again */
 
 /* ---- saying things ------------------------------------------------------------------------- */
 
@@ -246,32 +246,64 @@ static struct {
 	struct workqueue_struct *queue;		/* ... when the ticks have reached ... */
 	unsigned long when;
 } later[16];
+static unsigned long long lx_began_ns;
+
+static unsigned long
+lx_refresh_jiffies_locked(void)
+{
+	if (lx_began_ns == 0) {
+		lx_began_ns = lx_os_nanoseconds();
+	}
+	jiffies = (unsigned long)((lx_os_nanoseconds() - lx_began_ns) / 1000000ull);
+	return (jiffies);
+}
 
 static void
 ticker(void *argument)
 {
-	unsigned long long began = lx_os_nanoseconds();
-
 	for (;;) {
 		struct timer_list *due = NULL;
 		struct delayed_work *work = NULL;
 		struct workqueue_struct *queue = NULL;
+		unsigned long now_ticks, min_wait = 50;
 
 		lx_os_lock();
-		lx_os_sleep(&jiffies, 2 * 1000000ull);
-		jiffies = (unsigned long)((lx_os_nanoseconds() - began) / 1000000ull);
-		for (unsigned i = 0; i < nitems(armed) && due == NULL; i++) {
-			if (armed[i] != NULL && (long)(jiffies - armed[i]->expires) >= 0) {
-				due = armed[i];
-				armed[i] = NULL;
+		now_ticks = lx_refresh_jiffies_locked();
+		for (unsigned i = 0; i < nitems(armed); i++) {
+			if (armed[i] != NULL) {
+				long rem = (long)(armed[i]->expires - now_ticks);
+				if (rem <= 0) {
+					if (due == NULL) {
+						due = armed[i];
+						armed[i] = NULL;
+					}
+					min_wait = 0;
+				} else if ((unsigned long)rem < min_wait) {
+					min_wait = (unsigned long)rem;
+				}
 			}
 		}
-		for (unsigned i = 0; i < nitems(later) && work == NULL; i++) {
-			if (later[i].work != NULL && (long)(jiffies - later[i].when) >= 0) {
-				work = later[i].work;
-				queue = later[i].queue;
-				later[i].work = NULL;
+		for (unsigned i = 0; i < nitems(later); i++) {
+			if (later[i].work != NULL) {
+				long rem = (long)(later[i].when - now_ticks);
+				if (rem <= 0) {
+					if (due == NULL && work == NULL) {
+						work = later[i].work;
+						queue = later[i].queue;
+						later[i].work = NULL;
+					}
+					min_wait = 0;
+				} else if ((unsigned long)rem < min_wait) {
+					min_wait = (unsigned long)rem;
+				}
 			}
+		}
+		if (due == NULL && work == NULL) {
+			if (min_wait < 2) {
+				min_wait = 2;
+			}
+			lx_os_sleep(&jiffies, (unsigned long long)min_wait * 1000000ull);
+			lx_refresh_jiffies_locked();
 		}
 		lx_os_unlock();
 		/* (a timer that a part of the driver not built yet would have given its function has none) */
@@ -301,6 +333,7 @@ linux_queue_delayed_work_on(int cpu, struct workqueue_struct *wq, struct delayed
 		return (linux_queue_work_on(cpu, wq, &dwork->work));
 	}
 	lx_os_lock();
+	lx_refresh_jiffies_locked();
 	for (unsigned i = 0; i < nitems(later); i++) {
 		if (later[i].work == dwork) {
 			lx_os_unlock();
@@ -314,6 +347,7 @@ linux_queue_delayed_work_on(int cpu, struct workqueue_struct *wq, struct delayed
 		later[slot].work = dwork;
 		later[slot].queue = wq;
 		later[slot].when = jiffies + delay;
+		lx_os_wakeup(&jiffies);
 	}
 	lx_os_unlock();
 	if (slot < 0) {
@@ -389,6 +423,7 @@ mod_timer(struct timer_list *timer, unsigned long expires)
 	timer->expires = expires;
 	if (slot >= 0) {
 		armed[slot] = timer;
+		lx_os_wakeup(&jiffies);
 	}
 	lx_os_unlock();
 	if (slot < 0) {
@@ -546,6 +581,8 @@ linux_wait_event_common(wait_queue_head_t *wqh, wait_queue_t *wq, long timeout, 
 			return (-EWOULDBLOCK);
 		}
 		slice = t->deadline - now < slice ? t->deadline - now : slice;
+	} else {
+		slice = 100 * 1000000ull;
 	}
 	if (lock != NULL) {
 		spin_unlock_irq(lock);
@@ -604,7 +641,7 @@ worker(void *argument)
 		queue->running = NULL;
 		lx_os_wakeup(&queue->running);
 		while (queue->count == 0) {
-			lx_os_sleep(queue, SLICE_NS);
+			lx_os_sleep(queue, 0);
 		}
 		work = queue->waiting[queue->first];
 		queue->first = (queue->first + 1) % nitems(queue->waiting);

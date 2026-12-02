@@ -35,6 +35,8 @@
 #include <kern/debug.h>
 #include <kern/kalloc.h>
 #include <kern/misc_protos.h>
+#include <kern/processor.h>
+#include <kern/sched_prim.h>
 #include <libkern/kernel_mach_header.h>
 #include <machine/atomic.h>
 #include <arm/caches_internal.h>
@@ -50,16 +52,33 @@
 
 #if defined(GENERIC_PSCI_SMP)
 
+#define PSCI_VERSION            0x84000000u
+#define PSCI_CPU_SUSPEND        0xC4000001u
 #define PSCI_CPU_OFF            0x84000002u
 #define PSCI_CPU_ON             0xC4000003u
 #define PSCI_AFFINITY_INFO      0xC4000004u
+#define PSCI_FEATURES           0x8400000Au
 #define PSCI_AFFINITY_OFF       1
+#define PSCI_IDLE_WFI_MODE      0x00000001u     /* SM8250 qcom,psci-cpu-mode=1 (standby/retention) */
+#define PSCI_IDLE_RAIL_PC_MODE  0x40000004u     /* SM8250 qcom,psci-cpu-mode=4 (rail-pc power collapse) */
+#define PSCI_IDLE_CLUSTER_LLCC_MODE 0x4000c244u /* SM8250 qcom,psci-mode=0xc24 (llcc-off + cpu rail-pc) */
 
 #define PSCI_SMP_START_SECONDS  5       /* how long a started core is waited for */
 #define PSCI_SMP_STOP_SECONDS   3       /* ... and the cores that were told to stop */
 
 extern void loader_return(void);
+extern uintptr_t resume_idle_cpu;
+extern boolean_t arm_timer_migrate_to_master(void);
+extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
+extern void gic_v3_spi_detach(uint32_t intid);
+extern int setPop(uint64_t time);
 extern void loader_log_putc(char c);
+
+#define QTIMER_CNTV_TVAL  0x38u
+#define QTIMER_CNTV_CTL   0x3cu
+#define QTIMER_CTL_ENABLE 0x1u
+#define QTIMER_CTL_IMASK  0x2u
 extern unsigned long gVirtBase, gPhysBase;
 
 /* The firmware is called with HVC, not SMC. (start.s reads this too, at its physical address.) */
@@ -82,6 +101,40 @@ static int      psci_smp_stop_owner = -1;       /* the processor that began the 
 static bool     psci_smp_boot_wanted;           /* it was not the boot processor: that one is to finish */
 static bool     psci_smp_boot_busy;             /* ... and has begun to */
 static bool     psci_smp_stopping;              /* every other core switches itself off */
+static uint32_t psci_idle_mode;                 /* boot-arg psci_idle: 0=wfi, 1=standby, 2=rail-pc */
+static int64_t  psci_version_val;
+static int64_t  psci_suspend_features;
+static bool     psci_features_probed;
+static uint64_t psci_stat_wfi;
+static uint64_t psci_stat_pc_enter;
+static uint64_t psci_stat_pc_resume;
+static uint64_t psci_stat_pc_migrated;
+static uint64_t psci_stat_pc_skip_tmr;
+static uint64_t psci_stat_pc_fail;
+static uint64_t psci_rail_pc_min_ticks;
+static vm_offset_t psci_qtimer_base;
+static uint32_t    psci_qtimer_intid;
+static bool        psci_qtimer_ready;
+static uint64_t    psci_stat_cpu0_pc_enter;
+static uint64_t    psci_stat_qtimer_irq;
+static uint64_t    psci_stat_llcc_enter;
+static uint64_t    psci_llcc_min_ticks;
+
+static inline void
+psci_qtimer_disarm(void)
+{
+	if (psci_qtimer_base != 0) {
+		*(volatile uint32_t *)(psci_qtimer_base + QTIMER_CNTV_CTL) = QTIMER_CTL_IMASK;
+		__builtin_arm_dsb(DSB_SY);
+	}
+}
+
+static void
+psci_qtimer_irq(void *ctx __unused, uint32_t intid __unused)
+{
+	psci_qtimer_disarm();
+	os_atomic_inc(&psci_stat_qtimer_irq, relaxed);
+}
 
 static int64_t
 psci_call(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3)
@@ -124,6 +177,268 @@ psci_smp_init(void)
 	    size >= 3 && strncmp((const char *)prop, "hvc", 3) == 0) {
 		psci_smp_hvc = 1;
 	}
+	PE_parse_boot_argn("psci_idle", &psci_idle_mode, sizeof(psci_idle_mode));
+	psci_version_val = psci_call(PSCI_VERSION, 0, 0, 0);
+	psci_suspend_features = psci_call(PSCI_FEATURES, PSCI_CPU_SUSPEND, 0, 0);
+	psci_features_probed = true;
+}
+
+void
+psci_smp_log_features(void)
+{
+	if (!psci_features_probed) {
+		return;
+	}
+	printf("psci: version=%#llx cpu_suspend_features=%#llx psci_idle=%u\n",
+	    (unsigned long long)psci_version_val,
+	    (unsigned long long)psci_suspend_features, psci_idle_mode);
+}
+
+bool
+psci_smp_get_features(uint64_t *ver, uint64_t *susp_feat, uint32_t *idle_mode)
+{
+	if (!psci_features_probed) {
+		return false;
+	}
+	if (ver != NULL) {
+		*ver = (uint64_t)psci_version_val;
+	}
+	if (susp_feat != NULL) {
+		*susp_feat = (uint64_t)psci_suspend_features;
+	}
+	if (idle_mode != NULL) {
+		*idle_mode = psci_idle_mode;
+	}
+	return true;
+}
+
+bool
+psci_smp_init_broadcast_timer(vm_offset_t phys_base, uint32_t intid)
+{
+	if (os_atomic_load(&psci_qtimer_ready, acquire)) {
+		return true;
+	}
+	if (os_atomic_load(&psci_idle_mode, relaxed) < 3 ||
+	    phys_base == 0 || intid < 32) {
+		return false;
+	}
+	thread_bind(master_processor);
+	thread_block(THREAD_CONTINUE_NULL);
+	psci_qtimer_base = ml_io_map(phys_base, 0x1000);
+	if (psci_qtimer_base == 0) {
+		thread_bind(PROCESSOR_NULL);
+		return false;
+	}
+	psci_qtimer_disarm();
+	kern_return_t kr = gic_v3_spi_attach(intid, false, psci_qtimer_irq, NULL);
+	thread_bind(PROCESSOR_NULL);
+	if (kr == KERN_SUCCESS) {
+		psci_qtimer_intid = intid;
+		os_atomic_store(&psci_qtimer_ready, true, release);
+		printf("psci: broadcast QTimer ready at %#lx intid=%u\n", (unsigned long)phys_base, intid);
+		return true;
+	}
+	return false;
+}
+
+void
+psci_smp_cpu_idle_resumed(void)
+{
+	os_atomic_inc(&psci_stat_pc_resume, relaxed);
+	if (cpu_number() == master_cpu && os_atomic_load(&psci_qtimer_ready, acquire)) {
+		psci_qtimer_disarm();
+		cpu_data_t *cdp = getCpuDatap();
+		if (cdp != NULL && cdp->rtclock_timer.deadline != EndOfAllTime &&
+		    !cdp->rtclock_timer.has_expired) {
+			(void)setPop(cdp->rtclock_timer.deadline);
+		}
+	}
+}
+
+void
+psci_smp_idle_stats(uint64_t *wfi, uint64_t *pc_enter, uint64_t *pc_resume, uint64_t *pc_migrated, uint64_t *pc_skip_tmr, uint64_t *pc_fail)
+{
+	if (wfi != NULL) *wfi = os_atomic_load(&psci_stat_wfi, relaxed);
+	if (pc_enter != NULL) *pc_enter = os_atomic_load(&psci_stat_pc_enter, relaxed);
+	if (pc_resume != NULL) *pc_resume = os_atomic_load(&psci_stat_pc_resume, relaxed);
+	if (pc_migrated != NULL) *pc_migrated = os_atomic_load(&psci_stat_pc_migrated, relaxed);
+	if (pc_skip_tmr != NULL) *pc_skip_tmr = os_atomic_load(&psci_stat_pc_skip_tmr, relaxed);
+	if (pc_fail != NULL) *pc_fail = os_atomic_load(&psci_stat_pc_fail, relaxed);
+}
+
+void
+psci_smp_cpu0_idle_stats(uint64_t *cpu0_pc, uint64_t *qtimer_irq)
+{
+	if (cpu0_pc != NULL) *cpu0_pc = os_atomic_load(&psci_stat_cpu0_pc_enter, relaxed);
+	if (qtimer_irq != NULL) *qtimer_irq = os_atomic_load(&psci_stat_qtimer_irq, relaxed);
+}
+
+uint64_t
+psci_smp_llcc_enter_count(void)
+{
+	return os_atomic_load(&psci_stat_llcc_enter, relaxed);
+}
+
+static inline uint64_t
+psci_rail_pc_threshold_ticks(void)
+{
+	uint64_t min_ticks = os_atomic_load(&psci_rail_pc_min_ticks, relaxed);
+
+	if (__improbable(min_ticks == 0)) {
+		nanoseconds_to_absolutetime(1 * NSEC_PER_MSEC, &min_ticks);
+		os_atomic_store(&psci_rail_pc_min_ticks, min_ticks, relaxed);
+	}
+	return min_ticks;
+}
+
+static inline uint64_t
+psci_llcc_threshold_ticks(void)
+{
+	uint64_t min_ticks = os_atomic_load(&psci_llcc_min_ticks, relaxed);
+
+	if (__improbable(min_ticks == 0)) {
+		nanoseconds_to_absolutetime(10 * NSEC_PER_MSEC, &min_ticks);
+		os_atomic_store(&psci_llcc_min_ticks, min_ticks, relaxed);
+	}
+	return min_ticks;
+}
+
+bool
+psci_smp_cpu_standby(void)
+{
+	uint32_t mode = os_atomic_load(&psci_idle_mode, relaxed);
+	int64_t status;
+
+	if (mode == 0) {
+		return false;
+	}
+	if (mode >= 2) {
+		int cpu = cpu_number();
+		cpu_data_t *cdp = getCpuDatap();
+		bool idle_tmr_ok = cdp != NULL &&
+		    (cdp->idle_timer_deadline == 0 || cdp->idle_timer_deadline == EndOfAllTime);
+
+		if (cpu != master_cpu) {
+			bool no_local_timer = idle_tmr_ok &&
+			    (cdp->rtclock_timer.has_expired || cdp->rtclock_timer.deadline == EndOfAllTime);
+
+			if (idle_tmr_ok && !no_local_timer) {
+				uint64_t min_ticks = psci_rail_pc_threshold_ticks();
+				uint64_t now = mach_absolute_time();
+				if (cdp->rtclock_timer.deadline > now &&
+				    (cdp->rtclock_timer.deadline - now) >= min_ticks &&
+				    arm_timer_migrate_to_master()) {
+					no_local_timer = true;
+					os_atomic_inc(&psci_stat_pc_migrated, relaxed);
+				}
+			}
+
+			if (no_local_timer) {
+				uint64_t resume_pa = ml_static_vtop((vm_offset_t)&resume_idle_cpu);
+				uint32_t suspend_state = (mode >= 4) ? PSCI_IDLE_CLUSTER_LLCC_MODE : PSCI_IDLE_RAIL_PC_MODE;
+				if (cdp->cpu_reset_handler != resume_pa) {
+					cdp->cpu_reset_handler = resume_pa;
+					CleanPoC_DcacheRegion((vm_offset_t)cdp, sizeof(*cdp));
+					__builtin_arm_dsb(DSB_SY);
+				}
+				os_atomic_inc(&psci_stat_pc_enter, relaxed);
+				if (suspend_state == PSCI_IDLE_CLUSTER_LLCC_MODE) {
+					os_atomic_inc(&psci_stat_llcc_enter, relaxed);
+				}
+				status = psci_call(PSCI_CPU_SUSPEND, suspend_state,
+				    ml_static_vtop((vm_offset_t)&LowResetVectorBase), 0);
+				if (status == 0) {
+					return true;
+				}
+				os_atomic_inc(&psci_stat_pc_fail, relaxed);
+				if (suspend_state == PSCI_IDLE_CLUSTER_LLCC_MODE) {
+					if (os_atomic_cmpxchg(&psci_idle_mode, 4u, 3u, acq_rel)) {
+						printf("psci: CPU_SUSPEND llcc-off failed (%lld: %s); falling back to psci_idle=3\n",
+						    status, psci_error(status));
+					}
+					status = psci_call(PSCI_CPU_SUSPEND, PSCI_IDLE_RAIL_PC_MODE,
+					    ml_static_vtop((vm_offset_t)&LowResetVectorBase), 0);
+					if (status == 0) {
+						return true;
+					}
+					os_atomic_inc(&psci_stat_pc_fail, relaxed);
+				}
+				if (os_atomic_cmpxchg(&psci_idle_mode, mode, 1u, acq_rel)) {
+					printf("psci: CPU_SUSPEND rail-pc failed (%lld: %s); falling back to standby\n",
+					    status, psci_error(status));
+				}
+			} else {
+				os_atomic_inc(&psci_stat_pc_skip_tmr, relaxed);
+			}
+		} else if (mode >= 3 && os_atomic_load(&psci_qtimer_ready, acquire) &&
+		    idle_tmr_ok && !cdp->rtclock_timer.has_expired) {
+			uint64_t min_ticks = psci_rail_pc_threshold_ticks();
+			uint64_t llcc_ticks = psci_llcc_threshold_ticks();
+			uint64_t deadline = cdp->rtclock_timer.deadline;
+			uint64_t now = mach_absolute_time();
+			uint32_t tval = 0;
+			uint32_t suspend_state = PSCI_IDLE_RAIL_PC_MODE;
+
+			if (deadline == EndOfAllTime) {
+				tval = 0x7fffffffu;
+				if (mode >= 4) {
+					suspend_state = PSCI_IDLE_CLUSTER_LLCC_MODE;
+				}
+			} else if (deadline > now && (deadline - now) >= min_ticks) {
+				uint64_t delta = deadline - now;
+				tval = delta > 0x7fffffffULL ? 0x7fffffffu : (uint32_t)delta;
+				if (mode >= 4 && delta >= llcc_ticks) {
+					suspend_state = PSCI_IDLE_CLUSTER_LLCC_MODE;
+				}
+			}
+			if (tval != 0) {
+				uint64_t resume_pa = ml_static_vtop((vm_offset_t)&resume_idle_cpu);
+				if (cdp->cpu_reset_handler != resume_pa) {
+					cdp->cpu_reset_handler = resume_pa;
+					CleanPoC_DcacheRegion((vm_offset_t)cdp, sizeof(*cdp));
+					__builtin_arm_dsb(DSB_SY);
+				}
+				*(volatile uint32_t *)(psci_qtimer_base + QTIMER_CNTV_TVAL) = tval;
+				*(volatile uint32_t *)(psci_qtimer_base + QTIMER_CNTV_CTL) = QTIMER_CTL_ENABLE;
+				__builtin_arm_dsb(DSB_SY);
+				os_atomic_inc(&psci_stat_pc_enter, relaxed);
+				os_atomic_inc(&psci_stat_cpu0_pc_enter, relaxed);
+				if (suspend_state == PSCI_IDLE_CLUSTER_LLCC_MODE) {
+					os_atomic_inc(&psci_stat_llcc_enter, relaxed);
+				}
+				status = psci_call(PSCI_CPU_SUSPEND, suspend_state,
+				    ml_static_vtop((vm_offset_t)&LowResetVectorBase), 0);
+				psci_qtimer_disarm();
+				if (status == 0) {
+					return true;
+				}
+				os_atomic_inc(&psci_stat_pc_fail, relaxed);
+				if (suspend_state == PSCI_IDLE_CLUSTER_LLCC_MODE) {
+					if (os_atomic_cmpxchg(&psci_idle_mode, 4u, 3u, acq_rel)) {
+						printf("psci: CPU0 llcc-off failed (%lld: %s); falling back to psci_idle=3\n",
+						    status, psci_error(status));
+					}
+				} else if (os_atomic_cmpxchg(&psci_idle_mode, 3u, 2u, acq_rel)) {
+					printf("psci: CPU0 rail-pc failed (%lld: %s); falling back to psci_idle=2\n",
+					    status, psci_error(status));
+				}
+			} else {
+				os_atomic_inc(&psci_stat_pc_skip_tmr, relaxed);
+			}
+		} else {
+			os_atomic_inc(&psci_stat_pc_skip_tmr, relaxed);
+		}
+	}
+	os_atomic_inc(&psci_stat_wfi, relaxed);
+	status = psci_call(PSCI_CPU_SUSPEND, PSCI_IDLE_WFI_MODE, 0, 0);
+	if (status != 0) {
+		if (os_atomic_cmpxchg(&psci_idle_mode, 1u, 0u, acq_rel)) {
+			printf("psci: CPU_SUSPEND standby failed (%lld: %s); falling back to wfi\n",
+			    status, psci_error(status));
+		}
+		return false;
+	}
+	return true;
 }
 
 /* A processor other than the boot processor says how far it has come. */
@@ -291,6 +606,10 @@ psci_smp_stop_others(void)
 	int me, max_cpu;
 	uint64_t now, deadline;
 
+	if (os_atomic_xchg(&psci_qtimer_ready, false, acq_rel)) {
+		psci_qtimer_disarm();
+		gic_v3_spi_detach(psci_qtimer_intid);
+	}
 	if (psci_smp_started == 0) {
 		return;                 /* there is only this one */
 	}

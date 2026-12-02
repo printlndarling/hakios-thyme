@@ -14724,8 +14724,8 @@ mhi_cellular_thread(__unused void *parameter, __unused wait_result_t result)
 		mhi_ims_vendor_catchup(out, in);
 		mhi_voice_retry(out, in);
 		(void)mhi_qrtr_pump(out, in, 1500, "between the cellular polls");
-		for (unsigned ms = 0; ms < 400 && cellular_wanted; ms += 100) {
-			delay(100000);
+		if (cellular_wanted) {
+			mhi_bb_idle(400);
 		}
 		cycles++;
 	}
@@ -15329,7 +15329,11 @@ mhi_bb_bridge_run(struct mhi_channel *out, struct mhi_channel *in, unsigned mode
 			umi_bb_report((unsigned)(now / 1000000ull));
 			mhi_bb_log_at = now + 60000000ull;
 		}
-		mhi_bb_idle((now - quiet_at < 2000000ull || now - mhi_bb_active_at < 2000000ull) ? 1 : 50);
+		uint64_t since_quiet = now - quiet_at, since_active = now - mhi_bb_active_at;
+		uint32_t hold_ms = (since_quiet < 50000ull || since_active < 50000ull) ? 1 :
+		    (since_quiet < 200000ull || since_active < 200000ull) ? 10 :
+		    (since_quiet < 500000ull || since_active < 500000ull) ? 50 : 100;
+		mhi_bb_idle(hold_ms);
 	}
 	mhi_bb_data_open = false;
 	__atomic_store_n(&mhi_bb_live, 0, __ATOMIC_RELEASE);

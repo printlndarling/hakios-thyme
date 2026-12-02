@@ -2215,7 +2215,7 @@ for_darwin(void)
 		bool failed, up;
 
 		if (!darwin_wants) {
-			sleep_ms(20);
+			sleep_ms(200);
 			continue;
 		}
 		lck_mtx_lock(&mic_lock);
@@ -2251,7 +2251,7 @@ for_darwin(void)
 			}
 			/* (not again until Darwin has closed the device and opened it again) */
 			while (darwin_wants && !stopping) {
-				sleep_ms(20);
+				sleep_ms(200);
 			}
 		}
 	}

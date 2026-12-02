@@ -336,6 +336,7 @@ umi_qrtr_send(struct hakios_qrtr_port *port, uint32_t node, uint32_t dst_port,
 	lck_mtx_lock(&umi_mhi_lock);
 	int error = umi_qrtr_send_locked(port, node, dst_port, data, length);
 	lck_mtx_unlock(&umi_mhi_lock);
+	if (!error) wakeup(&umi_poll_wanted);
 	return error;
 }
 
@@ -371,12 +372,14 @@ umi_qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t versio
 }
 
 static int
-umi_qrtr_poll_locked(struct hakios_qrtr_port *port, uint32_t timeout_ms)
+umi_qrtr_poll_locked(struct hakios_qrtr_port *port, uint32_t timeout_ms, unsigned *received_out)
 {
 	unsigned received = 0;
+	if (received_out) *received_out = 0;
 	if (port != &umi_qrtr.port || !port->active || umi_qrtr.mhi == NULL)
 		return EINVAL;
 	int error = umi_mhi_poll_ipcr(umi_qrtr.mhi, timeout_ms, &received);
+	if (received_out) *received_out = received;
 	return error ? error : umi_qrtr_flush_resume();
 }
 
@@ -384,7 +387,7 @@ static int
 umi_qrtr_poll(struct hakios_qrtr_port *port, uint32_t timeout_ms)
 {
 	lck_mtx_lock(&umi_mhi_lock);
-	int error = umi_qrtr_poll_locked(port, timeout_ms);
+	int error = umi_qrtr_poll_locked(port, timeout_ms, NULL);
 	lck_mtx_unlock(&umi_mhi_lock);
 	return error;
 }
@@ -392,16 +395,32 @@ umi_qrtr_poll(struct hakios_qrtr_port *port, uint32_t timeout_ms)
 static void
 umi_wifi_poll_thread(__unused void *argument)
 {
+	unsigned idle_ms = 1, quiet = 0;
 	while (os_atomic_load(&umi_poll_wanted, acquire)) {
-		int error = umi_qrtr_poll(&umi_qrtr.port, 1);
+		unsigned received = 0;
+		lck_mtx_lock(&umi_mhi_lock);
+		int error = umi_qrtr_poll_locked(&umi_qrtr.port, 1, &received);
+		lck_mtx_unlock(&umi_mhi_lock);
 		if (error && error != EINVAL && error != EBUSY) {
 			hakios_tl("UMI Wi-Fi: background MHI polling failed: %d\n", error);
 			break;
 		}
-		struct timespec pause = { .tv_sec = 0, .tv_nsec = NSEC_PER_MSEC };
-		msleep(&umi_poll_wanted, NULL, PZERO, "umi-ipcr", &pause);
+		if (received > 0) {
+			idle_ms = 1;
+			quiet = 0;
+			continue;
+		}
+		if (quiet < 8) {
+			quiet++;
+		} else if (idle_ms < 50) {
+			idle_ms *= 2;
+			if (idle_ms > 50) idle_ms = 50;
+		}
+		struct timespec pause = { .tv_sec = 0, .tv_nsec = (long)idle_ms * NSEC_PER_MSEC };
+		(void)msleep(&umi_poll_wanted, NULL, PZERO, "umi-ipcr", &pause);
 	}
 	os_atomic_store(&umi_poll_finished, true, release);
+	wakeup(&umi_poll_finished);
 }
 
 static void

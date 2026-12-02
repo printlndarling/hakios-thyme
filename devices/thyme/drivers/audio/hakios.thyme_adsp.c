@@ -81,6 +81,7 @@
 #include <kern/kalloc.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <libkern/libkern.h>
 #include <os/atomic_private.h>
 #include <mach/mach_types.h>
@@ -628,6 +629,7 @@ static struct block aoss = { "mailbox", 0x0c300000, 0x400 };
 #define IPCC_SMP2P              2u
 
 static struct block ipcc = { "ipcc", 0x00408000, 0x1000 };
+static void adsp_link_wake(void);
 
 static struct {
 	uint32_t glink, smp2p, said;
@@ -639,15 +641,17 @@ static struct {
  * processor's) is left for whoever listens for it: IPCC names the same one until it is cleared,
  * so the look ends there.
  */
-static void
+static bool
 doorbells(void)
 {
+	bool heard = false;
 	for (unsigned i = 0; i < 8; i++) {
 		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
 
 		if (who == IPCC_NOBODY || who >> 16 != IPCC_LPASS) {
-			return;
+			return heard;
 		}
+		heard = true;
 		wr(ipcc.base + IPCC_CLEAR, who);
 		doorbell.glink += (who & 0xffff) == IPCC_GLINK;
 		doorbell.smp2p += (who & 0xffff) == IPCC_SMP2P;
@@ -659,6 +663,7 @@ doorbells(void)
 			    who & 0xffff);
 		}
 	}
+	return heard;
 }
 
 static uint32_t our_box;                /* where in the message memory our mailbox is; 0: not open */
@@ -2136,6 +2141,7 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
 	settle();
 	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_GLINK);
 	glink.said++;
+	adsp_link_wake();
 	return true;
 }
 
@@ -3055,6 +3061,29 @@ battmgr_stop(void)
 /* ---- the link's thread ----------------------------------------------------------------------------- */
 
 static volatile bool link_wanted, link_runs;
+static int adsp_link_wait_chan;
+static volatile uint32_t adsp_link_kick;
+
+static void
+adsp_link_wake(void)
+{
+	os_atomic_inc(&adsp_link_kick, release);
+	thread_wakeup((event_t)&adsp_link_wait_chan);
+}
+
+static void
+link_wait_us(uint32_t us)
+{
+	uint64_t deadline;
+	uint32_t kick = os_atomic_load(&adsp_link_kick, acquire);
+	clock_interval_to_deadline(us, NSEC_PER_USEC, &deadline);
+	(void)assert_wait_deadline((event_t)&adsp_link_wait_chan, THREAD_UNINT, deadline);
+	if (!link_wanted || os_atomic_load(&adsp_link_kick, acquire) != kick) {
+		clear_wait(current_thread(), THREAD_AWAKENED);
+	} else {
+		thread_block(THREAD_CONTINUE_NULL);
+	}
+}
 
 static void
 link_thread(__unused void *parameter, __unused wait_result_t result)
@@ -3062,13 +3091,19 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	struct smp2p words, last;
 	struct glink_packet *packet;
 	bool gave_up = false;
+	uint32_t idle_us = 2000;
 
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
-		sleep_us(1000);
-		doorbells();
+		bool active = false;
+		uint32_t kick_before = os_atomic_load(&adsp_link_kick, acquire);
+
+		if (doorbells()) {
+			active = true;
+		}
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
+			active = true;
 			last = words;
 			dsp_listen(&words);
 			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
@@ -3096,6 +3131,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			if (packet == NULL) {
 				break;
 			}
+			active = true;
 			if (from == CHANNEL_QRTR) {
 				qrtr_input(packet->data, packet->length);
 			} else if (from == CHANNEL_PMIC) {
@@ -3105,6 +3141,15 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			}
 			kfree_data(packet, sizeof(*packet) + packet->length);
 		}
+		if (!link_wanted) {
+			break;
+		}
+		if (active || os_atomic_load(&adsp_link_kick, acquire) != kick_before) {
+			idle_us = 2000;
+		} else {
+			idle_us = (idle_us < 8000) ? 8000 : (idle_us < 20000) ? 20000 : 50000;
+		}
+		link_wait_us(idle_us);
 	}
 	link_runs = false;
 	thread_terminate(current_thread());
@@ -3117,6 +3162,7 @@ link_stop(void)
 
 	if (link_runs) {
 		link_wanted = false;
+		adsp_link_wake();
 		for (unsigned ms = 0; ms < 2000 && link_runs; ms++) {
 			sleep_ms(1);
 		}

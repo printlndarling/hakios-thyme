@@ -617,7 +617,7 @@ serve(void)
 				break;
 			}
 		}
-		wait_ms(20);
+		wait_ms(lit ? 20 : 200);
 	}
 	if (lit) {
 		(void)dark();

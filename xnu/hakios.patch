@@ -119,10 +119,10 @@ index 4b83160780c3..8997af1f0e1b 100644
  include $(MakeInc_rule)
  include $(MakeInc_dir)
 diff --git a/bsd/conf/files b/bsd/conf/files
-index 44274016a4cf..dfa9443e2145 100644
+index 44274016a4cf..bd0dbdca3be2 100644
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -109,6 +109,83 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
+@@ -109,6 +109,85 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
  bsd/dev/unix_startup.c			standard
  
  bsd/dev/monotonic.c optional monotonic
@@ -193,6 +193,8 @@ index 44274016a4cf..dfa9443e2145 100644
 +bsd/dev/hakios.thyme_thermal.c           optional hakios_thyme_power
 +bsd/dev/hakios.thyme_slpi.c              optional hakios_thyme_slpi
 +bsd/dev/hakios.thyme_slpi_dma.cpp        optional hakios_thyme_slpi
++bsd/dev/hakios.thyme_usb.c               optional hakios_thyme_usb
++bsd/dev/hakios.thyme_usbmux.c            optional hakios_thyme_usb
 +bsd/dev/hakios.thyme_wifi.c              optional hakios_thyme_wifi
 +bsd/dev/hakios.thyme_wlfw.c              optional hakios_thyme_wifi
 +bsd/dev/hakios.thyme_lx.c                optional hakios_thyme_wifi
@@ -206,7 +208,7 @@ index 44274016a4cf..dfa9443e2145 100644
  bsd/dev/dev_perfmon.c optional config_perfmon
  
  bsd/libkern/crc32.c			standard
-@@ -155,6 +232,52 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
+@@ -155,6 +234,52 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
  bsd/miscfs/mockfs/mockfs_fsnode.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vfsops.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vnops.c	optional mockfs
@@ -259,7 +261,7 @@ index 44274016a4cf..dfa9443e2145 100644
  
  bsd/miscfs/routefs/routefs_ops.c	optional routefs
  
-@@ -361,6 +484,7 @@ bsd/security/audit/audit_syscalls.c		standard
+@@ -361,6 +486,7 @@ bsd/security/audit/audit_syscalls.c		standard
  bsd/security/audit/audit_worker.c		optional config_audit
  
  bsd/pthread/pthread_shims.c		standard
@@ -267,7 +269,7 @@ index 44274016a4cf..dfa9443e2145 100644
  bsd/pthread/pthread_priority.c		standard
  bsd/pthread/pthread_workqueue.c		standard
  
-@@ -383,6 +507,7 @@ bsd/kern/kern_debug.c			standard
+@@ -383,6 +509,7 @@ bsd/kern/kern_debug.c			standard
  bsd/kern/kern_symfile.c			standard
  bsd/kern/kern_descrip.c			standard
  bsd/kern/kern_guarded.c			standard
@@ -276,7 +278,7 @@ index 44274016a4cf..dfa9443e2145 100644
  bsd/kern/kern_control.c			optional networking
  bsd/kern/kern_exec.c			standard
 diff --git a/bsd/dev/arm/km.c b/bsd/dev/arm/km.c
-index fd7a94b..dcd2518 100644
+index fd7a94b20794..dcd2518f83e5 100644
 --- a/bsd/dev/arm/km.c
 +++ b/bsd/dev/arm/km.c
 @@ -205,6 +205,15 @@ kmioctl(dev_t dev, u_long cmd, caddr_t data, int flag, proc_t p)
@@ -823,7 +825,7 @@ index 95192dd62449..b00da803b5b4 100644
  
  	/*
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
-index 1d71c66629fb..ab6757b260e9 100644
+index 1d71c66629fb..320b393203bc 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
 @@ -1157,6 +1157,9 @@ SYSCTL_PROC(_vm, OID_AUTO, shared_region_control,
@@ -1098,7 +1100,7 @@ index 1d71c66629fb..ab6757b260e9 100644
  	int error = 0;
  	int     ptr_size = (imgp->ip_flags & IMGPF_WAS_64BIT_ADDR) ? 8 : 4;
  	int new_ptr_size = (imgp->ip_flags & IMGPF_IS_64BIT_ADDR) ? 8 : 4;
-@@ -5759,6 +5923,33 @@ exec_extract_strings(struct image_params *imgp)
+@@ -5759,6 +5929,33 @@ exec_extract_strings(struct image_params *imgp)
  		imgp->ip_envc++;
  	}
  
@@ -1132,7 +1134,7 @@ index 1d71c66629fb..ab6757b260e9 100644
  	/* Save space for envv[] NULL terminator */
  	if (imgp->ip_argspace < new_ptr_size) {
  		error = E2BIG;
-@@ -6636,7 +6827,23 @@ handle_mac_transition:
+@@ -6636,7 +6833,23 @@ handle_mac_transition:
  	}
  
  	/* Update the process' identity version and set the security token */
@@ -1157,7 +1159,7 @@ index 1d71c66629fb..ab6757b260e9 100644
  	task_set_uniqueid(task);
  	set_security_token_task_internal(p, task);
  
-@@ -7538,6 +7745,11 @@ process_signature(proc_t p, struct image_params *imgp)
+@@ -7538,6 +7751,11 @@ process_signature(proc_t p, struct image_params *imgp)
  	}
  
  done:
@@ -1287,6 +1289,119 @@ index 003cfb074a99..c597065f24f1 100644
  
  	if (sock == NULL) {
  		return EINVAL;
+diff --git a/bsd/kern/subr_log.c b/bsd/kern/subr_log.c
+index 3ff76469965d..c8fa5d1e6bef 100644
+--- a/bsd/kern/subr_log.c
++++ b/bsd/kern/subr_log.c
+@@ -79,6 +79,7 @@
+ #include <os/log_private.h>
+ #include <sys/ioctl.h>
+ #include <sys/msgbuf.h>
++#include <dev/hakios.kmsg.h>
+ #include <sys/file_internal.h>
+ #include <sys/errno.h>
+ #include <sys/select.h>
+@@ -145,6 +146,10 @@ struct firehose_chunk_s oslog_boot_buf = {
+ firehose_chunk_t firehose_boot_chunk = &oslog_boot_buf;
+ struct msgbuf msgbuf = {.msg_magic  = MSG_MAGIC, .msg_size = sizeof(smsg_bufc), .msg_bufx = 0, .msg_bufr = 0, .msg_bufc = smsg_bufc};
+ struct msgbuf *msgbufp __attribute__((used)) = &msgbuf;
++/* Cursor state is maintained under the same lock as the kernel message ring. */
++static int hdb_usb_log;
++static uint64_t hdb_log_tail;
++static size_t hdb_log_valid;
+ 
+ int     oslog_open = 0;
+ bool    os_log_wakeup = false;
+@@ -569,6 +574,12 @@ STARTUP(OSLOG, STARTUP_RANK_SECOND, oslog_init_firehose);
+ void
+ log_putc_locked(struct msgbuf *mbp, char c)
+ {
++	if (__improbable(hdb_usb_log == 1 && mbp == msgbufp)) {
++		hdb_log_tail++;
++		if (hdb_log_valid < (size_t)mbp->msg_size) {
++			hdb_log_valid++;
++		}
++	}
+ 	mbp->msg_bufc[mbp->msg_bufx++] = c;
+ 	if (mbp->msg_bufx >= mbp->msg_size) {
+ 		mbp->msg_bufx = 0;
+@@ -678,6 +689,7 @@ log_setsize(size_t size)
+ 	msgbufp->msg_bufr = new_bufr;
+ 
+ 	msgbufp->msg_size = new_logsize;
++	hdb_log_valid = MIN(hdb_log_valid, (size_t)new_logsize);
+ 	msgbufp->msg_bufc = new_logdata;
+ 
+ 	bsd_log_unlock();
+@@ -728,6 +740,56 @@ sysctl_kern_msgbuf(struct sysctl_oid *oidp __unused,
+ 	return error;
+ }
+ 
++/* Non-destructive, independent cursors over kernel messages in an explicit debug boot. */
++static int
++sysctl_hakios_hdb_kmsg(struct sysctl_oid *oidp __unused,
++    void *arg1 __unused, int arg2 __unused, struct sysctl_req *req)
++{
++	if (hdb_usb_log != 1) {
++		return ENOENT;
++	}
++	if (req->p == NULL || proc_suser(req->p) != 0) {
++		return EPERM;
++	}
++	uint64_t cursor = HAKIOS_KMSG_LIVE;
++	if (req->newlen != sizeof(cursor) || req->newptr == USER_ADDR_NULL) {
++		return EINVAL;
++	}
++	int error = SYSCTL_IN(req, &cursor, sizeof(cursor));
++	if (error) {
++		return error;
++	}
++
++	struct hakios_kmsg_batch *batch = kalloc_data(sizeof(*batch), Z_WAITOK);
++	if (!batch) {
++		return ENOMEM;
++	}
++	bsd_log_lock_safe();
++	uint64_t tail = hdb_log_tail;
++	uint64_t earliest = tail - hdb_log_valid;
++	uint64_t first = cursor == HAKIOS_KMSG_LIVE ? tail : MAX(cursor, earliest);
++	if (first <= tail) {
++		size_t available = (size_t)(tail - first);
++		size_t count = MIN(available, sizeof(batch->bytes));
++		batch->first = first;
++		batch->next = first + count;
++		size_t ring_size = (size_t)msgbufp->msg_size;
++		size_t offset = ((size_t)msgbufp->msg_bufx + ring_size - available) % ring_size;
++		size_t chunk = MIN(count, ring_size - offset);
++		memcpy(batch->bytes, msgbufp->msg_bufc + offset, chunk);
++		memcpy(batch->bytes + chunk, msgbufp->msg_bufc, count - chunk);
++		bsd_log_unlock();
++		error = SYSCTL_OUT(req, batch, offsetof(struct hakios_kmsg_batch, bytes) + count);
++	} else {
++		bsd_log_unlock();
++		error = EINVAL;
++	}
++	kfree_data(batch, sizeof(*batch));
++	return error;
++}
++SYSCTL_PROC(_kern, OID_AUTO, hakios_hdb_kmsg, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_WR | CTLFLAG_LOCKED,
++    NULL, 0, sysctl_hakios_hdb_kmsg, "S,hakios_kmsg_batch", "debug kernel message cursor");
++
+ /*
+  * This should be called by /sbin/dmesg only via libproc.
+  * It returns as much data still in the buffer as possible.
+@@ -863,3 +925,11 @@ oslog_init_msgbuf(void)
+ STARTUP(OSLOG, STARTUP_RANK_SECOND, oslog_init_msgbuf);
+ 
+ #endif
++
++__startup_func
++static void
++hakios_hdb_kmsg_init(void)
++{
++	PE_parse_boot_argn("hdb_usb_log", &hdb_usb_log, sizeof(hdb_usb_log));
++}
++STARTUP(OSLOG, STARTUP_RANK_SECOND, hakios_hdb_kmsg_init);
 diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 index 4ca22ee4371a..e95e618b4cb6 100644
 --- a/bsd/kern/sys_generic.c
@@ -2210,10 +2325,10 @@ index 83259ebf9835..8864e5c7cc41 100644
  DOCONFDEPS += $(MASTERCONFDIR)/MASTER.$(DOCONF_ARCH_CONFIG_LC).$(CURRENT_MACHINE_CONFIG_LC)
  endif
 diff --git a/iokit/conf/files b/iokit/conf/files
-index 5fb0a52062e0..922dfd474997 100644
+index 5fb0a52062e0..2b4721054186 100644
 --- a/iokit/conf/files
 +++ b/iokit/conf/files
-@@ -79,6 +79,20 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
+@@ -79,6 +79,21 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
  iokit/Kernel/IOGuardPageMemoryDescriptor.cpp		optional iokitcpp
  
  iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
@@ -2227,6 +2342,7 @@ index 5fb0a52062e0..922dfd474997 100644
 +iokit/Kernel/hakios.wlan.cpp             optional hakios_wifi iokitcpp
 +iokit/Kernel/hakios.thyme_bluetooth.cpp  optional hakios_thyme_bt iokitcpp
 +iokit/Kernel/hakios.thyme_gpu.cpp        optional hakios_thyme_adreno iokitcpp
++iokit/Kernel/hakios.thyme_baseband.cpp   optional hakios_thyme_modem_pcie iokitcpp
 +iokit/Kernel/hakios.thyme_wlan.cpp       optional hakios_thyme_wifi iokitcpp
 +# end of the HakiOS drivers
 +iokit/Kernel/MiniAppleKeyStore.cpp			optional iokitcpp
@@ -2403,8 +2519,20 @@ index 0316792a3f42..b9c195b09cd1 100644
  
  # Assume LTO scaling by default, unless it is being explicitly passed on the command-line
  LARGE_BUILD_FOOTPRINT := $(if $(BUILD_LTO),$(BUILD_LTO),1)
+diff --git a/osfmk/arm/Makefile b/osfmk/arm/Makefile
+index 7900cccfb58b..5b3c7018df9e 100644
+--- a/osfmk/arm/Makefile
++++ b/osfmk/arm/Makefile
+@@ -57,6 +57,7 @@ INSTALL_KF_MD_LCL_LIST = \
+ EXPORT_MD_LIST = \
+ 		caches_internal.h \
+ 		dbgwrap.h \
++		hakios_idle_trace.h \
+ 		machine_cpu.h \
+ 		machine_kpc.h \
+ 		pmap_public.h \
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index e26a1d70f470..f91095c98d26 100644
+index e26a1d70f470..92c74bd62d80 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
 @@ -73,6 +73,9 @@
@@ -2563,6 +2691,112 @@ index e26a1d70f470..f91095c98d26 100644
  
  #if APPLE_ARM64_ARCH_FAMILY
  	configure_late_apple_regs();
+@@ -821,7 +854,16 @@ arm_init_idle_cpu(
+ 		arm_debug_set(NULL);
+ 	}
+ 
++#if defined(GENERIC_GIC_V3_IRQ)
++	extern void gic_v3_irq_cpu_resume(void);
++	gic_v3_irq_cpu_resume();
++#endif
++
+ 	fiq_context_init(FALSE);
+ 
++#if defined(GENERIC_PSCI_SMP)
++	psci_smp_cpu_idle_resumed();
++#endif
++
+ 	cpu_idle_exit(TRUE);
+ }
+diff --git a/osfmk/arm/arm_timer.c b/osfmk/arm/arm_timer.c
+index 72f720927fde..6bff447287e7 100644
+--- a/osfmk/arm/arm_timer.c
++++ b/osfmk/arm/arm_timer.c
+@@ -290,3 +290,26 @@ timer_call_get_priority_params(void)
+ {
+ 	return &tcoal_prio_params_init;
+ }
++
++boolean_t
++arm_timer_migrate_to_master(void)
++{
++	cpu_data_t *cdp = getCpuDatap();
++	cpu_data_t *master_cdp = cpu_datap(master_cpu);
++	boolean_t need_resync = FALSE;
++	int moved;
++
++	if (cdp == NULL || master_cdp == NULL || cdp == master_cdp) {
++		return FALSE;
++	}
++	moved = timer_queue_migrate_all(&cdp->rtclock_timer.queue, &master_cdp->rtclock_timer.queue, &need_resync);
++	if (moved > 0 || moved == -2) {
++		cdp->rtclock_timer.deadline = EndOfAllTime;
++		setPop(EndOfAllTime);
++		if (need_resync) {
++			cpu_signal(master_cdp, SIGPdec, NULL, NULL);
++		}
++		return TRUE;
++	}
++	return FALSE;
++}
+diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
+index abf7ec7826e8..71fde6aefc7f 100644
+--- a/osfmk/arm/cpu_common.c
++++ b/osfmk/arm/cpu_common.c
+@@ -43,6 +43,7 @@
+ #include <arm/caches_internal.h>
+ #include <arm/cpu_data_internal.h>
+ #include <arm/cpu_internal.h>
++#include <arm/hakios_idle_trace.h>
+ #include <arm/misc_protos.h>
+ #include <arm/machine_cpu.h>
+ #include <arm/rtclock.h>
+@@ -410,7 +411,7 @@ cpu_signal_internal(cpu_data_t *target_proc,
+     unsigned int signal,
+     void *p0,
+     void *p1,
+-    boolean_t defer)
++    boolean_t defer, __unused enum hakios_ast_source source)
+ {
+ 	unsigned int    Check_SIGPdisabled;
+ 	int             current_signals;
+@@ -499,6 +500,12 @@ cpu_signal_internal(cpu_data_t *target_proc,
+ 	__builtin_arm_dsb(DSB_ISHST);
+ 
+ 	if (!(target_proc->cpu_signal & SIGPdisabled)) {
++#if defined(__arm64__)
++		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++			ml_hakios_ipi_trace_send(current_proc->cpu_number, signal, defer, source,
++			    (current_signals & SIGPast) != 0);
++		}
++#endif
+ 		if (defer) {
+ #if defined(HAS_IPI)
+ 			if (gFastIPI) {
+@@ -532,13 +539,21 @@ cpu_signal(cpu_data_t *target_proc,
+     void *p0,
+     void *p1)
+ {
+-	return cpu_signal_internal(target_proc, signal, p0, p1, FALSE);
++	return cpu_signal_internal(target_proc, signal, p0, p1, FALSE, HAKIOS_AST_OTHER);
+ }
+ 
++#if defined(__arm64__)
++kern_return_t
++cpu_signal_ast(cpu_data_t *target_proc, enum hakios_ast_source source)
++{
++	return cpu_signal_internal(target_proc, SIGPast, NULL, NULL, FALSE, source);
++}
++#endif
++
+ kern_return_t
+ cpu_signal_deferred(cpu_data_t *target_proc)
+ {
+-	return cpu_signal_internal(target_proc, SIGPnop, NULL, NULL, TRUE);
++	return cpu_signal_internal(target_proc, SIGPnop, NULL, NULL, TRUE, HAKIOS_AST_OTHER);
+ }
+ 
+ void
 diff --git a/osfmk/arm/cpu_internal.h b/osfmk/arm/cpu_internal.h
 index 73cae00a364d..6870f94ea39e 100644
 --- a/osfmk/arm/cpu_internal.h
@@ -2739,78 +2973,8 @@ index b9549da357b4..cca31ea32502 100644
  #define __USES_V_CRYPTO_INTRINSICS 1
  #else
  #define __USES_V_CRYPTO_INTRINSICS 0
-diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
-index abf7ec7826e8..71fde6aefc7f 100644
---- a/osfmk/arm/cpu_common.c
-+++ b/osfmk/arm/cpu_common.c
-@@ -43,6 +43,7 @@
- #include <arm/caches_internal.h>
- #include <arm/cpu_data_internal.h>
- #include <arm/cpu_internal.h>
-+#include <arm/hakios_idle_trace.h>
- #include <arm/misc_protos.h>
- #include <arm/machine_cpu.h>
- #include <arm/rtclock.h>
-@@ -410,7 +411,7 @@ cpu_signal_internal(cpu_data_t *target_proc,
-     unsigned int signal,
-     void *p0,
-     void *p1,
--    boolean_t defer)
-+    boolean_t defer, __unused enum hakios_ast_source source)
- {
- 	unsigned int    Check_SIGPdisabled;
- 	int             current_signals;
-@@ -499,6 +500,12 @@ cpu_signal_internal(cpu_data_t *target_proc,
- 	__builtin_arm_dsb(DSB_ISHST);
- 
- 	if (!(target_proc->cpu_signal & SIGPdisabled)) {
-+#if defined(__arm64__)
-+		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
-+			ml_hakios_ipi_trace_send(current_proc->cpu_number, signal, defer, source,
-+			    (current_signals & SIGPast) != 0);
-+		}
-+#endif
- 		if (defer) {
- #if defined(HAS_IPI)
- 			if (gFastIPI) {
-@@ -532,13 +539,21 @@ cpu_signal(cpu_data_t *target_proc,
-     void *p0,
-     void *p1)
- {
--	return cpu_signal_internal(target_proc, signal, p0, p1, FALSE);
-+	return cpu_signal_internal(target_proc, signal, p0, p1, FALSE, HAKIOS_AST_OTHER);
- }
- 
-+#if defined(__arm64__)
-+kern_return_t
-+cpu_signal_ast(cpu_data_t *target_proc, enum hakios_ast_source source)
-+{
-+	return cpu_signal_internal(target_proc, SIGPast, NULL, NULL, FALSE, source);
-+}
-+#endif
-+
- kern_return_t
- cpu_signal_deferred(cpu_data_t *target_proc)
- {
--	return cpu_signal_internal(target_proc, SIGPnop, NULL, NULL, TRUE);
-+	return cpu_signal_internal(target_proc, SIGPnop, NULL, NULL, TRUE, HAKIOS_AST_OTHER);
- }
- 
- void
-diff --git a/osfmk/arm/Makefile b/osfmk/arm/Makefile
-index 7900cccfb58b..5b3c7018df9e 100644
---- a/osfmk/arm/Makefile
-+++ b/osfmk/arm/Makefile
-@@ -57,6 +57,7 @@ INSTALL_KF_MD_LCL_LIST = \
- EXPORT_MD_LIST = \
- 		caches_internal.h \
- 		dbgwrap.h \
-+		hakios_idle_trace.h \
- 		machine_cpu.h \
- 		machine_kpc.h \
- 		pmap_public.h \
 diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
-index 94e91306b143..47adda211b61 100644
+index 94e91306b143..33e2275922d5 100644
 --- a/osfmk/arm64/cpu.c
 +++ b/osfmk/arm64/cpu.c
 @@ -43,6 +43,7 @@
@@ -2821,7 +2985,17 @@ index 94e91306b143..47adda211b61 100644
  #include <arm/misc_protos.h>
  #include <arm/machine_cpu.h>
  #include <arm/rtclock.h>
-@@ -477,6 +478,86 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+@@ -55,6 +56,9 @@
+ #include <pexpert/device_tree.h>
+ #include <sys/kdebug.h>
+ #include <arm/machine_routines.h>
++#if defined(GENERIC_PSCI_SMP)
++#include <arm64/psci_smp.h>
++#endif
+ 
+ #include <machine/atomic.h>
+ 
+@@ -477,6 +481,86 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
  	return ipending || (nirqc != irqc);
  }
  
@@ -2908,7 +3082,7 @@ index 94e91306b143..47adda211b61 100644
  /*
   *	Routine:	cpu_idle
   *	Function:
-@@ -568,7 +649,12 @@ cpu_idle(void)
+@@ -568,7 +652,12 @@ cpu_idle(void)
  #endif /* MONOTONIC */
  
  	if (wfi) {
@@ -2922,7 +3096,7 @@ index 94e91306b143..47adda211b61 100644
  		platform_cache_idle_enter();
  #endif
  
-@@ -584,6 +670,9 @@ cpu_idle(void)
+@@ -584,9 +673,16 @@ cpu_idle(void)
  		// <rdar://problem/15827409> CPU1 Stuck in WFIWT Because of MMU Prefetch
  		typhoon_prepare_for_wfi();
  #endif
@@ -2932,8 +3106,15 @@ index 94e91306b143..47adda211b61 100644
  		__builtin_arm_dsb(DSB_SY);
  #if HAS_RETENTION_STATE
  		arm64_retention_wfi();
++#elif defined(GENERIC_PSCI_SMP)
++		if (!psci_smp_cpu_standby()) {
++			__builtin_arm_wfi();
++		}
+ #else
+ 		__builtin_arm_wfi();
+ #endif
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index e76e7e70ab9c..de13fbcb6c43 100644
+index e76e7e70ab9c..d96dd57fd31d 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
 @@ -734,6 +734,9 @@ ml_get_machine_mem(void)
@@ -2972,7 +3153,7 @@ index e76e7e70ab9c..de13fbcb6c43 100644
 + * first, stays alone: the scheduler idles a secondary while its primary runs a real-time
 + * thread.)
 + */
-+static uint32_t small_cores_apart = 2;          /* boot-arg small_cores, read in ml_parse_cpu_topology() (before tunables are) */
++static uint32_t small_cores_apart = 0;          /* boot-arg small_cores, read in ml_parse_cpu_topology() (before tunables are) */
 +static int ml_slow_core_partner[MAX_CPUS];      /* by cpu_id: the faster core it is paired with, -1 if none */
 +
 +static void
@@ -3662,6 +3843,214 @@ index 4dc023aaeb94..2873d76a347b 100644
  extern kern_return_t cpu_control(
  	int                 slot_num,
  	processor_info_t    info,
+diff --git a/osfmk/kern/mpsc_queue.c b/osfmk/kern/mpsc_queue.c
+index 6c0813fdeb1d..e37526a2bef5 100644
+--- a/osfmk/kern/mpsc_queue.c
++++ b/osfmk/kern/mpsc_queue.c
+@@ -31,6 +31,14 @@
+ #include <kern/mpsc_queue.h>
+ #include <kern/queue.h>
+ #include <kern/thread.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#include <arm/machine_routines.h>
++#include <kern/clock.h>
++#include <kern/recount.h>
++#include <kern/timer_call.h>
++#include <mach/vm_param.h>
++#endif
+ 
+ #pragma mark Validaation panics for queues in general
+ 
+@@ -133,6 +141,74 @@ mpsc_queue_batch_next(mpsc_queue_chain_t cur, mpsc_queue_chain_t tail)
+ 
+ static void _mpsc_daemon_queue_drain(mpsc_daemon_queue_t, thread_t);
+ static void _mpsc_daemon_queue_enqueue(mpsc_daemon_queue_t, mpsc_queue_chain_t);
++static struct mpsc_daemon_queue thread_deferred_deallocation_queue;
++
++#if defined(__arm64__)
++struct hakios_mpsc_slot {
++	mpsc_daemon_queue_t queue;
++	struct hakios_mpsc_counters totals;
++};
++
++static struct hakios_mpsc_slot mpsc_trace[HAKIOS_MPSC_TRACE_QUEUES];
++static unsigned int mpsc_trace_registered;
++static mpsc_daemon_queue_t turnstile_batch_queue;
++static struct timer_call turnstile_batch_timer;
++#define TURNSTILE_BATCH_MS 2
++
++static void
++mpsc_trace_register(mpsc_daemon_queue_t dq, mpsc_daemon_invoke_fn_t invoke)
++{
++	unsigned int slot = os_atomic_inc_orig(&mpsc_trace_registered, relaxed);
++	if (slot >= HAKIOS_MPSC_TRACE_QUEUES) {
++		return;
++	}
++	vm_offset_t addr = (vm_offset_t)VM_KERNEL_STRIP_PTR((uintptr_t)invoke);
++	if (addr >= vm_kernel_stext && addr < vm_kernel_etext) {
++		mpsc_trace[slot].totals.invoke_offset = (uint32_t)(addr - vm_kernel_stext);
++	}
++	os_atomic_store(&mpsc_trace[slot].queue, dq, release);
++}
++
++static struct hakios_mpsc_slot *
++mpsc_trace_slot(mpsc_daemon_queue_t dq)
++{
++	if (dq->mpd_kind != MPSC_QUEUE_KIND_NESTED ||
++	    dq->mpd_target != &thread_deferred_deallocation_queue) {
++		return NULL;
++	}
++	for (unsigned int slot = 0; slot < HAKIOS_MPSC_TRACE_QUEUES; slot++) {
++		if (os_atomic_load(&mpsc_trace[slot].queue, acquire) == dq) {
++			return &mpsc_trace[slot];
++		}
++	}
++	return NULL;
++}
++
++static uint64_t
++mpsc_trace_run_time(void)
++{
++	boolean_t interrupts = ml_set_interrupts_enabled(FALSE);
++	uint64_t time = recount_current_thread_time_mach();
++	ml_set_interrupts_enabled(interrupts);
++	return time;
++}
++
++uint64_t
++ml_hakios_mpsc_trace_totals(struct hakios_mpsc_counters queues[HAKIOS_MPSC_TRACE_QUEUES])
++{
++	for (unsigned int slot = 0; slot < HAKIOS_MPSC_TRACE_QUEUES; slot++) {
++		struct hakios_mpsc_slot *entry = &mpsc_trace[slot];
++		queues[slot] = (struct hakios_mpsc_counters){ 0 };
++		if (os_atomic_load(&entry->queue, acquire) != NULL) {
++			queues[slot].invoke_offset = entry->totals.invoke_offset;
++			queues[slot].items = os_atomic_load(&entry->totals.items, relaxed);
++			queues[slot].cpu_ticks = os_atomic_load(&entry->totals.cpu_ticks, relaxed);
++			queues[slot].wakeups = os_atomic_load(&entry->totals.wakeups, relaxed);
++		}
++	}
++	return thread_tid(thread_deferred_deallocation_queue.mpd_thread);
++}
++#endif
+ 
+ /* thread based queues */
+ 
+@@ -250,11 +326,53 @@ mpsc_daemon_queue_nested_invoke(mpsc_queue_chain_t elm,
+ }
+ 
+ static void
+-_mpsc_daemon_queue_nested_wakeup(mpsc_daemon_queue_t dq)
++_mpsc_daemon_queue_nested_forward(mpsc_daemon_queue_t dq)
+ {
++#if defined(__arm64__)
++	if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++		struct hakios_mpsc_slot *trace = mpsc_trace_slot(dq);
++		if (trace != NULL) {
++			os_atomic_inc(&trace->totals.wakeups, relaxed);
++		}
++	}
++#endif
+ 	_mpsc_daemon_queue_enqueue(dq->mpd_target, &dq->mpd_chain);
+ }
+ 
++#if defined(__arm64__)
++static void
++mpsc_turnstile_batch_timer(timer_call_param_t arg, __unused timer_call_param_t unused)
++{
++	_mpsc_daemon_queue_nested_forward(arg);
++}
++
++void
++ml_hakios_turnstile_batch_init(struct mpsc_daemon_queue *queue)
++{
++	/* This queue is registered once and lives until shutdown. */
++	timer_call_setup(&turnstile_batch_timer, mpsc_turnstile_batch_timer, queue);
++	turnstile_batch_queue = queue;
++	printf("turnstile: %u ms deferred wake trial armed for power tracing\n", TURNSTILE_BATCH_MS);
++}
++#endif
++
++static void
++_mpsc_daemon_queue_nested_wakeup(mpsc_daemon_queue_t dq)
++{
++#if defined(__arm64__)
++	if (__improbable(dq == turnstile_batch_queue &&
++	    os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++		/* The first item set WAKEUP. That bit keeps later arrivals
++		 * from scheduling or sliding this timer. */
++		uint64_t deadline;
++		clock_interval_to_deadline(TURNSTILE_BATCH_MS, NSEC_PER_MSEC, &deadline);
++		timer_call_enter(&turnstile_batch_timer, deadline, TIMER_CALL_SYS_CRITICAL);
++		return;
++	}
++#endif
++	_mpsc_daemon_queue_nested_forward(dq);
++}
++
+ void
+ mpsc_daemon_queue_init_with_target(mpsc_daemon_queue_t dq,
+     mpsc_daemon_invoke_fn_t invoke, mpsc_daemon_queue_t target,
+@@ -305,17 +423,41 @@ again:
+ 
+ 	os_atomic_dependency_t dep = os_atomic_make_dependency((uintptr_t)st);
+ 	if ((head = mpsc_queue_dequeue_batch(&dq->mpd_queue, &tail, dep))) {
++#if defined(__arm64__)
++		struct hakios_mpsc_slot *trace = NULL;
++		uint64_t started = 0, items = 0;
++		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++			trace = mpsc_trace_slot(dq);
++			if (trace != NULL) {
++				started = mpsc_trace_run_time();
++			}
++		}
++#endif
+ 		do {
+ 			mpsc_queue_batch_foreach_safe(cur, head, tail) {
+ 				os_atomic_store(&cur->mpqc_next,
+ 				    MPSC_QUEUE_NOTQUEUED_MARKER, relaxed);
+ 				invoke(cur, dq);
++#if defined(__arm64__)
++				if (trace != NULL) {
++					items++;
++				}
++#endif
+ 			}
+ 		} while ((head = mpsc_queue_dequeue_batch(&dq->mpd_queue, &tail, dep)));
+ 
+ 		if (dq->mpd_options & MPSC_QUEUE_OPTION_BATCH) {
+ 			invoke(MPSC_QUEUE_BATCH_END, dq);
+ 		}
++#if defined(__arm64__)
++		if (trace != NULL) {
++			uint64_t finished = mpsc_trace_run_time();
++			os_atomic_add(&trace->totals.items, items, relaxed);
++			if (finished >= started) {
++				os_atomic_add(&trace->totals.cpu_ticks, finished - started, relaxed);
++			}
++		}
++#endif
+ 	}
+ 
+ 	if (self) {
+@@ -473,8 +615,6 @@ mpsc_daemon_queue_cancel_and_wait(mpsc_daemon_queue_t dq)
+ 
+ #pragma mark deferred deallocation daemon
+ 
+-static struct mpsc_daemon_queue thread_deferred_deallocation_queue;
+-
+ void
+ thread_deallocate_daemon_init(void)
+ {
+@@ -495,4 +635,7 @@ thread_deallocate_daemon_register_queue(mpsc_daemon_queue_t dq,
+ {
+ 	mpsc_daemon_queue_init_with_target(dq, invoke,
+ 	    &thread_deferred_deallocation_queue, MPSC_DAEMON_INIT_NONE);
++#if defined(__arm64__)
++	mpsc_trace_register(dq, invoke);
++#endif
+ }
 diff --git a/osfmk/kern/percpu.h b/osfmk/kern/percpu.h
 index 4fb223ee9788..df563bc04910 100644
 --- a/osfmk/kern/percpu.h
@@ -3694,6 +4083,72 @@ index 4fb223ee9788..df563bc04910 100644
  
  #pragma mark - implementation details
  
+diff --git a/osfmk/kern/priority.c b/osfmk/kern/priority.c
+index fc77b97a27cb..bc6959055ced 100644
+--- a/osfmk/kern/priority.c
++++ b/osfmk/kern/priority.c
+@@ -86,6 +86,9 @@
+ #if MONOTONIC
+ #include <kern/monotonic.h>
+ #endif /* MONOTONIC */
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ 
+ /*
+  *	thread_quantum_expire:
+@@ -152,6 +155,11 @@ thread_quantum_expire(
+ 	 * We've run up until our quantum expiration, and will (potentially)
+ 	 * continue without re-entering the scheduler, so update this now.
+ 	 */
++#if defined(__arm64__)
++	if (processor->last_dispatch != 0 && ctime > processor->last_dispatch) {
++		hakios_cputime_trace_record_thread(thread, ctime - processor->last_dispatch);
++	}
++#endif
+ 	processor->last_dispatch = ctime;
+ 	thread->last_run_time = ctime;
+ 
+diff --git a/osfmk/kern/recount.c b/osfmk/kern/recount.c
+index 7c30ee9648fb..63a9906d3727 100644
+--- a/osfmk/kern/recount.c
++++ b/osfmk/kern/recount.c
+@@ -965,7 +965,7 @@ recount_processor_run(struct recount_processor *pr, struct recount_snap *snap)
+ 	uint64_t new_state_stamp = snap->rsn_time_mach;
+ 	pr->rpr_idle_time_mach += snap->rsn_time_mach - _state_time(state);
+ 	os_atomic_store_wide(&pr->rpr_state_last_abs_time, new_state_stamp,
+-	    relaxed);
++	    release);
+ }
+ 
+ void
+@@ -975,14 +975,22 @@ recount_processor_usage(struct recount_processor *pr,
+ 	recount_sum(&recount_processor_plan, &pr->rpr_active, usage);
+ 	_fix_time_precision(usage);
+ 
+-	uint64_t idle_time = pr->rpr_idle_time_mach;
+-	uint64_t idle_stamp = os_atomic_load_wide(&pr->rpr_state_last_abs_time,
+-	    relaxed);
++	uint64_t idle_stamp, idle_time;
++	do {
++		idle_stamp = os_atomic_load_wide(&pr->rpr_state_last_abs_time, acquire);
++		idle_time = os_atomic_load(&pr->rpr_idle_time_mach, relaxed);
++		os_atomic_thread_fence(acquire);
++	} while (os_atomic_load_wide(&pr->rpr_state_last_abs_time, acquire) != idle_stamp);
++
+ 	bool idle = (idle_stamp & RCT_PR_IDLING) == RCT_PR_IDLING;
+ 	if (idle) {
+ 		// Since processors can idle for some time without an update, make sure
+ 		// the idle time is up-to-date with respect to the caller.
+-		idle_time += mach_absolute_time() - _state_time(idle_stamp);
++		uint64_t now = mach_absolute_time();
++		uint64_t start = _state_time(idle_stamp);
++		if (now > start) {
++			idle_time += now - start;
++		}
+ 	}
+ 	*idle_time_out = idle_time;
+ }
 diff --git a/osfmk/kern/sched.h b/osfmk/kern/sched.h
 index a5f68ade084b..9741eb1b3ecd 100644
 --- a/osfmk/kern/sched.h
@@ -3726,7 +4181,7 @@ index 3657d83c5b6f..ded2ff427d68 100644
  		 * This is a secondary SMT processor.  If the primary is running
  		 * a realtime thread, only allow realtime threads on the secondary.
 diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
-index 8e29586..33a59cf 100644
+index 8e29586464de..a19022266b8e 100644
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
 @@ -102,6 +102,7 @@
@@ -3747,7 +4202,28 @@ index 8e29586..33a59cf 100644
  
  #define         DEFAULT_PREEMPTION_RATE         100             /* (1/s) */
  TUNABLE(int, default_preemption_rate, "preempt", DEFAULT_PREEMPTION_RATE);
-@@ -1516,7 +1520,7 @@ thread_stop(
+@@ -798,6 +802,10 @@ check_monotonic_time(uint64_t ctime)
+ }
+ 
+ 
++#if defined(__arm64__)
++static void hakios_wait_timer_record(thread_t thread);
++#endif
++
+ /*
+  *	Thread wait timer expiration.
+  *	Runs in timer interrupt context with interrupts disabled.
+@@ -814,6 +822,9 @@ thread_timer_expire(void *p0, __unused void *p1)
+ 	thread_lock(thread);
+ 
+ 	if (thread->wait_timer_armed) {
++#if defined(__arm64__)
++		hakios_wait_timer_record(thread);
++#endif
+ 		thread->wait_timer_armed = false;
+ 		clear_wait_internal(thread, THREAD_TIMED_OUT);
+ 		/* clear_wait_internal may have dropped and retaken the thread lock */
+@@ -1516,7 +1527,7 @@ thread_stop(
  		if (oncpu) {
  			assert(thread->state & TH_RUN);
  			processor = thread->chosen_processor;
@@ -3756,7 +4232,7 @@ index 8e29586..33a59cf 100644
  		}
  
  		thread->wake_active = TRUE;
-@@ -1624,7 +1628,7 @@ thread_wait(
+@@ -1624,7 +1635,7 @@ thread_wait(
  		if (oncpu) {
  			assert(thread->state & TH_RUN);
  			processor = thread->chosen_processor;
@@ -3765,7 +4241,7 @@ index 8e29586..33a59cf 100644
  		}
  
  		thread->wake_active = TRUE;
-@@ -2042,6 +2046,7 @@ sched_vm_group_maintenance(void)
+@@ -2042,6 +2053,7 @@ sched_vm_group_maintenance(void)
  #endif
  
  int sched_allow_rt_smt = 1;
@@ -3773,7 +4249,7 @@ index 8e29586..33a59cf 100644
  int sched_avoid_cpu0 = SCHED_AVOID_CPU0;
  int sched_allow_rt_steal = 1;
  int sched_backup_cpu_timeout_count = 5; /* The maximum number of 10us delays to wait before using a backup cpu */
-@@ -2097,6 +2102,7 @@ void
+@@ -2097,6 +2109,7 @@ void
  sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  {
  	processor_t ast_processor = NULL;
@@ -3781,7 +4257,7 @@ index 8e29586..33a59cf 100644
  
  #if (DEVELOPMENT || DEBUG)
  	if (__improbable(sched_smt_balance == 0)) {
-@@ -2105,7 +2111,39 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
+@@ -2105,7 +2118,39 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  #endif
  
  	assert(cprocessor == current_processor());
@@ -3822,7 +4298,7 @@ index 8e29586..33a59cf 100644
  		goto smt_balance_exit;
  	}
  
-@@ -2120,7 +2158,6 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
+@@ -2120,7 +2165,6 @@ sched_SMT_balance(processor_t cprocessor, processor_set_t cpset)
  
  	processor_t sprocessor;
  
@@ -3830,7 +4306,7 @@ index 8e29586..33a59cf 100644
  	uint64_t running_secondary_map = (cpset->cpu_state_map[PROCESSOR_RUNNING] &
  	    ~cpset->primary_map);
  	for (int cpuid = lsb_first(running_secondary_map); cpuid >= 0; cpuid = lsb_next(running_secondary_map, cpuid)) {
-@@ -2581,6 +2618,10 @@ restart:
+@@ -2581,6 +2625,10 @@ restart:
  		bool is_yielding         = (*reason & AST_YIELD) == AST_YIELD;
  
  		bool needs_smt_rebalance = !is_yielding && thread->sched_pri < BASEPRI_RTQUEUES && processor->processor_primary != processor;
@@ -3841,7 +4317,7 @@ index 8e29586..33a59cf 100644
  
  		bool affinity_mismatch   = thread->affinity_set != AFFINITY_SET_NULL && thread->affinity_set->aset_pset != pset;
  
-@@ -2705,7 +2746,7 @@ pick_new_rt_thread:
+@@ -2705,7 +2753,7 @@ pick_new_rt_thread:
  
  				clear_pending_AST_bits(pset, processor, 3);
  
@@ -3850,7 +4326,7 @@ index 8e29586..33a59cf 100644
  					processor_t sprocessor = processor->processor_secondary;
  					if ((sprocessor->state == PROCESSOR_RUNNING) || (sprocessor->state == PROCESSOR_DISPATCHING)) {
  						ipi_type = sched_ipi_action(sprocessor, NULL, SCHED_IPI_EVENT_SMT_REBAL);
-@@ -2774,7 +2815,8 @@ send_followup_ipi_before_idle:
+@@ -2774,7 +2822,8 @@ send_followup_ipi_before_idle:
  				goto restart;
  			}
  
@@ -3860,7 +4336,64 @@ index 8e29586..33a59cf 100644
  				/* secondary can only run realtime thread */
  				if (idle_reason == 0) {
  					idle_reason = 4;
-@@ -4740,6 +4782,121 @@ sched_ipi_deferred_policy(processor_set_t pset, processor_t dst,
+@@ -2933,6 +2982,36 @@ idle:
+  * "thread" is the new thread to context switch to
+  * (which may be the same thread in some cases)
+  */
++#if defined(__arm64__)
++static uint64_t hakios_cputime_ktid_ticks[HAKIOS_SCHED_TID_LIMIT + 1];
++static uint64_t hakios_cputime_pid_ticks[HAKIOS_SCHED_PID_LIMIT + 1];
++
++static inline void
++hakios_cputime_trace_record(thread_t t, uint64_t ticks)
++{
++	if (!os_atomic_load(&hakios_idle_trace_enabled, relaxed) || t == THREAD_NULL ||
++	    (t->state & TH_IDLE) || ticks == 0) {
++		return;
++	}
++	task_t task = get_threadtask(t);
++	if (task == kernel_task || task == TASK_NULL) {
++		uint64_t tid = thread_tid(t);
++		unsigned idx = tid < HAKIOS_SCHED_TID_LIMIT ? (unsigned)tid : HAKIOS_SCHED_TID_LIMIT;
++		os_atomic_add(&hakios_cputime_ktid_ticks[idx], ticks, relaxed);
++	} else {
++		int pid = task_pid(task);
++		unsigned idx = (pid >= 0 && pid < HAKIOS_SCHED_PID_LIMIT) ? (unsigned)pid : HAKIOS_SCHED_PID_LIMIT;
++		os_atomic_add(&hakios_cputime_pid_ticks[idx], ticks, relaxed);
++	}
++}
++
++void
++hakios_cputime_trace_record_thread(void *thread_ptr, uint64_t ticks)
++{
++	hakios_cputime_trace_record((thread_t)thread_ptr, ticks);
++}
++#endif
++
+ static boolean_t
+ thread_invoke(
+ 	thread_t                        self,
+@@ -3044,6 +3123,9 @@ thread_invoke(
+ 
+ 			self->reason = reason;
+ 
++			if (processor->last_dispatch != 0 && ctime > processor->last_dispatch) {
++				hakios_cputime_trace_record(self, ctime - processor->last_dispatch);
++			}
+ 			processor->last_dispatch = ctime;
+ 			self->last_run_time = ctime;
+ 			timer_update(&thread->runnable_timer, ctime);
+@@ -3186,6 +3268,9 @@ need_stack:
+ 
+ 	self->reason = reason;
+ 
++	if (processor->last_dispatch != 0 && ctime > processor->last_dispatch) {
++		hakios_cputime_trace_record(self, ctime - processor->last_dispatch);
++	}
+ 	processor->last_dispatch = ctime;
+ 	self->last_run_time = ctime;
+ 	timer_update(&thread->runnable_timer, ctime);
+@@ -4740,6 +4825,163 @@ sched_ipi_deferred_policy(processor_set_t pset, processor_t dst,
  	return SCHED_IPI_NONE;
  }
  
@@ -3876,6 +4409,48 @@ index 8e29586..33a59cf 100644
 +    hakios_sched_task_trace[MAX_SCHED_CPUS] __attribute__((aligned(64)));
 +static uint32_t hakios_sched_kernel_trace[MAX_SCHED_CPUS][HAKIOS_SCHED_TID_LIMIT + 1];
 +static uint32_t hakios_sched_kernel_offsets[HAKIOS_SCHED_TID_LIMIT];
++static uint32_t hakios_wait_timer_ktid[HAKIOS_SCHED_TID_LIMIT + 1];
++static uint32_t hakios_wait_timer_pid[HAKIOS_SCHED_PID_LIMIT + 1];
++
++static void
++hakios_wait_timer_record(thread_t thread)
++{
++	if (__probable(!os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
++		return;
++	}
++	int pid = task_pid(get_threadtask(thread));
++	unsigned int bucket = (pid >= 0 && pid < HAKIOS_SCHED_PID_LIMIT) ?
++	    (unsigned int)pid : HAKIOS_SCHED_PID_LIMIT;
++	os_atomic_inc(&hakios_wait_timer_pid[bucket], relaxed);
++	if (pid == 0) {
++		uint64_t tid = thread_tid(thread);
++		os_atomic_inc(&hakios_wait_timer_ktid[MIN(tid, HAKIOS_SCHED_TID_LIMIT)], relaxed);
++	}
++}
++
++void
++ml_hakios_wait_timer_trace_totals(uint32_t ktid_counts[HAKIOS_SCHED_TID_LIMIT + 1],
++    uint32_t pid_counts[HAKIOS_SCHED_PID_LIMIT + 1])
++{
++	for (unsigned int tid = 0; tid <= HAKIOS_SCHED_TID_LIMIT; tid++) {
++		ktid_counts[tid] = os_atomic_load(&hakios_wait_timer_ktid[tid], relaxed);
++	}
++	for (unsigned int pid = 0; pid <= HAKIOS_SCHED_PID_LIMIT; pid++) {
++		pid_counts[pid] = os_atomic_load(&hakios_wait_timer_pid[pid], relaxed);
++	}
++}
++
++void
++ml_hakios_cputime_trace_totals(uint64_t ktid_ticks[HAKIOS_SCHED_TID_LIMIT + 1],
++    uint64_t pid_ticks[HAKIOS_SCHED_PID_LIMIT + 1])
++{
++	for (unsigned int tid = 0; tid <= HAKIOS_SCHED_TID_LIMIT; tid++) {
++		ktid_ticks[tid] = os_atomic_load(&hakios_cputime_ktid_ticks[tid], relaxed);
++	}
++	for (unsigned int pid = 0; pid <= HAKIOS_SCHED_PID_LIMIT; pid++) {
++		pid_ticks[pid] = os_atomic_load(&hakios_cputime_pid_ticks[pid], relaxed);
++	}
++}
 +
 +void
 +ml_hakios_sched_kernel_thread_entry(uint64_t tid, uintptr_t entry)
@@ -3982,7 +4557,7 @@ index 8e29586..33a59cf 100644
  sched_ipi_type_t
  sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
  {
-@@ -4765,14 +4922,21 @@ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
+@@ -4765,14 +5007,21 @@ sched_ipi_action(processor_t dst, thread_t thread, sched_ipi_event_t event)
  		bit_set(pset->pending_deferred_AST_cpu_mask, dst->cpu_id);
  		break;
  #endif /* CONFIG_SCHED_DEFERRED_AST */
@@ -4006,7 +4581,7 @@ index 8e29586..33a59cf 100644
  	return ipi_type;
  }
  
-@@ -4833,7 +4997,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
+@@ -4833,7 +5082,7 @@ sched_ipi_perform(processor_t dst, sched_ipi_type_t ipi)
  		machine_signal_idle(dst);
  		break;
  	case SCHED_IPI_IMMEDIATE:
@@ -4015,7 +4590,7 @@ index 8e29586..33a59cf 100644
  		break;
  	case SCHED_IPI_DEFERRED:
  		machine_signal_idle_deferred(dst);
-@@ -4941,6 +5105,32 @@ processor_setrun(
+@@ -4941,6 +5190,32 @@ processor_setrun(
  		}
  	}
  
@@ -4048,7 +4623,7 @@ index 8e29586..33a59cf 100644
  	if (ipi_action != eDoNothing) {
  		if (processor == current_processor()) {
  			if (ipi_action == eExitIdle) {
-@@ -6034,7 +6224,7 @@ set_sched_pri(
+@@ -6034,7 +6309,7 @@ set_sched_pri(
  		    processor != PROCESSOR_NULL &&
  		    processor != current_processor() &&
  		    processor->active_thread == thread) {
@@ -4057,7 +4632,7 @@ index 8e29586..33a59cf 100644
  		}
  	}
  }
-@@ -6984,7 +7174,7 @@ thread_set_eager_preempt(thread_t thread)
+@@ -6984,7 +7259,7 @@ thread_set_eager_preempt(thread_t thread)
  		if (last_processor != PROCESSOR_NULL &&
  		    last_processor->state == PROCESSOR_RUNNING &&
  		    last_processor->active_thread == thread) {
@@ -4139,7 +4714,7 @@ index 461c0d9560d4..b2588b1656b1 100644
  
  			/* configure the limit values */
 diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
-index 384ef23..8505cac 100644
+index 384ef23fe0e1..8505caccc582 100644
 --- a/osfmk/kern/thread.c
 +++ b/osfmk/kern/thread.c
 @@ -112,6 +112,9 @@
@@ -4222,6 +4797,199 @@ index aae7a0c6e5b0..932a503bae2b 100644
  		} else if (thread_reset_pcs_in_range(task, thread)) {
  			if (thread->t_rr_state.trr_fault_state) {
  				thread->t_rr_state.trr_fault_state =
+diff --git a/osfmk/kern/timer_call.c b/osfmk/kern/timer_call.c
+index f8c81800d173..83c2a1e652b0 100644
+--- a/osfmk/kern/timer_call.c
++++ b/osfmk/kern/timer_call.c
+@@ -42,6 +42,10 @@
+ #include <kern/policy_internal.h>
+ 
+ #include <sys/kdebug.h>
++#include <mach/vm_param.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ 
+ #if CONFIG_DTRACE
+ #include <mach/sdt.h>
+@@ -71,6 +75,65 @@ LCK_GRP_DECLARE(timer_call_lck_grp, "timer_call");
+ LCK_GRP_DECLARE(timer_longterm_lck_grp, "timer_longterm");
+ LCK_GRP_DECLARE(timer_queue_lck_grp, "timer_queue");
+ 
++#if defined(__arm64__)
++static struct {
++	uint32_t offset;
++	uint32_t count;
++} hakios_timer_slots[HAKIOS_TIMER_TRACE_SLOTS];
++static uint32_t hakios_timer_trace_active;
++static uint32_t hakios_timer_total;
++static uint32_t hakios_timer_overflow;
++
++void
++ml_hakios_timer_trace_start(void)
++{
++	os_atomic_store(&hakios_timer_trace_active, 1u, release);
++}
++
++static inline void
++hakios_timer_trace_record(timer_call_func_t fn)
++{
++	if (__probable(os_atomic_load(&hakios_timer_trace_active, relaxed) == 0)) {
++		return;
++	}
++	os_atomic_inc(&hakios_timer_total, relaxed);
++	vm_offset_t text_offset = (vm_offset_t)VM_KERNEL_STRIP_PTR(fn);
++	uint32_t off = (text_offset >= vm_kernel_stext && text_offset < vm_kernel_etext) ?
++	    (uint32_t)(text_offset - vm_kernel_stext) : 0;
++	if (off == 0) {
++		os_atomic_inc(&hakios_timer_overflow, relaxed);
++		return;
++	}
++	for (unsigned i = 0; i < HAKIOS_TIMER_TRACE_SLOTS; i++) {
++		uint32_t cur = os_atomic_load(&hakios_timer_slots[i].offset, acquire);
++		if (cur == off) {
++			os_atomic_inc(&hakios_timer_slots[i].count, relaxed);
++			return;
++		}
++		if (cur == 0 && os_atomic_cmpxchg(&hakios_timer_slots[i].offset, 0u, off, acq_rel)) {
++			os_atomic_inc(&hakios_timer_slots[i].count, relaxed);
++			return;
++		}
++	}
++	os_atomic_inc(&hakios_timer_overflow, relaxed);
++}
++
++uint32_t
++ml_hakios_timer_trace_drain(uint32_t offsets[HAKIOS_TIMER_TRACE_SLOTS],
++    uint32_t counts[HAKIOS_TIMER_TRACE_SLOTS], uint32_t *overflow)
++{
++	uint32_t total = os_atomic_xchg(&hakios_timer_total, 0u, relaxed);
++	if (overflow != NULL) {
++		*overflow = os_atomic_xchg(&hakios_timer_overflow, 0u, relaxed);
++	}
++	for (unsigned i = 0; i < HAKIOS_TIMER_TRACE_SLOTS; i++) {
++		offsets[i] = os_atomic_load(&hakios_timer_slots[i].offset, acquire);
++		counts[i] = os_atomic_xchg(&hakios_timer_slots[i].count, 0u, relaxed);
++	}
++	return total;
++}
++#endif
++
+ /* Timer queue lock must be acquired with interrupts disabled (under splclock()) */
+ #define timer_queue_lock_spin(queue) lck_ticket_lock(&(queue)->lock_data, &timer_queue_lck_grp)
+ #define timer_queue_unlock(queue)    lck_ticket_unlock(&(queue)->lock_data)
+@@ -1014,6 +1077,9 @@ timer_queue_expire_with_options(
+ 			 */
+ 			uint64_t *ttdp = &current_processor()->timer_call_ttd;
+ 			*ttdp = call->tc_ttd;
++#if defined(__arm64__)
++			hakios_timer_trace_record(func);
++#endif
+ 			(*func)(param0, param1);
+ 			*ttdp = 0;
+ #if CONFIG_DTRACE
+@@ -1207,6 +1273,59 @@ abort1:
+ 	return timers_migrated;
+ }
+ 
++int
++timer_queue_migrate_all(mpqueue_head_t *queue_from, mpqueue_head_t *queue_to, boolean_t *need_resync)
++{
++	timer_call_t    call;
++	timer_call_t    head_to;
++	int             timers_migrated = 0;
++
++	assert(!ml_get_interrupts_enabled());
++	assert(queue_from != queue_to);
++
++	if (need_resync != NULL) {
++		*need_resync = FALSE;
++	}
++	timer_queue_lock_spin(queue_to);
++	head_to = priority_queue_min(&queue_to->mpq_pqhead, struct timer_call, tc_pqlink);
++
++	timer_queue_lock_spin(queue_from);
++	call = priority_queue_min(&queue_from->mpq_pqhead, struct timer_call, tc_pqlink);
++	if (call == NULL) {
++		timers_migrated = -2;
++		goto abort2;
++	}
++	if (need_resync != NULL && (head_to == NULL || call->tc_pqlink.deadline < head_to->tc_pqlink.deadline)) {
++		*need_resync = TRUE;
++	}
++
++	qe_foreach_element(call, &queue_from->head, tc_qlink) {
++		if (call->tc_flags & TIMER_CALL_LOCAL) {
++			timers_migrated = -3;
++			goto abort2;
++		}
++	}
++
++	qe_foreach_element_safe(call, &queue_from->head, tc_qlink) {
++		if (!simple_lock_try(&call->tc_lock, LCK_GRP_NULL)) {
++			timer_queue_migrate_lock_skips++;
++			timer_call_entry_dequeue_async(call);
++			continue;
++		}
++		timer_call_entry_dequeue(call);
++		timer_call_entry_enqueue_deadline(
++			call, queue_to, call->tc_pqlink.deadline);
++		timers_migrated++;
++		simple_unlock(&call->tc_lock);
++	}
++	queue_from->earliest_soft_deadline = UINT64_MAX;
++abort2:
++	timer_queue_unlock(queue_from);
++	timer_queue_unlock(queue_to);
++
++	return timers_migrated;
++}
++
+ void
+ timer_queue_trace_cpu(int ncpu)
+ {
+diff --git a/osfmk/kern/timer_queue.h b/osfmk/kern/timer_queue.h
+index 9ccdbbbda74f..77931227f1a1 100644
+--- a/osfmk/kern/timer_queue.h
++++ b/osfmk/kern/timer_queue.h
+@@ -137,6 +137,10 @@ extern void             timer_queue_shutdown(
+ extern int              timer_queue_migrate(
+ 	mpqueue_head_t          *from,
+ 	mpqueue_head_t          *to);
++extern int              timer_queue_migrate_all(
++	mpqueue_head_t          *from,
++	mpqueue_head_t          *to,
++	boolean_t               *need_resync);
+ 
+ /*
+  *	Invoked by platform, implemented by platfrom.
+diff --git a/osfmk/kern/turnstile.c b/osfmk/kern/turnstile.c
+index 1d6c06861094..0734925a1e82 100644
+--- a/osfmk/kern/turnstile.c
++++ b/osfmk/kern/turnstile.c
+@@ -34,6 +34,9 @@
+ #include <kern/kalloc.h>
+ #include <kern/thread.h>
+ #include <kern/clock.h>
++#if defined(__arm64__)
++#include <arm/hakios_idle_trace.h>
++#endif
+ #include <kern/policy_internal.h>
+ #include <kern/task.h>
+ #include <kern/waitq.h>
+@@ -792,6 +795,12 @@ turnstiles_init(void)
+ 
+ 	thread_deallocate_daemon_register_queue(&turnstile_deallocate_queue,
+ 	    turnstile_deallocate_queue_invoke);
++#if defined(__arm64__)
++	uint32_t batch = 0;
++	if (PE_parse_boot_argn("turnstile_batch", &batch, sizeof(batch)) && batch == 1) {
++		ml_hakios_turnstile_batch_init(&turnstile_deallocate_queue);
++	}
++#endif
+ 
+ #if DEVELOPMENT || DEBUG
+ 	/* Initialize turnstile test primitive */
 diff --git a/osfmk/kern/work_interval.c b/osfmk/kern/work_interval.c
 index f2b9ce24bd8d..3aed167fe32e 100644
 --- a/osfmk/kern/work_interval.c
@@ -4458,351 +5226,3 @@ index 3ebc295117a3..de101eafc83b 100755
  def find_non_ascii(s):
      for c in s:
          if ord(c) >= 0x80: return True
-diff --git a/osfmk/kern/mpsc_queue.c b/osfmk/kern/mpsc_queue.c
-index 6c0813f..e37526a 100644
---- a/osfmk/kern/mpsc_queue.c
-+++ b/osfmk/kern/mpsc_queue.c
-@@ -31,6 +31,14 @@
- #include <kern/mpsc_queue.h>
- #include <kern/queue.h>
- #include <kern/thread.h>
-+#if defined(__arm64__)
-+#include <arm/hakios_idle_trace.h>
-+#include <arm/machine_routines.h>
-+#include <kern/clock.h>
-+#include <kern/recount.h>
-+#include <kern/timer_call.h>
-+#include <mach/vm_param.h>
-+#endif
- 
- #pragma mark Validaation panics for queues in general
- 
-@@ -133,6 +141,74 @@ mpsc_queue_batch_next(mpsc_queue_chain_t cur, mpsc_queue_chain_t tail)
- 
- static void _mpsc_daemon_queue_drain(mpsc_daemon_queue_t, thread_t);
- static void _mpsc_daemon_queue_enqueue(mpsc_daemon_queue_t, mpsc_queue_chain_t);
-+static struct mpsc_daemon_queue thread_deferred_deallocation_queue;
-+
-+#if defined(__arm64__)
-+struct hakios_mpsc_slot {
-+	mpsc_daemon_queue_t queue;
-+	struct hakios_mpsc_counters totals;
-+};
-+
-+static struct hakios_mpsc_slot mpsc_trace[HAKIOS_MPSC_TRACE_QUEUES];
-+static unsigned int mpsc_trace_registered;
-+static mpsc_daemon_queue_t turnstile_batch_queue;
-+static struct timer_call turnstile_batch_timer;
-+#define TURNSTILE_BATCH_MS 2
-+
-+static void
-+mpsc_trace_register(mpsc_daemon_queue_t dq, mpsc_daemon_invoke_fn_t invoke)
-+{
-+	unsigned int slot = os_atomic_inc_orig(&mpsc_trace_registered, relaxed);
-+	if (slot >= HAKIOS_MPSC_TRACE_QUEUES) {
-+		return;
-+	}
-+	vm_offset_t addr = (vm_offset_t)VM_KERNEL_STRIP_PTR((uintptr_t)invoke);
-+	if (addr >= vm_kernel_stext && addr < vm_kernel_etext) {
-+		mpsc_trace[slot].totals.invoke_offset = (uint32_t)(addr - vm_kernel_stext);
-+	}
-+	os_atomic_store(&mpsc_trace[slot].queue, dq, release);
-+}
-+
-+static struct hakios_mpsc_slot *
-+mpsc_trace_slot(mpsc_daemon_queue_t dq)
-+{
-+	if (dq->mpd_kind != MPSC_QUEUE_KIND_NESTED ||
-+	    dq->mpd_target != &thread_deferred_deallocation_queue) {
-+		return NULL;
-+	}
-+	for (unsigned int slot = 0; slot < HAKIOS_MPSC_TRACE_QUEUES; slot++) {
-+		if (os_atomic_load(&mpsc_trace[slot].queue, acquire) == dq) {
-+			return &mpsc_trace[slot];
-+		}
-+	}
-+	return NULL;
-+}
-+
-+static uint64_t
-+mpsc_trace_run_time(void)
-+{
-+	boolean_t interrupts = ml_set_interrupts_enabled(FALSE);
-+	uint64_t time = recount_current_thread_time_mach();
-+	ml_set_interrupts_enabled(interrupts);
-+	return time;
-+}
-+
-+uint64_t
-+ml_hakios_mpsc_trace_totals(struct hakios_mpsc_counters queues[HAKIOS_MPSC_TRACE_QUEUES])
-+{
-+	for (unsigned int slot = 0; slot < HAKIOS_MPSC_TRACE_QUEUES; slot++) {
-+		struct hakios_mpsc_slot *entry = &mpsc_trace[slot];
-+		queues[slot] = (struct hakios_mpsc_counters){ 0 };
-+		if (os_atomic_load(&entry->queue, acquire) != NULL) {
-+			queues[slot].invoke_offset = entry->totals.invoke_offset;
-+			queues[slot].items = os_atomic_load(&entry->totals.items, relaxed);
-+			queues[slot].cpu_ticks = os_atomic_load(&entry->totals.cpu_ticks, relaxed);
-+			queues[slot].wakeups = os_atomic_load(&entry->totals.wakeups, relaxed);
-+		}
-+	}
-+	return thread_tid(thread_deferred_deallocation_queue.mpd_thread);
-+}
-+#endif
- 
- /* thread based queues */
- 
-@@ -250,11 +326,53 @@ mpsc_daemon_queue_nested_invoke(mpsc_queue_chain_t elm,
- }
- 
- static void
--_mpsc_daemon_queue_nested_wakeup(mpsc_daemon_queue_t dq)
-+_mpsc_daemon_queue_nested_forward(mpsc_daemon_queue_t dq)
- {
-+#if defined(__arm64__)
-+	if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
-+		struct hakios_mpsc_slot *trace = mpsc_trace_slot(dq);
-+		if (trace != NULL) {
-+			os_atomic_inc(&trace->totals.wakeups, relaxed);
-+		}
-+	}
-+#endif
- 	_mpsc_daemon_queue_enqueue(dq->mpd_target, &dq->mpd_chain);
- }
- 
-+#if defined(__arm64__)
-+static void
-+mpsc_turnstile_batch_timer(timer_call_param_t arg, __unused timer_call_param_t unused)
-+{
-+	_mpsc_daemon_queue_nested_forward(arg);
-+}
-+
-+void
-+ml_hakios_turnstile_batch_init(struct mpsc_daemon_queue *queue)
-+{
-+	/* This queue is registered once and lives until shutdown. */
-+	timer_call_setup(&turnstile_batch_timer, mpsc_turnstile_batch_timer, queue);
-+	turnstile_batch_queue = queue;
-+	printf("turnstile: %u ms deferred wake trial armed for power tracing\n", TURNSTILE_BATCH_MS);
-+}
-+#endif
-+
-+static void
-+_mpsc_daemon_queue_nested_wakeup(mpsc_daemon_queue_t dq)
-+{
-+#if defined(__arm64__)
-+	if (__improbable(dq == turnstile_batch_queue &&
-+	    os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
-+		/* The first item set WAKEUP. That bit keeps later arrivals
-+		 * from scheduling or sliding this timer. */
-+		uint64_t deadline;
-+		clock_interval_to_deadline(TURNSTILE_BATCH_MS, NSEC_PER_MSEC, &deadline);
-+		timer_call_enter(&turnstile_batch_timer, deadline, TIMER_CALL_SYS_CRITICAL);
-+		return;
-+	}
-+#endif
-+	_mpsc_daemon_queue_nested_forward(dq);
-+}
-+
- void
- mpsc_daemon_queue_init_with_target(mpsc_daemon_queue_t dq,
-     mpsc_daemon_invoke_fn_t invoke, mpsc_daemon_queue_t target,
-@@ -305,17 +423,41 @@ again:
- 
- 	os_atomic_dependency_t dep = os_atomic_make_dependency((uintptr_t)st);
- 	if ((head = mpsc_queue_dequeue_batch(&dq->mpd_queue, &tail, dep))) {
-+#if defined(__arm64__)
-+		struct hakios_mpsc_slot *trace = NULL;
-+		uint64_t started = 0, items = 0;
-+		if (__improbable(os_atomic_load(&hakios_idle_trace_enabled, relaxed))) {
-+			trace = mpsc_trace_slot(dq);
-+			if (trace != NULL) {
-+				started = mpsc_trace_run_time();
-+			}
-+		}
-+#endif
- 		do {
- 			mpsc_queue_batch_foreach_safe(cur, head, tail) {
- 				os_atomic_store(&cur->mpqc_next,
- 				    MPSC_QUEUE_NOTQUEUED_MARKER, relaxed);
- 				invoke(cur, dq);
-+#if defined(__arm64__)
-+				if (trace != NULL) {
-+					items++;
-+				}
-+#endif
- 			}
- 		} while ((head = mpsc_queue_dequeue_batch(&dq->mpd_queue, &tail, dep)));
- 
- 		if (dq->mpd_options & MPSC_QUEUE_OPTION_BATCH) {
- 			invoke(MPSC_QUEUE_BATCH_END, dq);
- 		}
-+#if defined(__arm64__)
-+		if (trace != NULL) {
-+			uint64_t finished = mpsc_trace_run_time();
-+			os_atomic_add(&trace->totals.items, items, relaxed);
-+			if (finished >= started) {
-+				os_atomic_add(&trace->totals.cpu_ticks, finished - started, relaxed);
-+			}
-+		}
-+#endif
- 	}
- 
- 	if (self) {
-@@ -473,8 +615,6 @@ mpsc_daemon_queue_cancel_and_wait(mpsc_daemon_queue_t dq)
- 
- #pragma mark deferred deallocation daemon
- 
--static struct mpsc_daemon_queue thread_deferred_deallocation_queue;
--
- void
- thread_deallocate_daemon_init(void)
- {
-@@ -495,4 +635,7 @@ thread_deallocate_daemon_register_queue(mpsc_daemon_queue_t dq,
- {
- 	mpsc_daemon_queue_init_with_target(dq, invoke,
- 	    &thread_deferred_deallocation_queue, MPSC_DAEMON_INIT_NONE);
-+#if defined(__arm64__)
-+	mpsc_trace_register(dq, invoke);
-+#endif
- }
-diff --git a/osfmk/kern/turnstile.c b/osfmk/kern/turnstile.c
-index 1d6c068..0734925 100644
---- a/osfmk/kern/turnstile.c
-+++ b/osfmk/kern/turnstile.c
-@@ -34,6 +34,9 @@
- #include <kern/kalloc.h>
- #include <kern/thread.h>
- #include <kern/clock.h>
-+#if defined(__arm64__)
-+#include <arm/hakios_idle_trace.h>
-+#endif
- #include <kern/policy_internal.h>
- #include <kern/task.h>
- #include <kern/waitq.h>
-@@ -792,6 +795,12 @@ turnstiles_init(void)
- 
- 	thread_deallocate_daemon_register_queue(&turnstile_deallocate_queue,
- 	    turnstile_deallocate_queue_invoke);
-+#if defined(__arm64__)
-+	uint32_t batch = 0;
-+	if (PE_parse_boot_argn("turnstile_batch", &batch, sizeof(batch)) && batch == 1) {
-+		ml_hakios_turnstile_batch_init(&turnstile_deallocate_queue);
-+	}
-+#endif
- 
- #if DEVELOPMENT || DEBUG
- 	/* Initialize turnstile test primitive */
-diff --git a/bsd/kern/subr_log.c b/bsd/kern/subr_log.c
-index 3ff7646..c8fa5d1 100644
---- a/bsd/kern/subr_log.c
-+++ b/bsd/kern/subr_log.c
-@@ -79,6 +79,7 @@
- #include <os/log_private.h>
- #include <sys/ioctl.h>
- #include <sys/msgbuf.h>
-+#include <dev/hakios.kmsg.h>
- #include <sys/file_internal.h>
- #include <sys/errno.h>
- #include <sys/select.h>
-@@ -145,6 +146,10 @@ struct firehose_chunk_s oslog_boot_buf = {
- firehose_chunk_t firehose_boot_chunk = &oslog_boot_buf;
- struct msgbuf msgbuf = {.msg_magic  = MSG_MAGIC, .msg_size = sizeof(smsg_bufc), .msg_bufx = 0, .msg_bufr = 0, .msg_bufc = smsg_bufc};
- struct msgbuf *msgbufp __attribute__((used)) = &msgbuf;
-+/* Cursor state is maintained under the same lock as the kernel message ring. */
-+static int hdb_usb_log;
-+static uint64_t hdb_log_tail;
-+static size_t hdb_log_valid;
- 
- int     oslog_open = 0;
- bool    os_log_wakeup = false;
-@@ -569,6 +574,12 @@ STARTUP(OSLOG, STARTUP_RANK_SECOND, oslog_init_firehose);
- void
- log_putc_locked(struct msgbuf *mbp, char c)
- {
-+	if (__improbable(hdb_usb_log == 1 && mbp == msgbufp)) {
-+		hdb_log_tail++;
-+		if (hdb_log_valid < (size_t)mbp->msg_size) {
-+			hdb_log_valid++;
-+		}
-+	}
- 	mbp->msg_bufc[mbp->msg_bufx++] = c;
- 	if (mbp->msg_bufx >= mbp->msg_size) {
- 		mbp->msg_bufx = 0;
-@@ -678,6 +689,7 @@ log_setsize(size_t size)
- 	msgbufp->msg_bufr = new_bufr;
- 
- 	msgbufp->msg_size = new_logsize;
-+	hdb_log_valid = MIN(hdb_log_valid, (size_t)new_logsize);
- 	msgbufp->msg_bufc = new_logdata;
- 
- 	bsd_log_unlock();
-@@ -728,6 +740,56 @@ sysctl_kern_msgbuf(struct sysctl_oid *oidp __unused,
- 	return error;
- }
- 
-+/* Non-destructive, independent cursors over kernel messages in an explicit debug boot. */
-+static int
-+sysctl_hakios_hdb_kmsg(struct sysctl_oid *oidp __unused,
-+    void *arg1 __unused, int arg2 __unused, struct sysctl_req *req)
-+{
-+	if (hdb_usb_log != 1) {
-+		return ENOENT;
-+	}
-+	if (req->p == NULL || proc_suser(req->p) != 0) {
-+		return EPERM;
-+	}
-+	uint64_t cursor = HAKIOS_KMSG_LIVE;
-+	if (req->newlen != sizeof(cursor) || req->newptr == USER_ADDR_NULL) {
-+		return EINVAL;
-+	}
-+	int error = SYSCTL_IN(req, &cursor, sizeof(cursor));
-+	if (error) {
-+		return error;
-+	}
-+
-+	struct hakios_kmsg_batch *batch = kalloc_data(sizeof(*batch), Z_WAITOK);
-+	if (!batch) {
-+		return ENOMEM;
-+	}
-+	bsd_log_lock_safe();
-+	uint64_t tail = hdb_log_tail;
-+	uint64_t earliest = tail - hdb_log_valid;
-+	uint64_t first = cursor == HAKIOS_KMSG_LIVE ? tail : MAX(cursor, earliest);
-+	if (first <= tail) {
-+		size_t available = (size_t)(tail - first);
-+		size_t count = MIN(available, sizeof(batch->bytes));
-+		batch->first = first;
-+		batch->next = first + count;
-+		size_t ring_size = (size_t)msgbufp->msg_size;
-+		size_t offset = ((size_t)msgbufp->msg_bufx + ring_size - available) % ring_size;
-+		size_t chunk = MIN(count, ring_size - offset);
-+		memcpy(batch->bytes, msgbufp->msg_bufc + offset, chunk);
-+		memcpy(batch->bytes + chunk, msgbufp->msg_bufc, count - chunk);
-+		bsd_log_unlock();
-+		error = SYSCTL_OUT(req, batch, offsetof(struct hakios_kmsg_batch, bytes) + count);
-+	} else {
-+		bsd_log_unlock();
-+		error = EINVAL;
-+	}
-+	kfree_data(batch, sizeof(*batch));
-+	return error;
-+}
-+SYSCTL_PROC(_kern, OID_AUTO, hakios_hdb_kmsg, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_WR | CTLFLAG_LOCKED,
-+    NULL, 0, sysctl_hakios_hdb_kmsg, "S,hakios_kmsg_batch", "debug kernel message cursor");
-+
- /*
-  * This should be called by /sbin/dmesg only via libproc.
-  * It returns as much data still in the buffer as possible.
-@@ -863,3 +925,11 @@ oslog_init_msgbuf(void)
- STARTUP(OSLOG, STARTUP_RANK_SECOND, oslog_init_msgbuf);
- 
- #endif
-+
-+__startup_func
-+static void
-+hakios_hdb_kmsg_init(void)
-+{
-+	PE_parse_boot_argn("hdb_usb_log", &hdb_usb_log, sizeof(hdb_usb_log));
-+}
-+STARTUP(OSLOG, STARTUP_RANK_SECOND, hakios_hdb_kmsg_init);

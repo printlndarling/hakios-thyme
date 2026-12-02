@@ -9690,3 +9690,30 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
 - Preboot GPT snapshots removed the native driver's bootstrap requests to
   CPU0. QEMU verified eight cores, native transfer, and a guarded 4 KiB
   write that survived a forced VM stop.
+
+### Eight-core power, PSCI rail-pc, and screen-on soak triage
+
+- Raised `thermal_stop` (`60 -> 85 °C`) and `THERMAL_RISE_FLOOR_DECI_C`
+  (`550 -> 750`) in `ram.args` / `hakios.thermal.h` so normal eight-core startup
+  peaks (`49–53 °C`) do not false-trigger thermal aborts while preserving EPSS
+  throttling (`95 °C`), emergency panic (`115 °C`), `thermal_battery_stop=40`,
+  sustained-rise stop, and APSS watchdog recovery.
+- Fixed QCA6390 `bus.umi` MSI vector offsets (`3` CE / `14` DP) in `wifi/lx/src/lx_bus.c`,
+  cutting WLAN SPI interrupts 50×–100× (`1,035–2,415/s -> 19–36/s`).
+- Enabled full 8-core `PSCI_CPU_SUSPEND` `rail-pc` (`0x40000004`, using SM8250 MMIO
+  QTimer `0x17c21000` INTID 38 on CPU0) and secondary cluster `llcc-off` (`0x4000c244`,
+  `psci_idle=4`) with `pc_fail=0`, plus dynamic DDR/SH0 BCM scaling and `300 MHz`
+  Silver idle floor.
+- Closed `thread_quantum_expire()` blind spot in `powercputop:` and added `powerdvfs:`,
+  revealing blanked 50 Hz `sensor_thread` polling (`backboardd` `117–155 ms/s`),
+  nonstop `sound=4` silence playback (`ADSP link_thread` `29 ms/s`), and `mic`/`bt`
+  20 ms idle loops; reduced them to 500 ms blanked sensor polling, 15 s silence
+  stream pause, and 200 ms `mic`/`bt` backoff.
+- Verified on Mi 10S (`5290780a`): 180 s locked standby (`logs/soak.djMBzJUz`)
+  settled to `36.6–37.4 °C` (1-min avg `37.0 °C`, `battery 26–27 °C`, `73–196 ms/s`
+  8-core CPU); 180 s unlocked 90 Hz run (`logs/soak.FJj8tBn0`) stayed at
+  `44.0–48.3 °C` (1-min `46.7 °C`, 0 throttles) and isolated the next targets:
+  `IOMobileFramebuffer::presenterMain`/`helperMain` (~1.35-core CPU software blit
+  while screen-on) and ~300 Hz CPU0 timer wakeups blocking all-CPU `llcc-off`.
+- Regenerated `xnu/hakios.patch` cleanly via `xnu/export.sh` (99 files) and verified
+  host checks (`test-soak.py` 44/44 OK, `test-thermal-rise.c` exit 0).

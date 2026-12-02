@@ -4186,6 +4186,18 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 	thread_terminate(current_thread());
 }
 
+int hakios_gpu_perf_level(void);
+
+int
+hakios_gpu_perf_level(void)
+{
+	if (!__atomic_load_n(&core_is_on, __ATOMIC_RELAXED)) {
+		return 0;
+	}
+	int level = __atomic_load_n(&gpu_perf_level, __ATOMIC_RELAXED);
+	return (level >= 1 && level <= 5) ? level : 0;
+}
+
 /*
  * Called while the system starts, before there is a root file system, and the start waits: for
  * as long as the steps and the watch after them last, nothing else writes to the log, so that

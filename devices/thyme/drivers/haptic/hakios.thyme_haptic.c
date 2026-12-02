@@ -55,8 +55,10 @@
  * into reset. Nothing is written anywhere but to the chip's registers and its RAM.
  */
 #include <kern/clock.h>
+#include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
+#include <libkern/OSAtomic.h>
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
@@ -1219,10 +1221,13 @@ haptic_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 				onset_us = now;
 				heard_peak = 0;
 			}
+			OSMemoryBarrier();
 			heard_us = now;
 			if (peak > heard_peak) {
 				heard_peak = peak;
 			}
+			OSMemoryBarrier();
+			thread_wakeup((event_t)&heard_us);
 		} else {
 			quiet_us = now_us();
 		}
@@ -1248,10 +1253,13 @@ hakios_haptic_pretend(uint32_t peak)
 		onset_us = now;
 		heard_peak = 0;
 	}
+	OSMemoryBarrier();
 	heard_us = now;
 	if (peak > heard_peak) {
 		heard_peak = peak;
 	}
+	OSMemoryBarrier();
+	thread_wakeup((event_t)&heard_us);
 }
 
 static int
@@ -1471,7 +1479,20 @@ serve(void)
 				break;
 			}
 		}
-		wait_ms(4);
+		if (state == IDLE && !active && !leaving && !broken) {
+			uint64_t deadline;
+			uint64_t seen = heard_us;
+
+			clock_interval_to_deadline(1000, NSEC_PER_MSEC, &deadline);
+			(void)assert_wait_deadline((event_t)&heard_us, THREAD_UNINT, deadline);
+			if (heard_us != seen || leaving || broken) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+			} else {
+				thread_block(THREAD_CONTINUE_NULL);
+			}
+		} else {
+			wait_ms(4);
+		}
 	}
 	say("haptic: the motor is given up on (%u taps and %u vibrations played, %u cut at %u ms)\n", taps, loops, capped,
 	    HAPTIC_MAX_MS);
@@ -1566,8 +1587,10 @@ hakios_haptic_init(void)
 void
 hakios_haptic_quiesce(void)
 {
+	leaving = true;
+	OSMemoryBarrier();
+	thread_wakeup((event_t)&heard_us);
 	if (released && tlmm != 0) {
-		leaving = true;
 		reset_pin(false);
 		if (level == 5) {
 			say("haptic: at the run's end: %u taps and %u vibrations played (%u cut at %u ms), from %llu frames iOS "

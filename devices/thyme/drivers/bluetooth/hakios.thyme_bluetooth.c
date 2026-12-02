@@ -5,6 +5,7 @@
 #include <kern/clock.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <sys/kauth.h>
 #include <sys/kern_control.h>
 #include <sys/kpi_mbuf.h>
@@ -516,6 +517,7 @@ static errno_t bt_control_connect(kern_ctl_ref ref,struct sockaddr_ctl *address,
         bt_tx_nanos=bt_tx_max_nanos=0;
         bt_completed_events=bt_completed_packets=0;
         *info=NULL;
+        thread_wakeup((event_t)&bt_tx_head);
         hakios_tl("UMI BT: H4 client connected uid=%u unit=%u\n",uid,bt_control_unit);
     }
     lck_mtx_unlock(&bt_control_lock);
@@ -526,6 +528,7 @@ static errno_t bt_control_disconnect(kern_ctl_ref ref,uint32_t unit,void *info)
     lck_mtx_lock(&bt_control_lock);
     if(bt_control_unit==unit) {
         bt_control_unit=0; bt_control_generation++; bt_tx_head=bt_tx_tail=0;
+        thread_wakeup((event_t)&bt_tx_head);
         hakios_tl("UMI BT: H4 client disconnected unit=%u\n",unit);
     }
     lck_mtx_unlock(&bt_control_lock);
@@ -549,6 +552,8 @@ static errno_t bt_control_send(kern_ctl_ref ref,uint32_t unit,void *info,mbuf_t 
     }
     if(!error && bt_tx_head-bt_tx_tail>bt_tx_high_water)
         bt_tx_high_water=bt_tx_head-bt_tx_tail;
+    if(!error && bt_tx_head!=bt_tx_tail)
+        thread_wakeup((event_t)&bt_tx_head);
     lck_mtx_unlock(&bt_control_lock);
     mbuf_freem(message);
     return error;
@@ -593,9 +598,10 @@ static void bt_control_worker(void *unused,wait_result_t result)
     unsigned receive_length=0;
     uint32_t generation=0;
     unsigned commands=0;
-    unsigned transport_ticks=0;
+    unsigned idle_ms=1, quiet=0;
     bool waking=false;
-    uint64_t wake_deadline=0;
+    uint64_t wake_deadline=0, stats_deadline=0;
+    clock_interval_to_deadline(5000,NSEC_PER_MSEC,&stats_deadline);
     for(;;) {
         lck_mtx_lock(&bt_control_lock);
         uint32_t unit=bt_control_unit;
@@ -748,10 +754,10 @@ static void bt_control_worker(void *unused,wait_result_t result)
                     queued,receive_length>=2?receive[1]:0,receive_length);
             if(queued!=ENOBUFS) receive_length=0;
         }
-        if(unit && ++transport_ticks>=5000) {
+        if(unit && mach_absolute_time()>=stats_deadline) {
             uint32_t queued_packets=0;
             int queue_error=ctl_getenqueuepacketcount(bt_control,unit,&queued_packets);
-            transport_ticks=0;
+            clock_interval_to_deadline(5000,NSEC_PER_MSEC,&stats_deadline);
             hakios_tl("UMI BT: transport status=%#x rx=%#x irq=%#x awake=%u words=%llu bytes=%llu frames=%llu "
                 "events=%llu le-events=%llu le-reports=%llu le-types=%llu/%llu/%llu/%llu/%llu "
                 "le-named=%llu cmd=%llu/%llu acl=%llu/%llu sco=%llu/%llu completed=%llu/%llu "
@@ -769,7 +775,27 @@ static void bt_control_worker(void *unused,wait_result_t result)
                 queued_packets,queue_error,
                 bt_enqueue_errors);
         }
-        delay(1000);
+        bool bt_active = tx.complete || receive_length != 0 || bt_ibs_ack_pending || waking ||
+            (bt_read(bt_control_uart,0x804) & 0x1ffffffu) != 0;
+        if(bt_active) {
+            idle_ms=1;
+            quiet=0;
+        } else if(quiet < 16) {
+            quiet++;
+        } else {
+            unsigned max_ms = 200;
+            if(idle_ms < max_ms) {
+                idle_ms *= 2;
+                if(idle_ms > max_ms) idle_ms = max_ms;
+            }
+        }
+        lck_mtx_lock(&bt_control_lock);
+        if(bt_tx_head==bt_tx_tail) {
+            uint64_t sleep_deadline;
+            clock_interval_to_deadline(idle_ms,NSEC_PER_MSEC,&sleep_deadline);
+            (void)lck_mtx_sleep_deadline(&bt_control_lock,LCK_SLEEP_DEFAULT,(event_t)&bt_tx_head,THREAD_UNINT,sleep_deadline);
+        }
+        lck_mtx_unlock(&bt_control_lock);
     }
 }
 static int bt_control_start(vm_offset_t uart)

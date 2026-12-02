@@ -83,4 +83,17 @@ void ml_hakios_ipi_trace_send(int cpu, unsigned int signal, bool deferred,
     enum hakios_ast_source source, bool ast_pending);
 void ml_hakios_ipi_trace_totals(struct hakios_ipi_counters *counts);
 
+#define HAKIOS_TIMER_TRACE_SLOTS 32
+void ml_hakios_timer_trace_start(void);
+uint32_t ml_hakios_timer_trace_drain(uint32_t offsets[HAKIOS_TIMER_TRACE_SLOTS],
+    uint32_t counts[HAKIOS_TIMER_TRACE_SLOTS], uint32_t *overflow);
+void ml_hakios_wait_timer_trace_totals(uint32_t ktid_counts[HAKIOS_SCHED_TID_LIMIT + 1],
+    uint32_t pid_counts[HAKIOS_SCHED_PID_LIMIT + 1]);
+void ml_hakios_cputime_trace_totals(uint64_t ktid_ticks[HAKIOS_SCHED_TID_LIMIT + 1],
+    uint64_t pid_ticks[HAKIOS_SCHED_PID_LIMIT + 1]);
+void hakios_cputime_trace_record_thread(void *thread_ptr, uint64_t ticks);
+#define HAKIOS_SPI_TRACE_SLOTS 8
+uint32_t gic_v3_spi_trace_snapshot(uint32_t intids[HAKIOS_SPI_TRACE_SLOTS],
+    uint64_t counts[HAKIOS_SPI_TRACE_SLOTS], uint64_t *unhandled, uint32_t *last_unhandled);
+
 #endif

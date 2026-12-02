@@ -17,11 +17,11 @@ test_sustained_rise(void)
     int16_t temperatures[THERMAL_ZONES];
     init_temperatures(temperatures);
 
-    temperatures[3] = 520;
+    temperatures[3] = 720;
     assert(thermal_rise_step(&guard, temperatures, 0) == -1);
-    temperatures[3] = 536;
+    temperatures[3] = 736;
     assert(thermal_rise_step(&guard, temperatures, 500) == -1);
-    temperatures[3] = 553;
+    temperatures[3] = 753;
     assert(thermal_rise_step(&guard, temperatures, 1000) == 3);
 }
 
@@ -32,15 +32,15 @@ test_short_peak_and_cool_trend(void)
     int16_t temperatures[THERMAL_ZONES];
     init_temperatures(temperatures);
 
-    temperatures[0] = 520;
+    temperatures[0] = 720;
     assert(thermal_rise_step(&guard, temperatures, 200) == -1);
-    temperatures[0] = 558;
+    temperatures[0] = 758;
     assert(thermal_rise_step(&guard, temperatures, 700) == -1);
-    temperatures[0] = 552;
+    temperatures[0] = 752;
     assert(thermal_rise_step(&guard, temperatures, 1200) == -1);
-    temperatures[0] = 564;
+    temperatures[0] = 764;
     assert(thermal_rise_step(&guard, temperatures, 1800) == -1);
-    temperatures[0] = 576;
+    temperatures[0] = 776;
     assert(thermal_rise_step(&guard, temperatures, 2400) == -1);
 }
 
@@ -51,21 +51,21 @@ test_sensor_and_time_gaps(void)
     int16_t temperatures[THERMAL_ZONES];
     init_temperatures(temperatures);
 
-    temperatures[0] = 540;
-    temperatures[1] = 510;
+    temperatures[0] = 740;
+    temperatures[1] = 710;
     assert(thermal_rise_step(&guard, temperatures, 0) == -1);
-    temperatures[0] = 560;
+    temperatures[0] = 760;
     assert(thermal_rise_step(&guard, temperatures, 500) == -1);
     temperatures[0] = THERMAL_INVALID;
     assert(thermal_rise_step(&guard, temperatures, 750) == -1);
-    temperatures[0] = 580;
-    temperatures[1] = 567;
+    temperatures[0] = 780;
+    temperatures[1] = 767;
     assert(thermal_rise_step(&guard, temperatures, 1000) == -1);
-    temperatures[1] = 590;
+    temperatures[1] = 790;
     assert(thermal_rise_step(&guard, temperatures, 2500) == -1);
-    temperatures[1] = 610;
+    temperatures[1] = 810;
     assert(thermal_rise_step(&guard, temperatures, 3000) == -1);
-    temperatures[1] = 630;
+    temperatures[1] = 830;
     assert(thermal_rise_step(&guard, temperatures, 3500) == 1);
 }
 

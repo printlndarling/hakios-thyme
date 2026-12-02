@@ -74,6 +74,7 @@
 #include <kern/clock.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <libkern/libkern.h>
 #include <libkern/OSAtomic.h>
 #include <mach/mach_types.h>
@@ -985,6 +986,7 @@ events(uint8_t service, __unused uint16_t port, uint32_t opcode, uint32_t token,
 		}
 		OSIncrementAtomic((volatile SInt32 *)&written_done);
 		OSBitOrAtomic(1u << (token & 31), &returned);
+		thread_wakeup((event_t)&returned);
 		return true;
 	}
 	if (opcode == APR_BASIC_RSP_RESULT && (token & WRITE_TOKEN)) {
@@ -992,6 +994,7 @@ events(uint8_t service, __unused uint16_t port, uint32_t opcode, uint32_t token,
 		OSIncrementAtomic((volatile SInt32 *)&write_errors);
 		OSIncrementAtomic((volatile SInt32 *)&written_done);
 		OSBitOrAtomic(1u << (token & 31), &returned);
+		thread_wakeup((event_t)&returned);
 		return true;
 	}
 	if (opcode == ASM_SESSION_EVENT_RX_UNDERFLOW) {
@@ -1258,6 +1261,9 @@ ios_sink(const int16_t *frames, uint32_t count)
 	ios_frames += taken;
 	if (sound) {
 		last_sound_us = now_us();
+		OSMemoryBarrier();
+		thread_wakeup((event_t)&last_sound_us);
+		thread_wakeup((event_t)&returned);
 	}
 	return taken;
 }
@@ -1327,6 +1333,9 @@ static void
 feeder_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	uint32_t sent = 0, failed = 0;
+	bool stream_active = true;
+	uint64_t seen_sound_us = last_sound_us;
+	uint64_t last_audio_us = now_us();
 
 	returned = 0;
 	for (unsigned p = 0; p < PERIODS && !sound_stopping(); p++) {
@@ -1334,6 +1343,43 @@ feeder_thread(__unused void *parameter, __unused wait_result_t result)
 		sent += period_write(p);
 	}
 	while (!sound_stopping()) {
+		uint64_t ls = last_sound_us;
+
+		if (!stream_active) {
+			if (ring_head != ring_tail || ls != seen_sound_us) {
+				seen_sound_us = ls;
+				last_audio_us = now_us();
+				if (stream_on()) {
+					stream_active = true;
+					returned = 0;
+					for (unsigned p = 0; p < PERIODS && !sound_stopping(); p++) {
+						period_fill_ios(p);
+						if (period_write(p)) {
+							sent++;
+						} else {
+							failed++;
+						}
+					}
+					say("sound: the stream resumed for iOS audio\n");
+				}
+			} else {
+				uint64_t deadline;
+				clock_interval_to_deadline(250, NSEC_PER_MSEC, &deadline);
+				(void)assert_wait_deadline((event_t)&returned, THREAD_UNINT, deadline);
+				if (sound_stopping() || ring_head != ring_tail || last_sound_us != seen_sound_us) {
+					clear_wait(current_thread(), THREAD_AWAKENED);
+				} else {
+					thread_block(THREAD_CONTINUE_NULL);
+				}
+			}
+			continue;
+		}
+
+		if (guard_on || ring_head != ring_tail || ls != seen_sound_us) {
+			seen_sound_us = ls;
+			last_audio_us = now_us();
+		}
+
 		uint32_t back = returned;
 		static bool was_on;
 
@@ -1360,7 +1406,23 @@ feeder_thread(__unused void *parameter, __unused wait_result_t result)
 				}
 			}
 		}
-		sleep_ms(2);
+		if (!guard_on && ring_head == ring_tail && (now_us() - last_audio_us) > QUIET_BEFORE_OFF_US && !sound_stopping()) {
+			stream_off();
+			stream_active = false;
+			returned = 0;
+			say("sound: the stream is paused after 15 s of silence\n");
+			continue;
+		}
+		if (returned == 0 && !sound_stopping()) {
+			uint64_t deadline;
+			clock_interval_to_deadline(50, NSEC_PER_MSEC, &deadline);
+			(void)assert_wait_deadline((event_t)&returned, THREAD_UNINT, deadline);
+			if (returned != 0 || sound_stopping()) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+			} else {
+				thread_block(THREAD_CONTINUE_NULL);
+			}
+		}
 	}
 	say("sound: the feeder stops: %u periods written (%u could not be sent), %u given back (%u with an error), %u underflows; "
 	    "from iOS %llu frames came, %llu went to the DSP, %llu of silence filled in\n", sent, failed, written_done, write_errors,
@@ -1546,7 +1608,23 @@ watch(void)
 				}
 			}
 		}
-		sleep_ms(5);
+		if (!on && !sound_stopping()) {
+			if (now < retry_after) {
+				sleep_ms(50);
+			} else {
+				uint64_t deadline;
+
+				clock_interval_to_deadline(250, NSEC_PER_MSEC, &deadline);
+				(void)assert_wait_deadline((event_t)&last_sound_us, THREAD_UNINT, deadline);
+				if (last_sound_us != sounded || sound_stopping()) {
+					clear_wait(current_thread(), THREAD_AWAKENED);
+				} else {
+					thread_block(THREAD_CONTINUE_NULL);
+				}
+			}
+		} else {
+			sleep_ms(50);
+		}
 	}
 	guard_off(true);
 	say("sound: the watcher stops; the amplifiers were started %u times, iOS set the volume %u times%s\n", starts, changes,
@@ -1562,6 +1640,8 @@ static void
 take_down(void)
 {
 	os_atomic_store(&stopping, true, release);
+	thread_wakeup((event_t)&last_sound_us);
+	thread_wakeup((event_t)&returned);
 	lck_mtx_lock(&sound_lock);
 	if (running && !taken_down) {
 		taken_down = true;

@@ -713,7 +713,9 @@ umi_mhi_poll_ipcr(struct umi_mhi *host, unsigned timeout_ms, unsigned *received)
 			int error = service_event_ring(host, ring, UINT64_MAX, NULL, received);
 			if (error) { host->poisoned = true; return error; }
 		}
-		host->io->delay_us(host->io->context, 1000);
+		if (i + 1 < timeout_ms) {
+			host->io->delay_us(host->io->context, 1000);
+		}
 	}
 	if (*received) report(host, "IPCR receive events", *received);
 	return 0;
