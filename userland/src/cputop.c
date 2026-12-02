@@ -10,8 +10,11 @@
  *
  *   usage: cputop [SECONDS [LOOKS]]     every SECONDS (default 5), LOOKS times (default: until the run ends)
  *          cputop --snapshot           one system accounting and power snapshot from HDB
- *          cputop --profile SECONDS LOOKS  include monotonic acquisition and task CPU accounting
+ *          cputop --profile SECONDS LOOKS [STARTUP_PROCESS]
+ *                                    include monotonic acquisition and task CPU accounting
+ *                                    optionally record selected startup counters every 10 samples
  */
+#include <errno.h>
 #include <limits.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -177,6 +180,42 @@ power_snapshot(void)
 }
 
 static int
+profile_startup_calls(const char *process, unsigned look, mach_timebase_info_data_t timebase)
+{
+	static const char *const tables[] = { "startup_syscalls", "startup_paths" };
+	static char data[256 * 1024];
+	size_t name_length = strlen(process);
+	int failed = 0;
+
+	for (size_t i = 0; i < sizeof(tables) / sizeof(tables[0]); i++) {
+		char mib[64];
+		size_t size = sizeof(data);
+		unsigned long long start = ticks_to_ns(mach_absolute_time(), timebase);
+
+		snprintf(mib, sizeof(mib), "kern.hakios.%s", tables[i]);
+		int error = sysctlbyname(mib, data, &size, NULL, 0) == 0 ? 0 : errno;
+		unsigned long long end = ticks_to_ns(mach_absolute_time(), timebase);
+		if (error == 0 && (size == 0 || size > sizeof(data) || data[size - 1] != '\0')) {
+			error = EIO;
+		}
+		printf("cpu_profile_calls 1 %u %s %llu %llu %d\n", look, tables[i], start, end, error);
+		if (error != 0) {
+			/* Mode 1 deliberately exposes only BSD call counts. */
+			failed |= i == 0 || error != ENOTSUP;
+			continue;
+		}
+
+		char *save = NULL;
+		for (char *line = strtok_r(data, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
+			if (strncmp(line, process, name_length) == 0 && line[name_length] == ' ') {
+				printf("cpu_profile_call_row %u %s %s\n", look, tables[i], line);
+			}
+		}
+	}
+	return failed;
+}
+
+static int
 positive_arg(const char *text, unsigned *value)
 {
 	char *end;
@@ -196,11 +235,16 @@ main(int argc, char **argv)
 	}
 
 	const int profile = argc > 1 && strcmp(argv[1], "--profile") == 0;
+	const char *startup_process = NULL;
 	unsigned seconds = 5, looks = 0;
 	if (profile) {
-		if (argc != 4 || !positive_arg(argv[2], &seconds) || !positive_arg(argv[3], &looks)) {
-			fprintf(stderr, "usage: cputop --profile SECONDS LOOKS (positive integers)\n");
+		if ((argc != 4 && argc != 5) || !positive_arg(argv[2], &seconds) || !positive_arg(argv[3], &looks) ||
+		    (argc == 5 && (argv[4][0] == '\0' || strpbrk(argv[4], " \t\r\n") != NULL))) {
+			fprintf(stderr, "usage: cputop --profile SECONDS LOOKS [STARTUP_PROCESS]\n");
 			return 1;
+		}
+		if (argc == 5) {
+			startup_process = argv[4];
 		}
 	} else {
 		seconds = argc > 1 ? (unsigned)atoi(argv[1]) : 5;
@@ -220,6 +264,7 @@ main(int argc, char **argv)
 	}
 	const int self = getpid();
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	int startup_errors = 0;
 	for (unsigned look = 0; looks == 0 || look <= looks; look++) {
 		const uint64_t scan_start = profile ? mach_absolute_time() : 0;
 		int bytes = proc_listpids(PROC_ALL_PIDS, 0, pids, sizeof(pids)), count = 0, shown = 0;
@@ -293,10 +338,13 @@ main(int argc, char **argv)
 		memcpy(last, now, sizeof(now[0]) * (size_t)count);
 		last_count = count;
 		before = at;
+		if (startup_process != NULL && (look % 10 == 0 || look == looks)) {
+			startup_errors |= profile_startup_calls(startup_process, look, timebase);
+		}
 		if (looks != 0 && look == looks) {
 			break;
 		}
 		sleep(seconds);
 	}
-	return 0;
+	return startup_errors;
 }

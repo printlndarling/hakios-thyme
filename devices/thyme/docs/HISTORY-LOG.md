@@ -1,5 +1,15 @@
 ## Chronological Verification Logs & Evidence
 
+## Capture startup calls before HDB is available (2026-12-03)
+
+- The optional process argument to `cputop --profile` records
+  selected syscall and path-category rows with Mach timestamps
+  in the RAM console. The ARM64 diagnostic image passed the
+  APFS and payload-size checks. In QEMU, the initial report
+  preceded the fixture process and a later report contained its
+  expected file-open counter and category.
+  [Capture instructions](debug.md#early-startup-capture-from-the-ram-console).
+
 ## Calendar extension syscall probe (2026-12-03)
 
 - The opt-in startup counter now includes CalendarWidgetExtension.

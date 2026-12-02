@@ -169,6 +169,30 @@ Relative `mkdirat` calls use the directory descriptor when it can
 still be resolved. This is a sample of argument or parent-directory
 categories. The report contains no raw pathname or process memory.
 
+### Early startup capture from the RAM console
+
+Before a guarded diagnostic run, place the following line just
+before the launchd handoff in the local companion's `etc/rc`.
+Use `SOAK_STARTUP_SYSCALLS=2` with a kernel that includes the
+Calendar extension counters.
+
+```text
+/redwood/bin/cputop --profile 1 35 CalendarWidgetExtension &
+```
+
+CPU samples continue at the normal cadence. The profiler also
+emits `cpu_profile_calls` for sample 0, every tenth sample, and the
+last sample. Each header gives the format version, sample number,
+table, Mach-monotonic start and end in nanoseconds, and errno
+(zero on success). The associated `cpu_profile_call_row` lines
+include only the exact process name supplied. A successful report
+with no rows means the process had no matching entries at that
+point. With mode 1, the path report returns `ENOTSUP` while BSD
+call counts remain available. Use the returned kernel log when
+startup does not make it as far as LAN authentication. Preserve
+the CPU profile and counter headers together to align their
+windows, and check that the rows you need survived log recovery.
+
 ## Windows-native OpenSSH
 
 Generate a separate client key with Windows OpenSSH in your Windows
