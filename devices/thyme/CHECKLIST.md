@@ -22,7 +22,7 @@ Status legend:
 | Touchscreen | FocalTech `FTS521` | P0 | ✅ | Multi-touch, edge/home gestures, coordinate latency logging |
 | Physical Buttons | Power, Vol+ / Vol- (`PM8150 PON` / `GPIO6`) | P0 | ✅ | Press/release, screenshot chord, reboot/wake |
 | Stereo Speakers & Earpiece | Dual `CS35L41` (`0x40` bottom + `0x42` top RCV) | P0 | ✅ | Stereo L/R, ADSP `0x1004`, VoLTE, 15 s keepalive & 5×500 ms retry recovery |
-| Microphones | Dual onboard mics (`mic=4`) | P0 | ✅ | Dual-mic capture, VoLTE uplink, VoiceMemos 0-short-read capture |
+| Microphones | Dual onboard mics (`mic=4`) | P0 | ✅ | Dual-mic capture (`ADC1` offset 0 + `ADC4` offset 1 on SWR Lane 1), Bolero 1.2 `SWR_AMIC0/1_CTL=0`, `ADC4 MUX=INP5`; quiet-room noise floor fixed `-12.3 -> -81.0 dBFS` (`rms 7920 -> 3-4`, haptic SNR `+10.5..+16.5 dB`, `logs/mic.82ljyy9u`), VoLTE uplink & VoiceMemos |
 | Linear Haptics | `AW8697` LRA | P1 | ✅ | CoreHaptics transient & continuous waveforms |
 | Rear Main Camera + AF | 108 MP `S5KHMX` + `AK7377` VCM | P1 | 🚧 | Real 1080p RAW10 frames, AF/AWB and native Camera output. Viewfinder pacing and rear switch latency remain under test. |
 | Front Camera | 20 MP `S5K3T2` | P1 | 🚧 | Real 720p RAW10 frames and native Camera switching verified. The 42.7 fps sensor-mode setting is separate from the delivered preview rate. Front preview quality remains open. |

@@ -912,6 +912,7 @@ codec_look(void)
 #define WCD_HPH_REFBUFF_UHQA_CTL        0x30dd
 #define WCD_HPH_SURGE_HPHLR_SURGE_EN    0x30e2
 #define WCD_SLEEP_CTL                   0x3103
+#define WCD_TX_NEW_AMIC_MUX_CFG         0x3127
 #define WCD_LDORXTX_CONFIG              0x312a
 #define WCD_HPH_NEW_INT_RDAC_GAIN_CTL   0x3132
 #define WCD_HPH_NEW_INT_RDAC_HD2_CTL_L  0x3140
@@ -1120,14 +1121,14 @@ port_config_second(uint8_t bank)
 	write_id = write_id < 14 ? write_id + 1 : 0;
 	swr_write(codec_device, SWRS_DP_SAMPLE_CONTROL_2_BANK(1, bank), 0, write_id);
 	write_id = write_id < 14 ? write_id + 1 : 0;
-	swr_write(codec_device, SWRS_DP_OFFSET_CONTROL_1_BANK(1, bank), 0, write_id);
+	swr_write(codec_device, SWRS_DP_OFFSET_CONTROL_1_BANK(1, bank), 1, write_id);
 	write_id = write_id < 14 ? write_id + 1 : 0;
 	swr_write(codec_device, SWRS_DP_OFFSET_CONTROL_2_BANK(1, bank), 0, write_id);
 	write_id = write_id < 14 ? write_id + 1 : 0;
 	swr_write(codec_device, SWRS_DP_LANE_CONTROL_BANK(1, bank), 1, write_id);
-	note("mic: the codec's data port 2, bank %u: channel 2 on, interval 3, lane 1\n", bank);
-	return put(&tx_swr, "DP_PORT_CTRL (port 3): channel 2, interval 7", SWRM_DP_PORT_CTRL_BANK(3, bank),
-	           0x02u << 24 | 7u, 0xffffffff) &&
+	note("mic: the codec's data port 2, bank %u: channel 2 on, interval 3, offset 1, lane 1\n", bank);
+	return put(&tx_swr, "DP_PORT_CTRL (port 3): channel 2, offset 1, interval 7", SWRM_DP_PORT_CTRL_BANK(3, bank),
+	           0x02u << 24 | 1u << 8 | 7u, 0xffffffff) &&
 	       put(&tx_swr, "DP_SAMPLECTRL2 (port 3)", SWRM_DP_SAMPLECTRL2_BANK(3, bank), 0, 0xff) &&
 	       put(&tx_swr, "DP_PORT_CTRL_2 (port 3): lane 1", SWRM_DP_PORT_CTRL_2_BANK(3, bank), 1, 0xff) &&
 	       put(&tx_swr, "DP_PORT_HCTRL (port 3): hstop 15, hstart 0", SWRM_DP_PORT_HCTRL_BANK(3, bank), 0xf0, 0);
@@ -1225,6 +1226,7 @@ adc4_on(void)
 	       codec_bits(WCD_CDC_ANA_CLK_CTL, 0x10, 0x10) &&
 	       codec_bits(WCD_CDC_ANA_TX_CLK_CTL, 0x01, 0x01) &&
 	       codec_bits(WCD_MICB4_TEST_CTL_2, 0x01, 0x01) &&
+	       codec_bits(WCD_TX_NEW_AMIC_MUX_CFG, 0x20, 0x00) &&
 	       codec_bits(WCD_ANA_MICB4, 0xc0, (test_bits & 1) ? 0x00 : 0x40) &&
 	       codec_bits(WCD_ANA_TX_CH4, 0x1f, 6) &&
 	       codec_bits(WCD_CDC_ANA_CLK_CTL, 0x08, 0x08) &&
@@ -1354,6 +1356,10 @@ dec1_on(void)
 	/* the gain, written again after the decimator is on ("TX_DEC1 Volume" 84: 0 dB) */
 	if (!put(&tx_macro, "TX1_TX_VOL_CTL: 0 dB", TX1_VOL_CTL, get(&tx_macro, "TX1_TX_VOL_CTL", TX1_VOL_CTL), 0xff)) {
 		return false;
+	}
+	if (bolero_version == 12) {
+		return put(&tx_macro, "SWR_AMIC0_CTL (bolero 1.2)", TX_SWR_MIC0_CTL, 0x00, 0xff) &&
+		       put(&tx_macro, "SWR_AMIC1_CTL (bolero 1.2)", TX_SWR_MIC1_CTL, 0x00, 0xff);
 	}
 	if (bolero_version != 20) {
 		return true;
@@ -1935,12 +1941,25 @@ mic_read_retry(unsigned period)
  * Darwin into the ring. False if it could not get going (the run refused, a read not sent, no read ever came
  * back): not a failure that sets `broken', so for_darwin() counts it from this.
  */
+static uint32_t
+mic_rms(uint64_t sum_sq, uint32_t count)
+{
+	uint64_t ms = count ? sum_sq / count : 0;
+	uint32_t r = 0;
+
+	while ((uint64_t)(r + 1) * (r + 1) <= ms) {
+		r++;
+	}
+	return r;
+}
+
 static bool
 listen(bool for_darwin)
 {
-	uint32_t run[3] = { 0, 0, 0 }, frames = 0, seconds = 0, peak = 0, periods = 0, empty = 0;
-	int64_t sum = 0;
-	uint64_t squares = 0;
+	uint32_t run[3] = { 0, 0, 0 }, frames = 0, seconds = 0, peak = 0, peak0 = 0, peak1 = 0, zc = 0, periods = 0, empty = 0;
+	int64_t sum = 0, sum0 = 0, sum1 = 0;
+	uint64_t squares = 0, sq0 = 0, sq1 = 0;
+	int32_t prev_v = 0;
 	unsigned next = 0;
 	bool unmuted = false, settled = false, unmuted0 = false, settled0 = false;
 	bool tap_quiet = true;
@@ -2033,10 +2052,26 @@ listen(bool for_darwin)
 			for (uint32_t i = 0; i < got; i++) {
 				int32_t v = mono[i];
 				uint32_t a = (uint32_t)(v < 0 ? -v : v);
+				int32_t c0 = samples[i * channels];
+				uint32_t a0 = (uint32_t)(c0 < 0 ? -c0 : c0);
+				int32_t c1 = channels > 1 ? samples[i * channels + 1] : 0;
+				uint32_t a1 = (uint32_t)(c1 < 0 ? -c1 : c1);
 
+				if ((prev_v < 0 && v >= 0) || (prev_v >= 0 && v < 0)) {
+					zc++;
+				}
+				prev_v = v;
 				sum += v;
 				squares += (uint64_t)((int64_t)v * v);
 				peak = a > peak ? a : peak;
+				sum0 += c0;
+				sq0 += (uint64_t)((int64_t)c0 * c0);
+				peak0 = a0 > peak0 ? a0 : peak0;
+				if (channels > 1) {
+					sum1 += c1;
+					sq1 += (uint64_t)((int64_t)c1 * c1);
+					peak1 = a1 > peak1 ? a1 : peak1;
+				}
 			}
 			frames += got;
 			if (for_darwin) {
@@ -2065,13 +2100,11 @@ listen(bool for_darwin)
 		}
 		next = (next + 1) % MIC_PERIODS;
 		if (frames >= MIC_RATE) {
-			uint64_t mean_square = squares / frames;
-			uint32_t rms = 0;
+			uint32_t rms = mic_rms(squares, frames);
+			uint32_t rms0 = mic_rms(sq0, frames);
+			uint32_t rms1 = mic_channels > 1 ? mic_rms(sq1, frames) : 0;
 			int db10 = -999;
 
-			while ((uint64_t)(rms + 1) * (rms + 1) <= mean_square) {
-				rms++;
-			}
 			if (rms > 0) {
 				/* 20 log10(rms / 32768), in tenths, by a table of halvings: good enough to tell loud from quiet */
 				uint32_t r = rms;
@@ -2085,14 +2118,16 @@ listen(bool for_darwin)
 			}
 			seconds++;
 			if (!for_darwin || seconds <= 3 || seconds % 30 == 0) {
-				say("mic: second %u: %u frames (%u periods, %u empty), level %d.%d dBFS (rms %u), peak %u, mean %lld; "
-				    "reads %u, errors %u%s%s\n", seconds, frames, periods, empty, db10 / 10, db10 < 0 ? -db10 % 10 : db10 % 10,
-				    rms, peak, sum / (int64_t)frames, reads_done, read_errors, unmuted ? "" : " (muted)",
+				say("mic: second %u: %u frames (%u periods, %u empty), level %d.%d dBFS (rms %u), peak %u, mean %lld, "
+				    "ch0 rms %u peak %u mean %lld, ch1 rms %u peak %u mean %lld, zcr %u Hz; reads %u, errors %u%s%s\n",
+				    seconds, frames, periods, empty, db10 / 10, db10 < 0 ? -db10 % 10 : db10 % 10, rms, peak,
+				    sum / (int64_t)frames, rms0, peak0, sum0 / (int64_t)frames, rms1, peak1,
+				    sum1 / (int64_t)frames, zc / 2, reads_done, read_errors, unmuted ? "" : " (muted)",
 				    settled ? "" : " (settling)");
 			}
-			frames = periods = empty = peak = 0;
-			sum = 0;
-			squares = 0;
+			frames = periods = empty = peak = peak0 = peak1 = zc = 0;
+			sum = sum0 = sum1 = 0;
+			squares = sq0 = sq1 = 0;
 		}
 	}
 	if (!for_darwin) {

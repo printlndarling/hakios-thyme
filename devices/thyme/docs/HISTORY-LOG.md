@@ -9804,3 +9804,25 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
   Android return verified. During the call, `mic: second 1..3` measured
   `-14.1` to `-12.5 dBFS` (`rms 6734–7839`, `peak 27940–29754`), confirming the
   Track 2 microphone static noise floor for follow-up.
+
+### Microphone SoundWire Lane-1 slot collision & Bolero 1.2 static fix
+
+- **Root cause (`devices/thyme/drivers/audio/hakios.thyme_mic.c`)**:
+  - `port_config_second()` (ADC4/DEC0) previously programmed SoundWire `offset1=0` on
+    codec DP2 and master port 3 — the exact same Lane 1 slot as DP1/port 2 (ADC1/DEC1),
+    causing a SoundWire bus collision that replaced quiet-room audio with bit-for-bit
+    identical `-12.3 dBFS` (`rms 7890–7938`, `peak 28020–29863`, `zcr 10.1 kHz`)
+    electric static across both channels (`logs/20261202-152052-run.log`) and masked
+    physical audio/haptic input.
+  - Also initialized Bolero 1.2 `SWR_AMIC0_CTL`/`SWR_AMIC1_CTL` (`0x00`) in `dec1_on()`,
+    explicitly selected `WCD_TX_NEW_AMIC_MUX_CFG` `ADC4 MUX = INP5` in `adc4_on()`, and
+    added per-channel `ch0`/`ch1` RMS/peak/mean + `zcr` Hz diagnostics in `listen()`.
+- **Verification on physical Mi 10S (`mic=3`, `mic_secs=6`, `mic_tap=1` at `3000 ms`)**:
+  - Test A (`logs/mic.hn2cnoxa`, `mic_channels=1`, kernel `69f0eea54e6a`): quiet floor
+    dropped to `-78.0 dBFS` (`rms 4`, `peak 15–16`); second 4 haptic pulse jumped to
+    `-61.5 dBFS` (`rms 28`, `+16.5 dB` SNR).
+  - Test B (`logs/mic.82ljyy9u`, `mic_channels=2` with `port_config_second()` moved to
+    `offset1=1`, kernel `33366d4ce46d`): quiet floor settled at **`-81.0..-78.0 dBFS`**
+    (`rms 3–4`, `peak 15–17`, `mean 0`, `ch0 rms 4–5`, `ch1 rms 5`), and second 4 haptic
+    pulse separated cleanly to **`-67.5 dBFS`** (`rms 14`, `ch0 rms 10` top / `ch1 rms 28`
+    bottom near LRA, `597/597` periods, `0` errors), with clean Android return.
