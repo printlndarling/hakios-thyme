@@ -31,6 +31,9 @@ extern void             psci_smp_idle_stats(uint64_t *wfi, uint64_t *pc_enter, u
 extern bool             psci_smp_init_broadcast_timer(vm_offset_t phys_base, uint32_t intid);
 extern void             psci_smp_cpu0_idle_stats(uint64_t *cpu0_pc, uint64_t *qtimer_irq);
 extern uint64_t         psci_smp_llcc_enter_count(void);
+extern uint64_t         psci_smp_cpu0_llcc_count(void);
+extern void             psci_smp_hw_stats(uint64_t *pc_us, uint64_t *pc_cnt, uint64_t *llcc_us, uint64_t *llcc_cnt);
+extern void             psci_smp_residency_us(uint64_t *all_pc_us, uint64_t *cpu0_pc_us);
 
 /* osfmk/arm64/gic_v3_irq.c */
 extern void             gic_v3_irq_signal(uint32_t phys_id);

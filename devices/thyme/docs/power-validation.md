@@ -2552,3 +2552,58 @@ hardware EPSS passive throttling (`95 °C`), emergency panic (`115 °C`),
    versus `+2.8 °C` on stock Android, pointing to remaining static rail consumers
    (DPU/DSI powered when blanked rather than panel-sleep + clock-gating, PCIe/peripheral
    votes, and un-collapsed cluster/CX rails).
+
+### Phases 5A–7A: Framebuffer dirty-skip, SLPI backoff, RPMh rails & DCS 0x28 (2026-12)
+
+1. **Per-panel-row source hash skip & blanked input/VSync backoff (`logs/soak.TsKNSlXN`)**:
+   - `MiniIOMobileFramebuffer.cpp` added lock-free `fPanelRowHash` + `fRowDirty`
+     row skipping on single-layer swaps (`blitRange()` copies/DC-cleans only dirty
+     spans, avoiding helper wakeups when `< 128` rows changed) plus `250 ms` VSync
+     backoff while blanked (`hakios_display_is_blanked()`).
+   - `hakios.thyme_touch.c` (`25 -> 200 ms`) and `hakios.thyme_keys.c`
+     (`20 -> 100 ms`) backed off while blanked.
+   - Screen-on 90 Hz unlocked desktop (`t=55–105 s`, both starting at `27.2 °C`
+     battery): `IOMobileFramebuffer::presenterMain`+`helperMain` dropped **4.3×**
+     (`1,188–1,288 -> 275–307 ms/s`), cutting screen-on die temp `-2.19 °C` avg
+     (`45.61 -> 43.42 °C`) and `-3.2 °C` max (`48.7 -> 45.5 °C`). Blanked `keys`
+     dropped `48 -> 10/s` and `umi_touch` `39 -> 5/s`.
+2. **`slpi link_thread` blanked backoff & `4 ms` CPU0 `llcc-off` (`logs/soak.OcLTQIKg`)**:
+   - `hakios.thyme_slpi.c` backs off blanked `link_thread` polling to `25–50 ms`
+     (unblanked `4 ms`), cutting wait timers `134 -> 38/s` (`25–27 -> 11–12 ms/s`)
+     with 0 GLINK errors.
+   - `psci_smp.c` lowered CPU0 `llcc-off` threshold to `4 ms` (`c0_llcc=70–116/s`,
+     avg `92.0/s`, `pc_fail=0`, end FG `97 mA`).
+3. **UEFI TCS inspection & dynamic RPMh rail scaling (`logs/soak.CNRVrTL2`, `g5oTalSm`, `mmIZZSBr`)**:
+   - `ddr_slots()` showed UEFI left empty `sleep` (slots 2–4) and `wake`
+     (slots 5–7) TCS sets, while holding active votes including `cx.lvl=5`
+     (`0x30000`), `mx.lvl=5` (`0x30010`), `SN0` (`0x50028`), and `CN0` (`0x50074`,
+     `0x60003fff`).
+   - Fixed `cmd_db_address()` in `hakios.thyme_cpufreq.c` (`slave->id != 0`) to
+     resolve ARC rails (`cx.lvl`, `mx.lvl`) alongside BCMs (`MC0`, `SH0`, `SN0`,
+     `CN0`, `ACV`), releasing idle bus votes (`BCM_COMMIT`), clearing blanked `ACV`,
+     and dropping `cx.lvl`/`mx.lvl` to `2` (`MIN_SVS`/`LOW_SVS`) with `mx.lvl`-before-`cx.lvl`
+     ordering on raise (`hakios_ddr_quiesce()` restores NOMINAL before loader return).
+   - Settled 8-core locked `avg_delta` stepped down `+10.94 -> +10.34 -> +10.25 -> +10.03 °C`
+     (`42.03 °C` on `32.0 °C` battery, min CPU `43 ms/s`, 0 RPMh errors).
+4. **Software `PSCI_CPU_SUSPEND` residency, 27-zone heatmap & `DCS 0x28` (`logs/soak.l56IF6Cj`, `UyPrPgFp`)**:
+   - Measured actual residency (`powerpsci_res:`): all 8 cores spend
+     **`75,159–81,554 ms / 10 s` (`97–99%`)** inside `PSCI_CPU_SUSPEND`, and CPU0
+     spends **`8,674–8,919 ms / 10 s` (`87–89%`)**.
+   - Full 27-zone TSENS `thermalmap:` (`t=160 s`) revealed a uniform whole-die
+     elevation (`39.3–42.4 °C`, only `3.1 °C` spread across `cpu`, `cpuss`, `gpuss`,
+     `ddr`, `video`, `mdmss`, `nspss`, `aoss`), proving the remaining `+10 °C` over
+     battery is static non-CPU rail draw rather than CPU scheduling.
+   - Adding `DCS 0x28` (Display OFF) / `DCS 0x29` (Display ON) on blank/unblank in
+     `hakios.thyme_display.c` (`logs/soak.UyPrPgFp`, `32.2 °C` battery) lowered
+     settled `avg_delta` to **`+9.97 °C`** (`41.97 °C` vs `42.21 °C` in `l56IF6Cj`,
+     cooling `gpuss-1` `40.5 -> 39.7 °C`, `video` `39.7 -> 39.3 °C`, `ddr` `40.1 -> 39.7 °C`).
+
+| Run | Mode / Change | Die Settled (or Screen-On) | Battery | Avg ΔT | CPU Busy / Residency | Notes |
+|---|---|---|---|---|---|---|
+| `logs/soak.TsKNSlXN` | Phase 5A unlocked 90 Hz | `43.42 °C` avg (`44.8` 1-min) / `39.32 °C` locked | `27.2->29 °C` | `+15.67` on / `+10.84` off | Blit `275–307 ms/s` (-4.3×) | `-2.19 °C` avg screen-on vs `FJj8tBn0` |
+| `logs/soak.OcLTQIKg` | Phase 5B unlocked 90 Hz + SLPI backoff | `45.43 °C` avg / `40.88 °C` locked | `29.5->30 °C` | `+16.08` on / `+10.88` off | `slpi` `134 -> 38/s`; `c0_llcc=92/s` | Min CPU `55 ms/s`; poll-36 FG `97 mA` |
+| `logs/soak.mmIZZSBr` | Phase 6C locked (`MC0/SH0/SN0/CN0/ACV=0`, `cx/mx=2`) | `42.03 °C` avg (`41.6–42.4`) | `32.2->32 °C` | `+10.03 °C` | `174.8 ms/s` avg (min `43`) | 0 RPMh errors; clean quiesce |
+| `logs/soak.l56IF6Cj` | Phase 6D locked residency + 27-zone map | `42.21 °C` avg (`39.3–42.4` all zones) | `32.2->32 °C` | `+10.21 °C` | `97–99%` all-core / `87–89%` CPU0 PSCI | Uniform whole-SoC heatmap (`3.1 °C` spread) |
+| `logs/soak.UyPrPgFp` | Phase 7A locked + `DCS 0x28` panel off | `41.97 °C` avg (`39.0–42.0` all zones) | `32.2->32 °C` | **`+9.97 °C`** | `193.6 ms/s` avg; `97–99%` PSCI | First run `< +10 °C` ΔT; `DCS 0x28 (ok)` |
+
+Next remaining static rail targets: **SDX55M 5G modem** (`pcie2_test=1` active `M0`, `mdmss-1=40.5 °C`), **Adreno 650 GMU** (`GMU_CORE_REQUEST` held active rather than IFPC/slumber when idle), **QCA6390 PCIe0** (`0x50044`/`0x500a4`), **DPU/DSI clock gating** after `DCS 0x28`, and **RSC SLEEP/WAKE TCS** tables.

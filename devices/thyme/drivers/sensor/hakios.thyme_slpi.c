@@ -65,6 +65,7 @@ extern kern_return_t thread_terminate(thread_t thread);
 extern vm_offset_t pe_arm_get_soc_base_phys(void);
 extern dev_t mdevlookup(int devid);
 extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
+extern int hakios_display_is_blanked(void) __attribute__((weak));
 
 /* What the Wi-Fi's DSP and this one both use (hakios.wifi.c). */
 extern lck_mtx_t hakios_aop_mailbox_lock;
@@ -10982,8 +10983,11 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		if (!link_wanted) {
 			break;
 		}
-		if (active || os_atomic_load(&slpi_link_kick, acquire) != kick_before) {
-			idle_us = 2000;
+		bool blanked = (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0);
+		if (blanked) {
+			idle_us = (active || os_atomic_load(&slpi_link_kick, acquire) != kick_before) ? 25000 : 50000;
+		} else if (active || os_atomic_load(&slpi_link_kick, acquire) != kick_before) {
+			idle_us = 4000;
 		} else {
 			idle_us = (idle_us < 8000) ? 8000 : (idle_us < 20000) ? 20000 : 50000;
 		}

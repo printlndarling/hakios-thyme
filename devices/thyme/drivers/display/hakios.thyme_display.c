@@ -615,16 +615,25 @@ apply_backlight_locked(const char *tag)
 	}
 	uint32_t last_level = os_atomic_load(&brightness_last_level, relaxed);
 	if (level != last_level) {
+		bool was_zero = (last_level == 0);
 		bool ok = false;
+		if (was_zero && level > 0) {
+			uint8_t dcs_on = 0x29;
+			(void)dsi_send_short(&dcs_on, 1);
+		}
 		for (unsigned attempt = 0; attempt < 3 && !ok; attempt++) {
 			if (attempt != 0) {
 				delay_for_interval(5, NSEC_PER_MSEC);
 			}
 			ok = send_backlight(level);
 		}
-		bool was_zero = (last_level == 0);
 		if (ok) {
 			os_atomic_store(&brightness_last_level, level, relaxed);
+			if (!was_zero && level == 0) {
+				uint8_t dcs_off = 0x28;
+				bool off_ok = dsi_send_short(&dcs_off, 1);
+				tell("display: THYME panel DCS 0x28 (%s)\n", off_ok ? "ok" : "skipped");
+			}
 		}
 		if (brightness_logs < 48 || !ok || level == 0 || was_zero) {
 			brightness_logs++;
@@ -696,6 +705,13 @@ hakios_display_backlight_level_2047(void)
 		level = permille_to_level(THYME_BL_DEFAULT_PERMILLE);
 	}
 	return (level * THYME_BL_ANDROID_MAX + THYME_BL_MAX_LEVEL / 2) / THYME_BL_MAX_LEVEL;
+}
+
+int hakios_display_is_blanked(void);
+int
+hakios_display_is_blanked(void)
+{
+	return os_atomic_load(&brightness_last_level, relaxed) == 0;
 }
 
 

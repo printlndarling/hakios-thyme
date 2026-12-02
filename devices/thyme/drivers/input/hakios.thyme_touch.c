@@ -31,6 +31,7 @@ void umi_touch_init(void);
 #define TOUCH_MAX_X 1079u
 #define TOUCH_MAX_Y 2339u
 static struct { vm_offset_t gpio; bool started, dead; uint32_t active; int x[TOUCH_MAX], y[TOUCH_MAX]; } st;
+extern int hakios_display_is_blanked(void) __attribute__((weak));
 static int touch_sleep_chan;
 static uint32_t
 touch_rd(vm_offset_t base, uint32_t off)
@@ -447,7 +448,8 @@ umi_touch_run(void)
 			    touch_rd(st.gpio, TOUCH_GPIO_IO(TOUCH_GPIO_IRQ)) & 1u, st.active);
 
 		}
-		touch_wait(idle_polls >= 60 ? 25 : 8);
+		bool blanked = (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0);
+		touch_wait(blanked ? 200 : (idle_polls >= 60 ? 25 : 8));
 	}
 }
 

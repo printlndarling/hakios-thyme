@@ -37,6 +37,7 @@ extern void hakios_prng_mix(const void *, size_t) __attribute__((weak));
 extern int hakios_ufs_read_partition(const char *, uint64_t, uint8_t *, uint64_t, uint64_t *) __attribute__((weak));
 
 extern bool hakios_thyme_cdsp_smp2p(uint32_t *) __attribute__((weak));
+extern int hakios_display_is_blanked(void) __attribute__((weak));
 extern bool hakios_thyme_cdsp_publish(void) __attribute__((weak));
 extern void hakios_thyme_cdsp_kick(void) __attribute__((weak));
 extern void hakios_thyme_cdsp_edge_summary(void) __attribute__((weak));
@@ -471,7 +472,8 @@ static void
 keys_wait(void)
 {
 	uint64_t deadline;
-	clock_interval_to_deadline(UMI_KEY_POLL_MS, NSEC_PER_MSEC, &deadline);
+	uint32_t poll_ms = (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0) ? 100u : UMI_KEY_POLL_MS;
+	clock_interval_to_deadline(poll_ms, NSEC_PER_MSEC, &deadline);
 	(void)assert_wait_deadline(&keys_sleep_chan, THREAD_UNINT, deadline);
 	thread_block(THREAD_CONTINUE_NULL);
 }

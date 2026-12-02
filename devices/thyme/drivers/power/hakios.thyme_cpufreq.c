@@ -32,6 +32,8 @@ extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
+extern int hakios_display_is_blanked(void) __attribute__((weak));
+static bool ddr_acv_cleared;
 
 /*
  * The loader's log as well: this runs early, and the kernel's own log of a run keeps only its end. With
@@ -722,7 +724,7 @@ ddr_slots(void)
 #define DDR_REST                1024            /* the vote left for the loader (ddr_rest=N); see hakios_ddr_quiesce() */
 
 static vm_offset_t ddr_rsc;
-static uint32_t ddr_mc0, ddr_sh0, ddr_acv;
+static uint32_t ddr_mc0, ddr_sh0, ddr_acv, ddr_sn0, ddr_cn0, ddr_cx, ddr_mx;
 static bool ddr_voted;
 static uint32_t ddr_cur_vote, ddr_quiet_ticks;
 static bool ddr_fixed_vote;
@@ -742,7 +744,7 @@ cmd_db_address(const char *name)
 		const struct cmd_db_slave *slave = &db->slave[s];
 		const struct cmd_db_entry *entry = (const struct cmd_db_entry *)(db->data + slave->header_offset);
 
-		if (slave->id != CMD_DB_BCM || slave->header_offset >= CMD_DB_SIZE - 0x1000 || slave->count > 512) {
+		if (slave->id == 0 || slave->header_offset >= CMD_DB_SIZE - 0x1000 || slave->count > 512) {
 			continue;
 		}
 		for (unsigned i = 0; i < slave->count; i++) {
@@ -802,10 +804,42 @@ ddr_rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 static bool
 ddr_vote(uint32_t vote)
 {
-	uint32_t address[3] = { ddr_mc0, ddr_sh0, ddr_acv };
-	uint32_t data[3] = { BCM_VOTE(vote, vote), BCM_VOTE(vote, vote), BCM_VOTE(0, BCM_ACV_APPS) };
+	bool blanked = (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0);
+	bool want_acv_clear = (vote == 0 && blanked);
+	uint32_t bw = vote != 0 ? BCM_VOTE(vote, vote) : BCM_COMMIT;
+	uint32_t acv = want_acv_clear ? BCM_COMMIT : BCM_VOTE(0, BCM_ACV_APPS);
+	uint32_t sn0 = vote != 0 ? BCM_VOTE(vote, vote) : BCM_COMMIT;
+	uint32_t cn0 = vote != 0 ? BCM_VOTE(vote, vote) : BCM_COMMIT;
+	uint32_t cx_lvl = (vote != 0) ? 5u : (blanked ? 2u : 3u);
+	uint32_t mx_lvl = (vote != 0) ? 5u : (blanked ? 2u : 3u);
+	uint32_t address[7], data[7];
+	unsigned count = 0;
 
-	return ddr_rpmh_write(address, data, 3);
+	if (vote != 0) {
+		/* Raising: raise VDD_MX before VDD_CX, then bus votes. */
+		if (ddr_mx != 0) { address[count] = ddr_mx; data[count++] = mx_lvl; }
+		if (ddr_cx != 0) { address[count] = ddr_cx; data[count++] = cx_lvl; }
+		address[count] = ddr_mc0; data[count++] = bw;
+		address[count] = ddr_sh0; data[count++] = bw;
+		if (ddr_sn0 != 0) { address[count] = ddr_sn0; data[count++] = sn0; }
+		if (ddr_cn0 != 0) { address[count] = ddr_cn0; data[count++] = cn0; }
+		address[count] = ddr_acv; data[count++] = acv;
+	} else {
+		/* Lowering: drop bus/CX before VDD_MX. */
+		address[count] = ddr_mc0; data[count++] = bw;
+		address[count] = ddr_sh0; data[count++] = bw;
+		if (ddr_sn0 != 0) { address[count] = ddr_sn0; data[count++] = sn0; }
+		if (ddr_cn0 != 0) { address[count] = ddr_cn0; data[count++] = cn0; }
+		address[count] = ddr_acv; data[count++] = acv;
+		if (ddr_cx != 0) { address[count] = ddr_cx; data[count++] = cx_lvl; }
+		if (ddr_mx != 0) { address[count] = ddr_mx; data[count++] = mx_lvl; }
+	}
+	bool ok = ddr_rpmh_write(address, data, count);
+
+	if (ok) {
+		os_atomic_store(&ddr_acv_cleared, want_acv_clear, relaxed);
+	}
+	return ok;
 }
 
 static void
@@ -820,11 +854,19 @@ ddr_raise(void)
 	ddr_mc0 = cmd_db_address("MC0");
 	ddr_sh0 = cmd_db_address("SH0");
 	ddr_acv = cmd_db_address("ACV");
+	ddr_sn0 = cmd_db_address("SN0");
+	ddr_cn0 = cmd_db_address("CN0");
+	ddr_cx = cmd_db_address("cx.lvl");
+	ddr_mx = cmd_db_address("mx.lvl");
+	tell("ddr: cmd-db SN0=%#x MM0=%#x CE0=%#x QU0=%#x CN0=%#x cx.lvl=%#x mx.lvl=%#x\n",
+	    ddr_sn0, cmd_db_address("MM0"), cmd_db_address("CE0"),
+	    cmd_db_address("QU0"), ddr_cn0, ddr_cx, ddr_mx);
 	if (ddr_mc0 == 0 || ddr_sh0 == 0 || ddr_acv == 0 || vote == 0 || vote > 0x3fff) {
 		tell("ddr: no vote (MC0 %#x, SH0 %#x, ACV %#x, vote %u)\n", ddr_mc0, ddr_sh0, ddr_acv, vote);
 		return;
 	}
 	ddr_rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
+	ddr_slots();
 	ddr_voted = ddr_vote(vote);
 	if (ddr_voted) {
 		ddr_cur_vote = vote;
@@ -846,7 +888,7 @@ cpufreq_ddr_step(uint32_t max_busy_all)
 	} else if (max_busy_all >= 35 || gpu_lvl >= 2) {
 		target = 4096;
 	} else if (max_busy_all < 20 && gpu_lvl <= 1) {
-		target = 256;
+		target = 0;
 	} else {
 		ddr_quiet_ticks = 0;
 		return;
@@ -857,12 +899,16 @@ cpufreq_ddr_step(uint32_t max_busy_all)
 		lck_mtx_unlock(&epss_lock);
 		return;
 	}
-	if (target >= ddr_cur_vote) {
+	bool blanked = (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0);
+	bool want_acv_clear = (target == 0 && blanked);
+	if (target > ddr_cur_vote) {
 		ddr_quiet_ticks = 0;
-		if (target == ddr_cur_vote) {
+	} else if (target == ddr_cur_vote) {
+		if (want_acv_clear == os_atomic_load(&ddr_acv_cleared, relaxed)) {
 			lck_mtx_unlock(&epss_lock);
 			return;
 		}
+		ddr_quiet_ticks = 0;
 	} else if (++ddr_quiet_ticks < 5) {
 		lck_mtx_unlock(&epss_lock);
 		return;
@@ -902,8 +948,9 @@ void hakios_ddr_quiesce(void);
 void
 hakios_ddr_quiesce(void)
 {
-	uint32_t address[2] = { ddr_mc0, ddr_sh0 };
-	uint32_t rest = DDR_REST, data[2];
+	uint32_t address[7], data[7];
+	uint32_t rest = DDR_REST;
+	unsigned count = 0;
 	bool done;
 
 	if (!ddr_voted) {
@@ -913,8 +960,15 @@ hakios_ddr_quiesce(void)
 	/* ddr_rest=N: DDR bandwidth vote left while the test rests (zero sends BCM_COMMIT) */
 	PE_parse_boot_argn("ddr_rest", &rest, sizeof(rest));
 	rest = MIN(rest, 0x3fff);
-	data[0] = data[1] = rest != 0 ? BCM_VOTE(rest, rest) : BCM_COMMIT;     /* 0: no request */
-	done = ddr_rpmh_write(address, data, 2);
+	/* Raise mx.lvl before cx.lvl back to UEFI NOMINAL corner before returning to loader. */
+	if (ddr_mx != 0) { address[count] = ddr_mx; data[count++] = 5u; }
+	if (ddr_cx != 0) { address[count] = ddr_cx; data[count++] = 5u; }
+	address[count] = ddr_mc0; data[count++] = rest != 0 ? BCM_VOTE(rest, rest) : BCM_COMMIT;
+	address[count] = ddr_sh0; data[count++] = rest != 0 ? BCM_VOTE(rest, rest) : BCM_COMMIT;
+	if (ddr_sn0 != 0) { address[count] = ddr_sn0; data[count++] = BCM_VOTE(1024, 1024); }
+	if (ddr_cn0 != 0) { address[count] = ddr_cn0; data[count++] = BCM_VOTE(0x3fff, 0x3fff); }
+	address[count] = ddr_acv; data[count++] = BCM_VOTE(0, BCM_ACV_APPS);
+	done = ddr_rpmh_write(address, data, count);
 	tell("ddr: memory bandwidth vote %u for the loader: %s\n", rest, done ? "done" : "FAILED");
 }
 

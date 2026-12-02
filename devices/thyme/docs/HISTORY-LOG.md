@@ -9717,3 +9717,26 @@ All fixes and app tests below were verified live via RAM boot (`./xl`, `XL_BOOT_
   while screen-on) and ~300 Hz CPU0 timer wakeups blocking all-CPU `llcc-off`.
 - Regenerated `xnu/hakios.patch` cleanly via `xnu/export.sh` (99 files) and verified
   host checks (`test-soak.py` 44/44 OK, `test-thermal-rise.c` exit 0).
+
+### Framebuffer dirty-row skipping, RPMh CX/MX/NOC release, PSCI residency & DCS 0x28
+
+- Added per-panel-row source hashing (`fPanelRowHash` + `fRowDirty` + dirty-span
+  `blitRange()`) and blanked 4 Hz VSync backoff to `MiniIOMobileFramebuffer.cpp`,
+  plus blanked polling backoff in `hakios.thyme_touch.c` (`200 ms`),
+  `hakios.thyme_keys.c` (`100 ms`), and `hakios.thyme_slpi.c` (`25–50 ms`). Cut
+  screen-on 90 Hz blit CPU 4.3× (`1,188–1,288 -> 275–307 ms/s`), cooling the
+  unlocked 90 Hz window `-2.19 °C` avg / `-3.2 °C` max (`logs/soak.TsKNSlXN`).
+- Dumped UEFI RPMh TCS slots (`ddr_slots()`), fixed `cmd_db_address()` to resolve
+  ARC entries (`cx.lvl=0x30000`, `mx.lvl=0x30010`), and dynamically scaled
+  `MC0`/`SH0`/`SN0`/`CN0`/`ACV`/`cx.lvl`/`mx.lvl` down when idle/blanked (with
+  strict `mx.lvl`-before-`cx.lvl` ordering on raise and loader quiesce restore),
+  lowering settled locked `ΔT` from `+10.94 -> +10.03 °C` (`logs/soak.mmIZZSBr`).
+- Measured actual software `PSCI_CPU_SUSPEND` residency (`97–99%` across all 8 cores,
+  `87–89%` on CPU0 with `c0_llcc=85–137/s`) and dumped all 27 TSENS zones
+  (`39.3–42.4 °C`, `logs/soak.l56IF6Cj`), proving the remaining `+10 °C` elevation
+  is uniform static rail power rather than CPU activity.
+- Added `DCS 0x28` (Display OFF) / `DCS 0x29` (Display ON) on blank/unblank in
+  `hakios.thyme_display.c`, nudging settled locked `avg_delta` to `+9.97 °C`
+  (`41.97 °C` on `32.0 °C` battery, `logs/soak.UyPrPgFp`).
+- Synced `xnu/hakios.patch` + `xnu/files/` via `xnu/export.sh` and verified
+  host unit checks (`test-soak.py` 44/44 OK, `test-thermal-rise.c` exit 0).

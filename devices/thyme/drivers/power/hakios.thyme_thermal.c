@@ -618,20 +618,43 @@ trace_psci(uint64_t governor_ms)
 	    uint64_t *pc_migrated, uint64_t *pc_skip_tmr, uint64_t *pc_fail);
 	extern void psci_smp_cpu0_idle_stats(uint64_t *cpu0_pc, uint64_t *qtimer_irq);
 	extern uint64_t psci_smp_llcc_enter_count(void);
-	static uint64_t pw, pe, pr, pm, ps, pf, pc0, pq, pl;
-	uint64_t nw = 0, ne = 0, nr = 0, nm = 0, ns = 0, nf = 0, nc0 = 0, nq = 0, nl = 0;
+	extern uint64_t psci_smp_cpu0_llcc_count(void);
+	static uint64_t pw, pe, pr, pm, ps, pf, pc0, pq, pl, pc0l;
+	uint64_t nw = 0, ne = 0, nr = 0, nm = 0, ns = 0, nf = 0, nc0 = 0, nq = 0, nl = 0, nc0l = 0;
 
 	psci_smp_idle_stats(&nw, &ne, &nr, &nm, &ns, &nf);
 	psci_smp_cpu0_idle_stats(&nc0, &nq);
 	nl = psci_smp_llcc_enter_count();
+	nc0l = psci_smp_cpu0_llcc_count();
 	uint64_t dw = nw - pw, de = ne - pe, dr = nr - pr, dm = nm - pm, ds = ns - ps, df = nf - pf;
-	uint64_t dc0 = nc0 - pc0, dq = nq - pq, dl = nl - pl;
-	pw = nw; pe = ne; pr = nr; pm = nm; ps = ns; pf = nf; pc0 = nc0; pq = nq; pl = nl;
-	if (governor_ms == 0 || (dw == 0 && de == 0 && dr == 0 && dm == 0 && ds == 0 && df == 0 && dc0 == 0 && dq == 0 && dl == 0)) {
+	uint64_t dc0 = nc0 - pc0, dq = nq - pq, dl = nl - pl, dc0l = nc0l - pc0l;
+	pw = nw; pe = ne; pr = nr; pm = nm; ps = ns; pf = nf; pc0 = nc0; pq = nq; pl = nl; pc0l = nc0l;
+	if (governor_ms == 0 || (dw == 0 && de == 0 && dr == 0 && dm == 0 && ds == 0 && df == 0 && dc0 == 0 && dq == 0 && dl == 0 && dc0l == 0)) {
 		return;
 	}
-	tell("powerpsci: governor_ms=%llu wfi=%llu pc_enter=%llu pc_resume=%llu pc_migrated=%llu pc_skip_tmr=%llu pc_fail=%llu cpu0_pc=%llu qtmr=%llu llcc=%llu\n",
-	    governor_ms, dw, de, dr, dm, ds, df, dc0, dq, dl);
+	tell("powerpsci: governor_ms=%llu wfi=%llu pc_enter=%llu pc_resume=%llu pc_migrated=%llu pc_skip_tmr=%llu pc_fail=%llu cpu0_pc=%llu qtmr=%llu llcc=%llu c0_llcc=%llu\n",
+	    governor_ms, dw, de, dr, dm, ds, df, dc0, dq, dl, dc0l);
+	if ((governor_ms % 10000ULL) == 0) {
+		extern void psci_smp_residency_us(uint64_t *all_pc_us, uint64_t *cpu0_pc_us);
+		static uint64_t p_all_us, p_c0_us;
+		uint64_t n_all_us = 0, n_c0_us = 0;
+		psci_smp_residency_us(&n_all_us, &n_c0_us);
+		uint64_t d_all = n_all_us - p_all_us, d_c0 = n_c0_us - p_c0_us;
+		p_all_us = n_all_us; p_c0_us = n_c0_us;
+		tell("powerpsci_res: governor_ms=%llu all_pc_ms=%llu c0_pc_ms=%llu\n",
+		    governor_ms, d_all / 1000ULL, d_c0 / 1000ULL);
+	}
+	if (governor_ms == 160000ULL) {
+		for (int base = 0; base < THERMAL_ZONES; base += 9) {
+			char buf[256];
+			int off = snprintf(buf, sizeof(buf), "thermalmap:");
+			for (int z = base; z < THERMAL_ZONES && z < base + 9 && off < (int)sizeof(buf) - 24; z++) {
+				off += snprintf(buf + off, sizeof(buf) - off, " %s=%d",
+				    hakios_thermal_zones[z].name, readings[z]);
+			}
+			tell("%s\n", buf);
+		}
+	}
 	{
 		extern void hakios_cpufreq_state(uint32_t khz_out[3], uint32_t *ddr_vote_out, int *gpu_lvl_out);
 		uint32_t khz[3] = { 0, 0, 0 }, ddr_v = 0;

@@ -58,6 +58,8 @@
 #define PSCI_CPU_ON             0xC4000003u
 #define PSCI_AFFINITY_INFO      0xC4000004u
 #define PSCI_FEATURES           0x8400000Au
+#define PSCI_STAT_RESIDENCY     0xC4000010u
+#define PSCI_STAT_COUNT         0xC4000011u
 #define PSCI_AFFINITY_OFF       1
 #define PSCI_IDLE_WFI_MODE      0x00000001u     /* SM8250 qcom,psci-cpu-mode=1 (standby/retention) */
 #define PSCI_IDLE_RAIL_PC_MODE  0x40000004u     /* SM8250 qcom,psci-cpu-mode=4 (rail-pc power collapse) */
@@ -118,7 +120,37 @@ static bool        psci_qtimer_ready;
 static uint64_t    psci_stat_cpu0_pc_enter;
 static uint64_t    psci_stat_qtimer_irq;
 static uint64_t    psci_stat_llcc_enter;
+static uint64_t    psci_stat_cpu0_llcc_enter;
 static uint64_t    psci_llcc_min_ticks;
+static uint64_t    psci_enter_ts[MAX_CPUS];
+static uint64_t    psci_stat_all_pc_ticks;
+static uint64_t    psci_stat_cpu0_pc_ticks;
+
+static inline void
+psci_record_enter(int cpu)
+{
+	if ((unsigned)cpu < MAX_CPUS) {
+		os_atomic_store(&psci_enter_ts[cpu], mach_absolute_time(), relaxed);
+	}
+}
+
+static inline void
+psci_record_exit(int cpu, bool count)
+{
+	if ((unsigned)cpu < MAX_CPUS) {
+		uint64_t ts = os_atomic_xchg(&psci_enter_ts[cpu], 0, relaxed);
+		if (count && ts != 0) {
+			uint64_t now = mach_absolute_time();
+			if (now > ts) {
+				uint64_t dt = now - ts;
+				os_atomic_add(&psci_stat_all_pc_ticks, dt, relaxed);
+				if (cpu == master_cpu) {
+					os_atomic_add(&psci_stat_cpu0_pc_ticks, dt, relaxed);
+				}
+			}
+		}
+	}
+}
 
 static inline void
 psci_qtimer_disarm(void)
@@ -244,6 +276,7 @@ psci_smp_init_broadcast_timer(vm_offset_t phys_base, uint32_t intid)
 void
 psci_smp_cpu_idle_resumed(void)
 {
+	psci_record_exit(cpu_number(), true);
 	os_atomic_inc(&psci_stat_pc_resume, relaxed);
 	if (cpu_number() == master_cpu && os_atomic_load(&psci_qtimer_ready, acquire)) {
 		psci_qtimer_disarm();
@@ -279,6 +312,48 @@ psci_smp_llcc_enter_count(void)
 	return os_atomic_load(&psci_stat_llcc_enter, relaxed);
 }
 
+uint64_t
+psci_smp_cpu0_llcc_count(void)
+{
+	return os_atomic_load(&psci_stat_cpu0_llcc_enter, relaxed);
+}
+
+void
+psci_smp_hw_stats(uint64_t *pc_us, uint64_t *pc_cnt, uint64_t *llcc_us, uint64_t *llcc_cnt)
+{
+	int64_t r;
+	if (pc_us != NULL) {
+		r = psci_call(PSCI_STAT_RESIDENCY, PSCI_IDLE_RAIL_PC_MODE, 0, 0);
+		*pc_us = r > 0 ? (uint64_t)r : 0;
+	}
+	if (pc_cnt != NULL) {
+		r = psci_call(PSCI_STAT_COUNT, PSCI_IDLE_RAIL_PC_MODE, 0, 0);
+		*pc_cnt = r > 0 ? (uint64_t)r : 0;
+	}
+	if (llcc_us != NULL) {
+		r = psci_call(PSCI_STAT_RESIDENCY, PSCI_IDLE_CLUSTER_LLCC_MODE, 0, 0);
+		*llcc_us = r > 0 ? (uint64_t)r : 0;
+	}
+	if (llcc_cnt != NULL) {
+		r = psci_call(PSCI_STAT_COUNT, PSCI_IDLE_CLUSTER_LLCC_MODE, 0, 0);
+		*llcc_cnt = r > 0 ? (uint64_t)r : 0;
+	}
+}
+
+void
+psci_smp_residency_us(uint64_t *all_pc_us, uint64_t *cpu0_pc_us)
+{
+	uint64_t ns;
+	if (all_pc_us != NULL) {
+		absolutetime_to_nanoseconds(os_atomic_load(&psci_stat_all_pc_ticks, relaxed), &ns);
+		*all_pc_us = ns / 1000ULL;
+	}
+	if (cpu0_pc_us != NULL) {
+		absolutetime_to_nanoseconds(os_atomic_load(&psci_stat_cpu0_pc_ticks, relaxed), &ns);
+		*cpu0_pc_us = ns / 1000ULL;
+	}
+}
+
 static inline uint64_t
 psci_rail_pc_threshold_ticks(void)
 {
@@ -297,7 +372,7 @@ psci_llcc_threshold_ticks(void)
 	uint64_t min_ticks = os_atomic_load(&psci_llcc_min_ticks, relaxed);
 
 	if (__improbable(min_ticks == 0)) {
-		nanoseconds_to_absolutetime(10 * NSEC_PER_MSEC, &min_ticks);
+		nanoseconds_to_absolutetime(4 * NSEC_PER_MSEC, &min_ticks);
 		os_atomic_store(&psci_llcc_min_ticks, min_ticks, relaxed);
 	}
 	return min_ticks;
@@ -345,8 +420,10 @@ psci_smp_cpu_standby(void)
 				if (suspend_state == PSCI_IDLE_CLUSTER_LLCC_MODE) {
 					os_atomic_inc(&psci_stat_llcc_enter, relaxed);
 				}
+				psci_record_enter(cpu);
 				status = psci_call(PSCI_CPU_SUSPEND, suspend_state,
 				    ml_static_vtop((vm_offset_t)&LowResetVectorBase), 0);
+				psci_record_exit(cpu, status == 0);
 				if (status == 0) {
 					return true;
 				}
@@ -356,8 +433,10 @@ psci_smp_cpu_standby(void)
 						printf("psci: CPU_SUSPEND llcc-off failed (%lld: %s); falling back to psci_idle=3\n",
 						    status, psci_error(status));
 					}
+					psci_record_enter(cpu);
 					status = psci_call(PSCI_CPU_SUSPEND, PSCI_IDLE_RAIL_PC_MODE,
 					    ml_static_vtop((vm_offset_t)&LowResetVectorBase), 0);
+					psci_record_exit(cpu, status == 0);
 					if (status == 0) {
 						return true;
 					}
@@ -405,9 +484,12 @@ psci_smp_cpu_standby(void)
 				os_atomic_inc(&psci_stat_cpu0_pc_enter, relaxed);
 				if (suspend_state == PSCI_IDLE_CLUSTER_LLCC_MODE) {
 					os_atomic_inc(&psci_stat_llcc_enter, relaxed);
+					os_atomic_inc(&psci_stat_cpu0_llcc_enter, relaxed);
 				}
+				psci_record_enter(cpu);
 				status = psci_call(PSCI_CPU_SUSPEND, suspend_state,
 				    ml_static_vtop((vm_offset_t)&LowResetVectorBase), 0);
+				psci_record_exit(cpu, status == 0);
 				psci_qtimer_disarm();
 				if (status == 0) {
 					return true;

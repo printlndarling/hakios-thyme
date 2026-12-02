@@ -423,6 +423,52 @@ struct hakios_display_scan {
 };
 extern "C" int hakios_display_command_mode(void) __attribute__((weak));
 extern "C" const struct hakios_display_scan * hakios_display_scan(void) __attribute__((weak));
+extern "C" int hakios_display_is_blanked(void) __attribute__((weak));
+
+static inline uint64_t
+hashSrcRow(const uint32_t * row, int32_t count, uint64_t seed)
+{
+	const uint64_t k0 = 0x9e3779b97f4a7c15ULL;
+	const uint64_t k1 = 0xbf58476d1ce4e5b9ULL;
+	const uint64_t k2 = 0x94d049bb133111ebULL;
+	const uint64_t k3 = 0xd6e8feb86659fd93ULL;
+	uint64_t h0 = seed ^ ((uint64_t) count * k0);
+	uint64_t h1 = seed ^ k1, h2 = k2, h3 = k3;
+	int32_t pairs = count >> 1, i = 0;
+
+	if (((uintptr_t) row & 7) == 0) {
+		const uint64_t * p64 = (const uint64_t *) row;
+		for (; i + 4 <= pairs; i += 4) {
+			h0 = (h0 ^ p64[i]) * k0;
+			h1 = (h1 ^ p64[i + 1]) * k1;
+			h2 = (h2 ^ p64[i + 2]) * k2;
+			h3 = (h3 ^ p64[i + 3]) * k3;
+		}
+		for (; i < pairs; i++) {
+			h0 = (h0 ^ p64[i]) * k0;
+		}
+	} else {
+		for (; i + 4 <= pairs; i += 4) {
+			uint64_t w0 = (uint64_t) row[2 * i] | ((uint64_t) row[2 * i + 1] << 32);
+			uint64_t w1 = (uint64_t) row[2 * i + 2] | ((uint64_t) row[2 * i + 3] << 32);
+			uint64_t w2 = (uint64_t) row[2 * i + 4] | ((uint64_t) row[2 * i + 5] << 32);
+			uint64_t w3 = (uint64_t) row[2 * i + 6] | ((uint64_t) row[2 * i + 7] << 32);
+			h0 = (h0 ^ w0) * k0;
+			h1 = (h1 ^ w1) * k1;
+			h2 = (h2 ^ w2) * k2;
+			h3 = (h3 ^ w3) * k3;
+		}
+		for (; i < pairs; i++) {
+			uint64_t w = (uint64_t) row[2 * i] | ((uint64_t) row[2 * i + 1] << 32);
+			h0 = (h0 ^ w) * k0;
+		}
+	}
+	if (count & 1) {
+		h1 = (h1 ^ (uint64_t) row[count - 1]) * k1;
+	}
+	uint64_t h = h0 ^ (h1 * k1) ^ (h2 * k2) ^ (h3 * k3);
+	return h ^ (h >> 33);
+}
 extern "C" int hakios_display_wait_copy(uint64_t copy_ns, uint64_t limit_ns) __attribute__((weak));
 extern "C" uint64_t hakios_display_next_frame_ns(void) __attribute__((weak));
 static inline bool cmdTeSyncActive(void)
@@ -594,7 +640,15 @@ public:
 	void reportFrameTimes(void);
 	void drawLayer(MiniIOSurface * s, const int32_t * src, const int32_t * dst, bool blend);
 	void drawRows(const struct RowJob * job, int32_t y0, int32_t y1, uint32_t * blendRow);
+	uint64_t *      fPanelRowHash;
+	uint8_t *       fRowDirty;
+	bool            fRowHashValid;
+	bool            fRowHashSingle;
+	bool            fRowHashFilter;
+	bool            fBlitDirty;
+	int32_t         fRowHashKey[8];
 	void blitShadow(int32_t y0, int32_t y1);
+	void blitRange(int32_t y0, int32_t y1, bool clean);
 	void blitPanel(int32_t y0, int32_t y1);
 	void dumpPixels(MiniIOSurface * s, const char * what, int32_t py, int32_t px0, int32_t n);
 	void dumpColumn(MiniIOSurface * s, const char * what, int32_t px, int32_t py0, int32_t n);
@@ -889,6 +943,8 @@ IOMobileFramebuffer::start(IOService * provider)
 	}
 	fColumn = IONewZero(uint32_t, fPanelWidth);
 	fColumnWeight = IONewZero(uint16_t, fPanelWidth);
+	fPanelRowHash = IONewZero(uint64_t, fPanelHeight);
+	fRowDirty = IONewZero(uint8_t, fPanelHeight);
 	fDiff = gDiff != 0;
 	fDiffLeft = fDiffTop = ~0u;
 	IOLog("MiniIOMobileFramebuffer: display %ux%u on a panel of %ux%u (%u bytes per row), boot framebuffer at %p "
@@ -1318,6 +1374,7 @@ struct RowJob {
 	int32_t         sx, sy, sw, sh, px0, py0, px1, py1, cx0, cx1;
 	int32_t         ry0, ry1;       /* the rows of the rectangle that are on the panel: all that is looked at, whatever its size */
 	bool            filter, unscaled, blend;
+	bool            skipUnchanged, updateHash;
 	bool            copy;           /* not drawn: these rows are copied, shadow to panel (blitPanel()) */
 	uint64_t        scan;           /* fb_beam: when the scan that is to show the frame begins (0: write at once) */
 };
@@ -1346,6 +1403,17 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
 		if (job->unscaled) {
 			/* not scaled at all: a row of the panel is a row of the source */
 			from = (const uint32_t *) (pixels + (size_t) (sy + y - py0) * stride) + sx;
+			if (job->updateHash && fRowDirty != NULL && fPanelRowHash != NULL) {
+				uint64_t h = hashSrcRow(from, sw, 0);
+				if (job->skipUnchanged && fPanelRowHash[y] == h) {
+					fRowDirty[y] = 0;
+					continue;
+				}
+				fPanelRowHash[y] = h;
+				fRowDirty[y] = 1;
+			} else if (fRowDirty != NULL) {
+				fRowDirty[y] = 1;
+			}
 			if (job->blend) {
 				uint32_t least, most;
 
@@ -1383,11 +1451,26 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
 			int64_t at = sample_at(y - py0, sh, py1 - py0);
 			uint32_t row = (uint32_t) (at >> 8), weight = (uint32_t) (at & 255);
 			const uint32_t * upper = (const uint32_t *) (pixels + (size_t) (sy + row) * stride) + sx;
+			const uint32_t * lower = (weight != 0 && row + 1 < (uint32_t) sh) ?
+			    (const uint32_t *) (pixels + (size_t) (sy + row + 1) * stride) + sx : NULL;
 
-			if (weight == 0 || row + 1 >= (uint32_t) sh) {
+			if (job->updateHash && fRowDirty != NULL && fPanelRowHash != NULL) {
+				uint64_t h = hashSrcRow(upper, sw, 0);
+				if (lower != NULL) {
+					h = hashSrcRow(lower, sw, h);
+				}
+				if (job->skipUnchanged && fPanelRowHash[y] == h) {
+					fRowDirty[y] = 0;
+					continue;
+				}
+				fPanelRowHash[y] = h;
+				fRowDirty[y] = 1;
+			} else if (fRowDirty != NULL) {
+				fRowDirty[y] = 1;
+			}
+			if (lower == NULL) {
 				from = upper;
 			} else {
-				const uint32_t * lower = (const uint32_t *) (pixels + (size_t) (sy + row + 1) * stride) + sx;
 				uint32_t first = fColumn[cx0], last = fColumn[cx1 - 1] + 1 < (uint32_t) sw ? fColumn[cx1 - 1] + 1 : fColumn[cx1 - 1];
 
 				uint32_t * __restrict mixed = blendRow;
@@ -1401,6 +1484,17 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
 			}
 		} else {
 			from = (const uint32_t *) (pixels + (size_t) (sy + (int64_t) (y - py0) * sh / (py1 - py0)) * stride);
+			if (job->updateHash && fRowDirty != NULL && fPanelRowHash != NULL) {
+				uint64_t h = hashSrcRow(from + sx, sw, 0);
+				if (job->skipUnchanged && fPanelRowHash[y] == h) {
+					fRowDirty[y] = 0;
+					continue;
+				}
+				fPanelRowHash[y] = h;
+				fRowDirty[y] = 1;
+			} else if (fRowDirty != NULL) {
+				fRowDirty[y] = 1;
+			}
 		}
 		{
 			bool blend_row = job->blend;        /* (whether a pixel of the panel is to show through this row's) */
@@ -1536,6 +1630,34 @@ IOMobileFramebuffer::blitShadow(int32_t y0, int32_t y1)
  * thread has between a third and a half of the time it took when it was one thread's work.
  */
 void
+IOMobileFramebuffer::blitRange(int32_t y0, int32_t y1, bool clean)
+{
+	if (!fBlitDirty || fRowDirty == NULL) {
+		blitShadow(y0, y1);
+		if (clean) {
+			panelToMemory(fBase, fRowBytes, 0, y0, (int32_t) fPanelWidth, y1, fPanelWidth, fPanelHeight);
+		}
+		return;
+	}
+	int32_t y = y0;
+	while (y < y1) {
+		while (y < y1 && fRowDirty[y] == 0) {
+			y++;
+		}
+		int32_t r0 = y;
+		while (y < y1 && fRowDirty[y] != 0) {
+			y++;
+		}
+		if (y > r0) {
+			blitShadow(r0, y);
+			if (clean) {
+				panelToMemory(fBase, fRowBytes, 0, r0, (int32_t) fPanelWidth, y, fPanelWidth, fPanelHeight);
+			}
+		}
+	}
+}
+
+void
 IOMobileFramebuffer::blitPanel(int32_t y0, int32_t y1)
 {
 	uint64_t began;
@@ -1553,11 +1675,8 @@ IOMobileFramebuffer::blitPanel(int32_t y0, int32_t y1)
 		return;
 	}
 	began = mach_absolute_time();
-	if (fThreads <= 1 || fHelpersStarted + 1 < fThreads) {
-		blitShadow(y0, y1);
-		if (gClean) {
-			panelToMemory(fBase, fRowBytes, 0, y0, (int32_t) fPanelWidth, y1, fPanelWidth, fPanelHeight);
-		}
+	if (fThreads <= 1 || fHelpersStarted + 1 < fThreads || (y1 - y0) < 128) {
+		blitRange(y0, y1, gClean != 0);
 	} else {
 		RowJob job;
 		int32_t last;
@@ -1573,10 +1692,7 @@ IOMobileFramebuffer::blitPanel(int32_t y0, int32_t y1)
 		IOLockWakeup(fHelperLock, &fHelperGeneration, false);
 		IOLockUnlock(fHelperLock);
 		last = y0 + (int32_t) ((int64_t) (y1 - y0) / fThreads);
-		blitShadow(y0, last);
-		if (gClean) {
-			panelToMemory(fBase, fRowBytes, 0, y0, (int32_t) fPanelWidth, last, fPanelWidth, fPanelHeight);
-		}
+		blitRange(y0, last, gClean != 0);
 		IOLockLock(fHelperLock);
 		while (fHelpersBusy != 0) {
 			IOLockSleep(fHelperLock, &fHelpersBusy, THREAD_UNINT);
@@ -1622,11 +1738,7 @@ IOMobileFramebuffer::helperMain(void * self, wait_result_t result __unused)
 		blend = fb->fHelperBlend[index];
 		if (job->copy) {
 			/* (the frame's rows to the panel: this thread's share of the copy, and of the clean after it) */
-			fb->blitShadow(y0, y1);
-			if (gClean) {
-				panelToMemory(fb->fBase, fb->fRowBytes, 0, y0, (int32_t) fb->fPanelWidth, y1,
-				    fb->fPanelWidth, fb->fPanelHeight);
-			}
+			fb->blitRange(y0, y1, gClean != 0);
 		} else {
 			fb->beamWait(job, y1);
 			{
@@ -1897,6 +2009,22 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	job.blend = blend;
 	job.copy = false;
 	job.unscaled = px1 - px0 == sw && py1 - py0 == sh && px0 >= 0 && (uint32_t) px1 <= fPanelWidth;
+	job.updateHash = fRowHashSingle && !blend && fShadow != NULL && fPanelRowHash != NULL &&
+	    fRowDirty != NULL && !fDiff && !fSettling;
+	if (job.updateHash) {
+		bool sameKey = fRowHashValid && fRowHashFilter == filter &&
+		    fRowHashKey[0] == sx && fRowHashKey[1] == sy &&
+		    fRowHashKey[2] == sw && fRowHashKey[3] == sh &&
+		    fRowHashKey[4] == px0 && fRowHashKey[5] == py0 &&
+		    fRowHashKey[6] == px1 && fRowHashKey[7] == py1;
+		job.skipUnchanged = sameKey;
+		fRowHashKey[0] = sx; fRowHashKey[1] = sy; fRowHashKey[2] = sw; fRowHashKey[3] = sh;
+		fRowHashKey[4] = px0; fRowHashKey[5] = py0; fRowHashKey[6] = px1; fRowHashKey[7] = py1;
+		fRowHashFilter = filter;
+		fRowHashValid = true;
+	} else {
+		job.skipUnchanged = false;
+	}
 	job.scan = fSettling ? 0 : fBeamScan;
 	if (fThreads <= 1 || fDiff || fHelpersStarted + 1 < fThreads) {
 		drawRows(&job, job.ry0, job.ry1, fBlendRow);
@@ -2127,6 +2255,7 @@ IOMobileFramebuffer::settle(const uint8_t * swap, MiniIOSurface ** surfaces)
 		IOLockLock(fLock);
 	}
 	fSettling = true;
+	fRowHashValid = false;
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		MiniIOSurface * s = surfaces[layer];
 
@@ -2229,6 +2358,21 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		    swapWord(swap, SWAP_ID), fSwapsShown, swapWord(swap, SWAP_SURFACE(0)), swapWord(swap, SWAP_SURFACE(1)),
 		    swapWord(swap, SWAP_SURFACE(2)), swapWord(swap, SWAP_SURFACE(3)), set, swapWord(swap, SWAP_LAYERS_CLEARED));
 	}
+	{
+		uint32_t activeLayers = 0;
+		for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+			if (swapWord(swap, SWAP_SURFACE(layer)) != 0 && surfaces[layer] != NULL &&
+			    surfaces[layer]->info.bytesPerElement == 4 && surfaces[layer]->info.planeCount == 0 &&
+			    surfaces[layer]->pixels() != NULL) {
+				activeLayers++;
+			}
+		}
+		fRowHashSingle = (activeLayers == 1 && !fDiff && fShadow != NULL &&
+		    fPanelRowHash != NULL && fRowDirty != NULL);
+		if (!fRowHashSingle) {
+			fRowHashValid = false;
+		}
+	}
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 		int32_t src[4], dst[4];
@@ -2256,6 +2400,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			/* the bottom layer taken away: nothing is shown, the screen is black */
 			if (layer == 0 && (set & 1) && fGraphics) {
 				static unsigned told;
+				fRowHashValid = false;
 				if (told++ < 16) {
 					fbLine("fbshow: swap %u: the bottom layer is taken away with it set: the screen is made black\n",
 					    swapWord(swap, SWAP_ID));
@@ -2560,6 +2705,18 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			}
 		}
 	}
+	if (fRowHashSingle && blit1 > blit0) {
+		int32_t d0 = blit0 < 0 ? 0 : blit0;
+		int32_t d1 = blit1 > (int32_t) fPanelHeight ? (int32_t) fPanelHeight : blit1;
+		while (d0 < d1 && fRowDirty[d0] == 0) {
+			d0++;
+		}
+		while (d1 > d0 && fRowDirty[d1 - 1] == 0) {
+			d1--;
+		}
+		blit0 = d0;
+		blit1 = d1;
+	}
 	if (blit1 > blit0) {
 		if (cmdTe) {
 			const struct hakios_display_scan * scan = hakios_display_scan();
@@ -2580,13 +2737,17 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			}
 			if (!skip_late) {
 				uint64_t copy_began = mach_absolute_time(), copy_ns = 0;
+				fBlitDirty = fRowHashSingle;
 				blitPanel(blit0, blit1);
+				fBlitDirty = false;
 				absolutetime_to_nanoseconds(mach_absolute_time() - copy_began, &copy_ns);
 				fCmdCopyNs = fCmdCopyNs == 0 ? copy_ns : (fCmdCopyNs * 7 + copy_ns) / 8;
 			}
 		} else {
 			/* the frame whole, to the panel's memory, shared out between the threads that drew it (blitPanel()) */
+			fBlitDirty = fRowHashSingle;
 			blitPanel(blit0, blit1);
+			fBlitDirty = false;
 		}
 	}
 	drawn = mach_absolute_time();
@@ -2820,6 +2981,11 @@ IOMobileFramebufferUserClient::armVSync(void)
 {
 	uint64_t period, now = mach_absolute_time();
 
+	if (&hakios_display_is_blanked != NULL && hakios_display_is_blanked() != 0) {
+		clock_interval_to_deadline(250, NSEC_PER_MSEC, &fVSyncTime);
+		thread_call_enter_delayed(fVSyncCall, fVSyncTime);
+		return;
+	}
 	/* one refresh after the last, not after whenever we got round to this: the rate does not drift */
 	nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
 	if (&hakios_display_scan != NULL && &hakios_display_next_frame_ns != NULL) {
