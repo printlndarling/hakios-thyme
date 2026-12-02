@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## Calendar extension syscall probe (2026-12-03)
+
+- The opt-in startup counter now includes CalendarWidgetExtension.
+  A named QEMU fixture exercised the syscall and path-category
+  reports. The same program under an unrelated name was excluded,
+  and a non-root read was denied. No phone reboot was needed.
+  [Capture instructions](debug.md#targeted-startup-syscall-counts).
+
 ## Startup process profile and IOSurface tail fix (2026-12-03)
 
 - Staged eight-core RAM Boot returned on its 180 s timer.

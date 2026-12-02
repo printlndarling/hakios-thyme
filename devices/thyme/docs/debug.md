@@ -138,9 +138,10 @@ desktop and standby when process attribution is unnecessary.
 ### Targeted startup syscall counts
 
 Use `SOAK_STARTUP_SYSCALLS=1` for a guarded RAM Boot that needs
-to correlate the startup work of `lsd` and `containermanagerd`
-with their CPU time. After pinned HDB authentication, read both
-endpoints from the same boot.
+to correlate BSD calls in `lsd`, `containermanagerd`, or
+`CalendarWidgetExtension` with their CPU time. After pinned HDB
+authentication, read both endpoints from the same boot. The
+first snapshot also includes any calls made before HDB was ready.
 
 ```sh
 python3 tools/hdb.py --host PHONE_LAN_IP shell /var/jb/usr/sbin/sysctl -n kern.hakios.startup_syscalls > calls-start.txt
@@ -155,7 +156,9 @@ and the explicit boot option. The counters omit arguments, file
 paths, Mach messages, and calls rejected before dispatch.
 Read the rows as live cumulative samples and use the task CPU
 profile for CPU time. A return count provides no time or energy
-measurement.
+measurement. Low BSD counts during high CPU use narrow the
+search to userspace or work outside the BSD syscall table,
+including Mach IPC and Mach traps.
 
 Use `SOAK_STARTUP_SYSCALLS=2` to include directory categories for
 selected file operations. Read `kern.hakios.startup_paths` at both

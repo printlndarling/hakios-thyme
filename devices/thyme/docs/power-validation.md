@@ -999,9 +999,16 @@ starting temperature and interaction sequence still open.
   `logs/soak.kN1w1v4C/kernel.log`, SHA-256
   `071316d5c256b6d6741878646b97dfe886f10537554e345b860e19f16ccf5e72`.
 
-Capture the Calendar extension's running thread or repeated
-requests in the same scenario before changing its startup
-or registration. The newer graphics library handles changes
+The optional startup BSD counters now include
+`CalendarWidgetExtension`. The QEMU fixture exercised the named
+process with 130 failed file opens. The report included those
+failures, emitted a sampled `mobile-library` category, excluded
+the same fixture under another process name, and denied a non-root
+read. This verifies the collection path. The phone still needs
+a measurement of the real extension while it is CPU-bound.
+[Capture and interpret counters](debug.md#targeted-startup-syscall-counts).
+
+The newer graphics library handles changes
 to IOSurface tail bytes in the software texture path. The
 arm64 build linked and a host replay covered lengths 1–16.
 That fix and the quieter GPU kernel were built separately

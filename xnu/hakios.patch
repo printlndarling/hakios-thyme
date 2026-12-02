@@ -320,7 +320,7 @@ index fd7a94b20794..dcd2518f83e5 100644
  			console_write((char *)buf, cc);
  		} else {
 diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
-index 7fd9be1a5f38..2ac6e03c6593 100644
+index 7fd9be1a5f38..97fd1b39a375 100644
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
 @@ -25,6 +25,11 @@
@@ -352,7 +352,7 @@ index 7fd9be1a5f38..2ac6e03c6593 100644
 +
 +/* Optional startup measurement. Only named BSD calls and error classes are counted. */
 +static TUNABLE(uint32_t, startup_syscalls, "startup_syscalls", 0);
-+static const char *const startup_services[] = { "lsd", "containermanagerd" };
++static const char *const startup_services[] = { "lsd", "containermanagerd", "CalendarWidgetExtension" };
 +#define STARTUP_SERVICE_COUNT (sizeof(startup_services) / sizeof(startup_services[0]))
 +
 +struct startup_syscall_counter {
@@ -598,7 +598,7 @@ index 7fd9be1a5f38..2ac6e03c6593 100644
 +SYSCTL_DECL(_kern_hakios);
 +SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_syscalls,
 +    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_syscall_snapshot, "A",
-+    "Optional startup BSD syscall counters for LaunchServices and the mobile container manager");
++    "Optional startup BSD syscall counters for selected startup processes");
 +
 +SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_paths,
 +    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_path_snapshot, "A",
