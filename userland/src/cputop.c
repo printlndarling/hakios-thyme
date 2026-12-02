@@ -59,6 +59,7 @@ int proc_name(int pid, void *buffer, uint32_t buffersize);
 struct sample {
 	int pid;
 	uint64_t time;                  /* user + system, mach_absolute_time's units */
+	uint64_t user;
 };
 
 static struct sample last[MAX_PROCS], now[MAX_PROCS];
@@ -67,6 +68,8 @@ static int last_count;
 struct share {
 	int pid;
 	uint64_t time;
+	uint64_t user;
+	int split_valid;
 };
 
 static int
@@ -77,17 +80,15 @@ by_time(const void *a, const void *b)
 	return x->time < y->time ? 1 : x->time > y->time ? -1 : 0;
 }
 
-static uint64_t
-time_before(int pid, int *found)
+static const struct sample *
+sample_before(int pid)
 {
 	for (int i = 0; i < last_count; i++) {
 		if (last[i].pid == pid) {
-			*found = 1;
-			return last[i].time;
+			return &last[i];
 		}
 	}
-	*found = 0;
-	return 0;
+	return NULL;
 }
 
 static unsigned long long
@@ -182,7 +183,7 @@ power_snapshot(void)
 static int
 profile_startup_calls(const char *process, unsigned look, mach_timebase_info_data_t timebase)
 {
-	static const char *const tables[] = { "startup_syscalls", "startup_paths" };
+	static const char *const tables[] = { "startup_syscalls", "startup_paths", "startup_vm" };
 	static char data[256 * 1024];
 	size_t name_length = strlen(process);
 	int failed = 0;
@@ -200,8 +201,10 @@ profile_startup_calls(const char *process, unsigned look, mach_timebase_info_dat
 		}
 		printf("cpu_profile_calls 1 %u %s %llu %llu %d\n", look, tables[i], start, end, error);
 		if (error != 0) {
-			/* Mode 1 deliberately exposes only BSD call counts. */
-			failed |= i == 0 || error != ENOTSUP;
+			/* Mode 1 exposes only BSD counts, and older kernels lack startup_vm. */
+			if (i == 0 || (error != ENOTSUP && !(error == ENOENT && strcmp(tables[i], "startup_vm") == 0))) {
+				failed = 1;
+			}
 			continue;
 		}
 
@@ -283,6 +286,7 @@ main(int argc, char **argv)
 			}
 			now[count].pid = pids[i];
 			now[count].time = info.pti_total_user + info.pti_total_system;
+			now[count].user = info.pti_total_user;
 			if (profile && pids[i] == self) {
 				self_time = now[count].time;
 				have_self = 1;
@@ -303,12 +307,15 @@ main(int argc, char **argv)
 			int n = 0;
 
 			for (int i = 0; i < count; i++) {
-				int found;
-				uint64_t then = time_before(now[i].pid, &found);
+				const struct sample *previous = sample_before(now[i].pid);
+				uint64_t then = previous != NULL ? previous->time : 0;
+				uint64_t then_user = previous != NULL ? previous->user : 0;
 
 				if (now[i].time > then) {
 					shares[n].pid = now[i].pid;
 					shares[n].time = now[i].time - then;
+					shares[n].user = now[i].user - then_user;
+					shares[n].split_valid = now[i].user >= then_user && shares[n].user <= shares[n].time;
 					all += shares[n].time;
 					n++;
 				}
@@ -318,6 +325,7 @@ main(int argc, char **argv)
 			double span = (double)(at - before);
 			printf("cputop: %llu s: %.0f%% in all:", (unsigned long long)((at - start) * timebase.numer / timebase.denom / 1000000000ull),
 			    span > 0 ? 100.0 * (double)all / span : 0);
+			const struct share *target = NULL;
 			for (int i = 0; i < n && shown < SHOWN; i++) {
 				char name[64] = "?";
 				double percent = span > 0 ? 100.0 * (double)shares[i].time / span : 0;
@@ -326,10 +334,18 @@ main(int argc, char **argv)
 					break;
 				}
 				proc_name(shares[i].pid, name, sizeof(name));
+				if (target == NULL && startup_process != NULL && strcmp(name, startup_process) == 0) {
+					target = &shares[i];
+				}
 				printf(" %s[%d] %.0f%%", name, shares[i].pid, percent);
 				shown++;
 			}
 			printf("\n");
+			if (target != NULL && target->split_valid) {
+				printf("cpu_profile_task 1 %u %s %d %llu %llu\n", look, startup_process,
+				    target->pid, ticks_to_ns(target->user, timebase),
+				    ticks_to_ns(target->time - target->user, timebase));
+			}
 			if (profile) {
 				printf("cpu_profile_total %u %llu %llu\n", look,
 				    ticks_to_ns(at - before, timebase), ticks_to_ns(all, timebase));

@@ -169,6 +169,23 @@ Relative `mkdirat` calls use the directory descriptor when it can
 still be resolved. This is a sample of argument or parent-directory
 categories. The report contains no raw pathname or process memory.
 
+### Attribute memory advice activity
+
+Current kernels also expose `kern.hakios.startup_vm` under mode 2.
+The root-only report groups named-process `madvise` calls by
+Darwin advice number and original range length. The range column
+is an inclusive upper bound in bytes. The buckets are 0, 16 KiB,
+256 KiB, 4 MiB, and larger. The row ends with cumulative calls,
+failed calls, and summed elapsed nanoseconds inside the syscall
+handler. The all-ones upper bound denotes the last bucket and
+advice 11 collects values outside the currently accepted range
+of advice numbers. The counters retain no addresses.
+
+Use differences across snapshots from the same boot. The
+elapsed time can include descheduling and can overlap across
+threads. Compare it with the process's CPU time to decide
+whether to investigate the VM handler or its caller.
+
 ### Early startup capture from the RAM console
 
 Before a guarded diagnostic run, place the following line just
@@ -187,8 +204,12 @@ table, Mach-monotonic start and end in nanoseconds, and errno
 (zero on success). The associated `cpu_profile_call_row` lines
 include only the exact process name supplied. A successful report
 with no rows means the process had no matching entries at that
-point. With mode 1, the path report returns `ENOTSUP` while BSD
-call counts remain available. Use the returned kernel log when
+point. When the process appears in the CPU ranking, a separate
+`cpu_profile_task` row carries the format version, sample number,
+name, PID, user CPU nanoseconds and system CPU nanoseconds.
+With multiple matches, the row describes the highest-ranked PID. With mode 1, the path and VM reports return `ENOTSUP`
+while BSD call counts remain available. Older kernels may report
+`ENOENT` for the VM table. Use the returned kernel log when
 startup does not make it as far as LAN authentication. Preserve
 the CPU profile and counter headers together to align their
 windows, and check that the rows you need survived log recovery.

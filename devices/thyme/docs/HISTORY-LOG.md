@@ -1,5 +1,13 @@
 ## Chronological Verification Logs & Evidence
 
+## Memory advice attribution in the startup profile (2026-12-03)
+
+- Added opt-in `madvise` counts and elapsed handler time grouped by
+  advice number and memory range length. QEMU checked all five
+  size buckets, invalid advice recording and non-root rejection.
+  The diagnostic companion passed offline APFS and payload checks.
+  [VM counter format](debug.md#attribute-memory-advice-activity).
+
 ## Calendar startup syscall results on hardware (2026-12-03)
 
 - A staged eight-core run completed 180 seconds, settled at

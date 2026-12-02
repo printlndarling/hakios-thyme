@@ -1051,11 +1051,18 @@ report held 36 cumulative `madvise` calls and the visible
 process samples reported 19–61% of one core. The emulator's
 different scheduling and peripheral paths limit that comparison.
 
-The next VM investigation should identify the advice flavor,
-range-size distribution and user/system CPU split of the
-busy process. Keep the widget registered until the underlying
-work is understood. No thermal ceiling, driver default, or
-widget registration changed in the console capture.
+The VM probe now groups `madvise` by advice, requested range
+size and elapsed handler time in the same CPU profile. A QEMU
+fixture verified all five range buckets, invalid advice, and
+root-only access. A CPU-bound fixture also verified the named
+process's separate user and system CPU reporting. In a restored
+QEMU boot, the real extension issued one successful
+`MADV_FREE_REUSABLE` request in the up-to-16-KiB bucket during
+the captured window. Its elapsed handler time was 0.38 ms.
+The high call rate from thyme was absent from that QEMU window.
+Compare the on-device handler timing with task CPU before
+changing VM behavior or widget startup.
+[VM probe format](debug.md#attribute-memory-advice-activity).
 
 Evidence is `logs/soak.jc4zZpyh/kernel.log`, SHA-256
 `80b62c2af16466bd6afbba15ebfc8e4c075f148ee8c379fb897a6fa38bdc009a`.

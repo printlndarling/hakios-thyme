@@ -320,22 +320,24 @@ index fd7a94b20794..dcd2518f83e5 100644
  			console_write((char *)buf, cc);
  		} else {
 diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
-index 7fd9be1a5f38..97fd1b39a375 100644
+index 7fd9be1a5f38fedac979b0ade198bcf8fa88b2f4..43ca1c2fd7a7b9b017084ce44304c92d99feba79 100644
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
-@@ -25,6 +25,11 @@
+@@ -25,6 +25,13 @@
  #include <sys/user.h>
  #include <sys/errno.h>
  #include <sys/kdebug.h>
++#include <mach/mach_time.h>
 +#include <os/atomic_private.h>
 +#include <sys/sysctl.h>
 +#include <sys/fcntl.h>
++#include <sys/mman.h>
 +#include <sys/file.h>
 +#include <sys/vnode.h>
  #include <sys/sysent.h>
  #include <sys/sysproto.h>
  #include <sys/kauth.h>
-@@ -36,6 +41,346 @@
+@@ -36,6 +43,419 @@
  #include <security/mac_framework.h>
  #endif
  
@@ -350,10 +352,85 @@ index 7fd9be1a5f38..97fd1b39a375 100644
 +static TUNABLE_STR(systrace_name, MAXCOMLEN + 1, "systrace_name", "");
 +extern const char *syscallnames[];
 +
-+/* Optional startup measurement. Only named BSD calls and error classes are counted. */
++/* Optional BSD call, path category and VM advice counters for named startup processes. */
 +static TUNABLE(uint32_t, startup_syscalls, "startup_syscalls", 0);
 +static const char *const startup_services[] = { "lsd", "containermanagerd", "CalendarWidgetExtension" };
 +#define STARTUP_SERVICE_COUNT (sizeof(startup_services) / sizeof(startup_services[0]))
++
++static size_t
++startup_service_index(struct proc *proc)
++{
++	const char *name = proc_best_name(proc);
++	for (size_t i = 0; i < STARTUP_SERVICE_COUNT; i++) {
++		if (strcmp(name, startup_services[i]) == 0) {
++			return i;
++		}
++	}
++	return STARTUP_SERVICE_COUNT;
++}
++
++static const uint64_t startup_vm_max_bytes[] = { 0, 16 * 1024, 256 * 1024, 4 * 1024 * 1024, UINT64_MAX };
++#define STARTUP_VM_BUCKETS (sizeof(startup_vm_max_bytes) / sizeof(startup_vm_max_bytes[0]))
++#define STARTUP_VM_OTHER_ADVICE (MADV_PAGEOUT + 1)
++
++static struct startup_vm_counter {
++	uint64_t calls;
++	uint64_t errors;
++	uint64_t ticks;
++} startup_vm[STARTUP_SERVICE_COUNT][STARTUP_VM_OTHER_ADVICE + 1][STARTUP_VM_BUCKETS];
++
++static void
++startup_count_madvise(size_t service, struct uthread *uthread, int error, uint64_t ticks)
++{
++	const struct madvise_args *args = (const struct madvise_args *)&uthread->uu_arg[0];
++	const unsigned advice = (unsigned)args->behav <= MADV_PAGEOUT ? (unsigned)args->behav : STARTUP_VM_OTHER_ADVICE;
++	size_t bucket = 0;
++
++	while ((uint64_t)args->len > startup_vm_max_bytes[bucket]) {
++		bucket++;
++	}
++	struct startup_vm_counter *count = &startup_vm[service][advice][bucket];
++	os_atomic_add(&count->ticks, ticks, relaxed);
++	if (error != 0) {
++		os_atomic_inc(&count->errors, relaxed);
++	}
++	os_atomic_inc(&count->calls, relaxed);
++}
++
++static int
++startup_vm_snapshot SYSCTL_HANDLER_ARGS
++{
++	if (startup_syscalls != 2) {
++		return ENOTSUP;
++	}
++	if (suser(kauth_cred_get(), NULL) != 0) {
++		return EPERM;
++	}
++	static const char header[] = "startup_vm 1\n";
++	int error = SYSCTL_OUT(req, header, sizeof(header) - 1);
++	for (size_t i = 0; i < STARTUP_SERVICE_COUNT && error == 0; i++) {
++		for (unsigned advice = 0; advice <= STARTUP_VM_OTHER_ADVICE && error == 0; advice++) {
++			for (size_t bucket = 0; bucket < STARTUP_VM_BUCKETS && error == 0; bucket++) {
++				const struct startup_vm_counter *count = &startup_vm[i][advice][bucket];
++				uint64_t calls = os_atomic_load(&count->calls, relaxed);
++				if (calls == 0) {
++					continue;
++				}
++				uint64_t elapsed_ns;
++				absolutetime_to_nanoseconds(os_atomic_load(&count->ticks, relaxed), &elapsed_ns);
++				char row[128];
++				int size = snprintf(row, sizeof(row), "%s %u %llu %llu %llu %llu\n",
++				    startup_services[i], advice, startup_vm_max_bytes[bucket], calls,
++				    os_atomic_load(&count->errors, relaxed), elapsed_ns);
++				if (size < 0 || (size_t)size >= sizeof(row)) {
++					return EOVERFLOW;
++				}
++				error = SYSCTL_OUT(req, row, (size_t)size);
++			}
++		}
++	}
++	return error != 0 ? error : SYSCTL_OUT(req, "", 1);
++}
 +
 +struct startup_syscall_counter {
 +	uint64_t calls;
@@ -537,29 +614,23 @@ index 7fd9be1a5f38..97fd1b39a375 100644
 +static void
 +startup_count_syscall(struct proc *proc, unsigned short code, struct uthread *uthread, int error)
 +{
-+	const char *name = proc_best_name(proc);
-+	for (size_t i = 0; i < STARTUP_SERVICE_COUNT; i++) {
-+		if (strcmp(name, startup_services[i]) != 0) {
-+			continue;
-+		}
-+		if (code >= SYS_MAXSYSCALL) {
-+			return;
-+		}
-+		struct startup_syscall_counter *count = &startup_counts[i][code];
-+		const uint64_t calls = os_atomic_inc(&count->calls, relaxed);
-+		if (startup_syscalls == 2 && calls <= STARTUP_PATH_RATE * STARTUP_PATH_MAX_SAMPLES &&
-+		    calls % STARTUP_PATH_RATE == 1) {
-+			startup_count_path(i, code, uthread, error);
-+		}
-+		if (error != 0 && error != ERESTART && error != EJUSTRETURN) {
-+			os_atomic_inc(&count->errors, relaxed);
-+			if (error == ENOENT) {
-+				os_atomic_inc(&count->missing, relaxed);
-+			} else if (error == EACCES || error == EPERM) {
-+				os_atomic_inc(&count->denied, relaxed);
-+			}
-+		}
++	size_t i = startup_service_index(proc);
++	if (i == STARTUP_SERVICE_COUNT || code >= SYS_MAXSYSCALL) {
 +		return;
++	}
++	struct startup_syscall_counter *count = &startup_counts[i][code];
++	const uint64_t calls = os_atomic_inc(&count->calls, relaxed);
++	if (startup_syscalls == 2 && calls <= STARTUP_PATH_RATE * STARTUP_PATH_MAX_SAMPLES &&
++	    calls % STARTUP_PATH_RATE == 1) {
++		startup_count_path(i, code, uthread, error);
++	}
++	if (error != 0 && error != ERESTART && error != EJUSTRETURN) {
++		os_atomic_inc(&count->errors, relaxed);
++		if (error == ENOENT) {
++			os_atomic_inc(&count->missing, relaxed);
++		} else if (error == EACCES || error == EPERM) {
++			os_atomic_inc(&count->denied, relaxed);
++		}
 +	}
 +}
 +
@@ -599,6 +670,10 @@ index 7fd9be1a5f38..97fd1b39a375 100644
 +SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_syscalls,
 +    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_syscall_snapshot, "A",
 +    "Optional startup BSD syscall counters for selected startup processes");
++
++SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_vm,
++    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_vm_snapshot, "A",
++    "Optional startup memory advice counts and elapsed time by advice and range size");
 +
 +SYSCTL_PROC(_kern_hakios, OID_AUTO, startup_paths,
 +    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, startup_path_snapshot, "A",
@@ -682,8 +757,19 @@ index 7fd9be1a5f38..97fd1b39a375 100644
  #if CONFIG_DTRACE
  extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
  extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
-@@ -181,6 +526,13 @@ unix_syscall(
+@@ -181,6 +601,24 @@ unix_syscall(
++	size_t vm_service = STARTUP_SERVICE_COUNT;
++	uint64_t vm_begin = 0;
++	if (__improbable(startup_syscalls == 2 && syscode == SYS_madvise)) {
++		vm_service = startup_service_index(proc);
++		if (vm_service < STARTUP_SERVICE_COUNT) {
++			vm_begin = mach_absolute_time();
++		}
++	}
  	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
++	if (__improbable(vm_service < STARTUP_SERVICE_COUNT)) {
++		startup_count_madvise(vm_service, uthread, error, mach_absolute_time() - vm_begin);
++	}
  	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
  
 +	if (__improbable(startup_syscalls == 1 || startup_syscalls == 2)) {
