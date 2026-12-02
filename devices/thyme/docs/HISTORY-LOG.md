@@ -1,5 +1,14 @@
 ## Chronological Verification Logs & Evidence
 
+## Preserve pending framebuffer rows across TE misses (2026-12-02)
+
+- A superseded partial update could leave changed shadow rows
+  out of the next panel copy. The presenter now carries those
+  rows across superseded swaps until a panel copy includes them.
+- Eight host replay cases changed from stale rows to matching
+  scanout. The candidate built and returned at QEMU checkpoint 10.
+  [Display evidence](power-validation.md#superseded-partial-updates).
+
 ## Controlled eight-core early-return retest (2026-12-02)
 
 - Kernel `e75c1ffe403a` enumerated eight CPUs and calibrated panel TE

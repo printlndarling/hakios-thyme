@@ -647,6 +647,7 @@ public:
 	bool            fRowHashSingle;
 	bool            fRowHashFilter;
 	bool            fBlitDirty;
+	int32_t         fPendingCopyFirst, fPendingCopyEnd;   /* shadow rows left by a superseded swap */
 	bool            fWasBlanked;
 	int32_t         fRowHashKey[8];
 	void blitShadow(int32_t y0, int32_t y1);
@@ -947,6 +948,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	fColumnWeight = IONewZero(uint16_t, fPanelWidth);
 	fPanelRowHash = IONewZero(uint64_t, fPanelHeight);
 	fRowDirty = IONewZero(uint8_t, fPanelHeight);
+	fPendingCopyFirst = fPendingCopyEnd = 0;
 	fWasBlanked = false;
 	fDiff = gDiff != 0;
 	fDiffLeft = fDiffTop = ~0u;
@@ -2278,6 +2280,7 @@ IOMobileFramebuffer::settle(const uint8_t * swap, MiniIOSurface ** surfaces)
 			(void)hakios_display_wait_copy(fCmdCopyNs ? fCmdCopyNs : 1500000ULL, scan->frame_ns * 2);
 		}
 		blitPanel(0, (int32_t) fPanelHeight);
+		fPendingCopyEnd = 0;
 	}
 	fStatSettled++;
 	if (gHDBScreen == 1) {
@@ -2733,6 +2736,27 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		blit0 = d0;
 		blit1 = d1;
 	}
+	if (fPendingCopyEnd != 0) {
+		/* A partial swap only changes part of the shadow. Submit the rows from
+		 * the earlier swap as well, even if the current hashes match. */
+		if (blit1 <= blit0) {
+			blit0 = fPendingCopyFirst;
+			blit1 = fPendingCopyEnd;
+		} else {
+			if (fPendingCopyFirst < blit0) {
+				blit0 = fPendingCopyFirst;
+			}
+			if (fPendingCopyEnd > blit1) {
+				blit1 = fPendingCopyEnd;
+			}
+		}
+		if (fRowHashSingle) {
+			for (int32_t y = fPendingCopyFirst; y < fPendingCopyEnd; y++) {
+				fRowDirty[y] = 1;
+			}
+		}
+		fPendingCopyEnd = 0;
+	}
 	if (blit1 > blit0) {
 		if (cmdTe) {
 			const struct hakios_display_scan * scan = hakios_display_scan();
@@ -2772,6 +2796,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				}
 			} else {
 				fRowHashValid = false;
+				fPendingCopyFirst = blit0;
+				fPendingCopyEnd = blit1;
 			}
 		} else {
 			/* the frame whole, to the panel's memory, shared out between the threads that drew it (blitPanel()) */

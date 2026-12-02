@@ -105,6 +105,25 @@ The retry ran from a frozen script.
   separately. Check 60 and 90 Hz independently. Measure electrical
   input and thermal slope alongside CPU time and PSCI residency.
 
+### Superseded partial updates
+
+A missed command-mode TE window can supersede a pending swap after
+its draw has already changed the software shadow buffer. Invalidating
+the next row hash only redraws the next swap's rectangles. If those
+rectangles omit rows from the superseded swap, those rows can remain
+stale in scanout. The presenter now carries the omitted span through
+consecutive misses and submits it with the next copy, even when the
+next swap has no changed rows of its own.
+
+A host replay of the production submit block reproduced stale rows in
+eight cases, including with row hashing disabled. All eight passed
+with the pending span, covering consecutive misses, disjoint or empty
+successor damage, and a successor with or without command-mode TE.
+The arm64 candidate `ed2a92b5b189` built and returned at QEMU XNU
+checkpoint 10. The replay simulates TE and separate shadow and
+scanout memory. Panel timing, optical tearing and touch latency at
+60 and 90 Hz remain hardware checks.
+
 ## Steady-state investigation
 
 The user-reported symptom is sustained warmth after the system becomes
