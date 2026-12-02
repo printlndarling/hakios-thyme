@@ -52,7 +52,7 @@ class SoakTest(unittest.TestCase):
             TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
             SOAK_RADIO_PROFILE="daily", TEST_WLAN="1", TEST_BLUETOOTH="1",
-            SOAK_TOUCH_TRACE="1", TEST_TOUCH_TRACE="1",
+            SOAK_TOUCH_TRACE="1", TEST_TOUCH_TRACE="1", SOAK_FB_HZ="", TEST_FB_HZ="90",
             SOAK_TURNSTILE_BATCH="0", TEST_TURNSTILE_BATCH="0",
             SOAK_ADSP_DELAY_S="0", TEST_ADSP_DELAY_S="0",
             SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
@@ -89,6 +89,8 @@ case "$1" in
         for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-60}" thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
+        set -- $(printf '%s\n' "$XL_CMDLINE" | tr ' ' '\n' | grep '^fb_hz=')
+        [ "$#" = 1 ] && [ "$1" = "fb_hz=$TEST_FB_HZ" ] || exit 1
         if [ "$SOAK_CPU_PROFILE" = eight-core ]; then
             [ -z "${XL_FOLLOW-unset}" ] || exit 1
             for arg in bootcpu=0 cpus=8 ufs_native=1 apss_wdt_boot=1 cpu0_guard_on_return=1 \
@@ -540,6 +542,17 @@ esac
                 (self.root / "logs/last.log").unlink(missing_ok=True)
                 result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
                                    SOAK_THERMAL_STOP_C="55", SOAK_POWER_TRACE="1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_refresh_rate_is_explicit_and_validated(self):
+        invalid = self.soak(SOAK_FB_HZ="120")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("SOAK_FB_HZ", invalid.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
+        for hz in ("60", "90"):
+            with self.subTest(hz=hz):
+                (self.root / "logs/last.log").unlink(missing_ok=True)
+                result = self.soak(SOAK_FB_HZ=hz, TEST_FB_HZ=hz)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_radio_profiles_disable_only_the_selected_radio(self):

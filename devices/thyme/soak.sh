@@ -16,6 +16,12 @@ SOAK_SECS=${SOAK_SECS:-1800}
 SOAK_STEP=${SOAK_STEP:-300}
 ARGS=$(tr -d '\n' < devices/thyme/ram.args)
 
+case "${SOAK_FB_HZ:-}" in
+"") ;;
+60|90) ARGS=$(sed -E "s/\bfb_hz=[0-9]+\b/fb_hz=$SOAK_FB_HZ/" <<<"$ARGS") ;;
+*) echo "soak: SOAK_FB_HZ must be 60 or 90" >&2; exit 1 ;;
+esac
+
 case "${SOAK_RADIO_PROFILE:-daily}" in
 daily) ;;
 bluetooth-off) ARGS=$(sed -E 's/(^| )bt=1($| )/\1bt=0\2/' <<<"$ARGS") ;;

@@ -53,6 +53,21 @@ early boot and loader return on the virtual platform.
   App-only Metal leaves the window server renderer in place.
   [Linux MSM DPU command-mode encoder](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c)
   and [DMA buffer sharing and synchronization](https://docs.kernel.org/driver-api/dma-buf.html).
+- The stock DT describes the ST FTS touch interrupt on GPIO 39.
+  The current driver samples the pin every 8 ms during active input
+  and every 25 ms after idle while the panel is lit. Measure the gap
+  from IRQ assertion to the first FIFO read, and from HID dispatch to
+  panel update. A GPIO interrupt-driven wake can remove the polling
+  delay and idle wakeups independently of any DVFS boost.
+- The stock DT exposes a non-secure DPU SMMU context under
+  `qcom,mdss_mdp@ae00000` and display clocks under
+  `qcom,dispcc@af00000`. The current blanking path gates DSI and
+  autorefresh. Hardware scanout work needs the active SMMU context
+  and explicit clock and power-domain ownership across blank/unblank.
+  The mainline SM8250 DT also models CPU OPPs and CPU-to-memory
+  interconnects separately. A display clock or DDR vote alone is
+  insufficient to establish residency or input latency.
+  [Mainline SM8250 device tree](https://raw.githubusercontent.com/torvalds/linux/master/arch/arm64/boot/dts/qcom/sm8250.dtsi).
 - Match refresh rate, companion image, starting temperature and input
   in each comparison. Record fresh app setup and restored-state startup
   separately. Check 60 and 90 Hz independently. Measure electrical
