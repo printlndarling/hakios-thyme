@@ -299,7 +299,11 @@ build_run_payload() { # build_run_payload <output>
 		args="$args kernel_sha=$kernel_sha image_sha=$image_sha loader_sha=$loader_sha"
 	local entries=("kernel=$K")
 	[ -z "$rd" ] || entries+=("ramdisk=$rd")
-	xnuloader/mkpayload.py -o "$output" "${entries[@]}" --cmdline "loader_return_after=${XL_SECS:-8} epoch=$(date +%s) sb_delay=${XL_SB_DELAY:-8} $args" >/dev/null || return 1
+	local seconds=${XL_SECS:-8} timer=
+	if [ "$seconds" != 0 ]; then
+		timer="loader_return_after=$seconds "
+	fi
+	xnuloader/mkpayload.py -o "$output" "${entries[@]}" --cmdline "${timer}epoch=$(date +%s) sb_delay=${XL_SB_DELAY:-8} $args" >/dev/null || return 1
 	if [ -n "${XL_MAX_PAYLOAD:-}" ]; then
 		local bytes
 		bytes=$(stat -c %s "$output") || return 1

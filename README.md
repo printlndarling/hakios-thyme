@@ -13,10 +13,10 @@
 |---|---|---|
 | 系统启动与桌面 | **PASS** | `SCENE=daily` 独立脱线启动（`boot-hakios-ram.bat`）至 `launchd`、`backboardd` 与 SpringBoard |
 | CPU 与动态调频 | **PASS** | 默认 7 核在线，支持 EPSS 调频与温控。独立 RAM Boot 已验证真机 8 核与原生 UFS |
-| 显示与刷新率 | **PASS** | 1080 × 2340 OLED，真硬件 90 Hz（`INTF_1` TE 同步零漏扫）、DCS 亮度与锁屏灭背光 |
+| 显示与刷新率 | **PARTIAL** | 硬件 90 Hz TE、DCS 亮度和灭屏已验证。桌面滑动花屏、撕裂和残影待复测。 |
 | GPU（OpenGL）与调频 | **PASS** | Adreno 650 经 Mesa/Freedreno 硬件渲染 + GMU HFI 运行时调频（305–587 MHz） |
 | Metal | **PARTIAL** | `hakios-metal` 可编译（已修 `metal_apps=1` `backboardd` 豁免）；系统 `MTLDevice` 稳定性待测 |
-| 触控与按键 | **PASS** | FTS521 多点触控、手势、电源键与音量键正常 |
+| 触控与按键 | **PARTIAL** | 多点触控、手势、电源键与音量键已验证。连续操作时的触控到画面延迟待测。 |
 | 音频与触感 | **PASS** | 双 CS35L41 立体声+听筒（15 s 防休眠恢复）、语音备忘录零断流双麦、AW8697 CoreHaptics |
 | 相机与闪光灯 | **PARTIAL** | 前后摄均出真图、支持自动对焦与闪光灯；取景跟手性与前摄画质[待验收](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
 | 蜂窝与通话 | **PASS** | SDX55M（`pcie2_mhi=2` 原生 `AppleBaseband`/`CommCenter`）、4G LTE 双栈与 VoLTE（`Mav17`） |
@@ -33,6 +33,8 @@
 | Sileo 与巨魔商店 | **PASS** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
 | 存储与双模式引导 | **PARTIAL** | 真机已验证 RAM 启动和归档恢复。QEMU 已从原生 UFS 启动到 SpringBoard，验证了 HFSX 日志重放与 SQLite 数据恢复。离线已验证保留数据的 F2FS 缩容、GPT 回滚及 APFS 系统恢复。真机安装待测。 |
 
+日用稳定性仍待验收。现有 30 分钟记录来自定时测试，连续人工操作待真机验证。默认 RAM Boot 省略测试定时退出参数，保留温控、电池和看门狗保护。详见[退出取证与显示调查](devices/thyme/docs/power-validation.md#interactive-desktop-regression-audit-2026-12-02)。
+
 ## 正式交付模式
 
 统一代码仓库（共享内核、驱动、框架与 `init`/`var_store`）长期维护两种正式模式：
@@ -46,7 +48,7 @@ Windows、Linux、macOS 都可以直接通过 USB 启动 HakiOS。**HakiOS 从 R
 
 先准备：
 
-- 一台已解锁 Bootloader 的小米 10S（`thyme`），手机开在 Android，打开 USB 调试并接受本机授权。使用数据线，电量至少 40%，电池温度低于 45 °C。
+- 一台已解锁 Bootloader 的小米 10S（`thyme`），手机开在 Android，打开 USB 调试并接受本机授权。使用数据线，电量至少 40%，电池温度低于 40 °C。
 - Python 3.8 或更新版本。在 Windows 上从 [Python 官网](https://www.python.org/downloads/windows/) 安装。Linux 或 macOS 上可用包管理器安装 `python3`。
 - [下载项目 ZIP](https://github.com/printlndarling/hakios-thyme/archive/refs/heads/main.zip) 并解压，或克隆仓库。把同一次构建的 `xnu-usb.img`、`hakios-kernel`、`root.apfs`、`system.apfs` 放在仓库内的 `thyme-bundle` 目录中。首次运行时，脚本会将缺失的 [Google Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 下载到本地缓存。
 

@@ -250,7 +250,7 @@ def check_app_metal(root_image):
 
 def build_payload(files, payload, metal_apps=False):
     args = " ".join((ROOT / "devices/thyme/ram.args").read_text().split())
-    cmdline = (f"loader_return_after=0 epoch={int(time.time())} sb_delay=8 debug=0x8 rd=md0 "
+    cmdline = (f"epoch={int(time.time())} sb_delay=8 debug=0x8 rd=md0 "
                f"{args} pcie2_test=1 pcie2_bhi=2 ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=0")
     if metal_apps:
         check_app_metal(files["root.apfs"])

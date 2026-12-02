@@ -253,7 +253,7 @@ thermal_gov_step(struct thermal_gov *g, const int16_t *tenths, int battery)
 	return flags;
 }
 
-#define THERMAL_RISE_FLOOR_DECI_C 750
+#define THERMAL_RISE_FLOOR_DECI_C 550
 #define THERMAL_RISE_DECI_C_PER_S 30
 #define THERMAL_RISE_MIN_WINDOW_MS 500
 #define THERMAL_RISE_MAX_WINDOW_MS 1000

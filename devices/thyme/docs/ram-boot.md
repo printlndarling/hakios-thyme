@@ -5,7 +5,9 @@ launcher. The phone starts in Android with USB debugging authorized. The
 launcher checks the device and battery, checks the unlocked state in fastboot,
 and sends the loader and system images to RAM. Restarting the phone returns
 to Android. The daily RAM kernel uses the existing low-battery, thermal, and
-watchdog settings from [ram.args](../ram.args).
+watchdog settings from [ram.args](../ram.args). The daily launcher omits
+test return timers. On development hosts, use `XL_SECS=0` with the same
+RAM arguments to omit the timer in `xl`.
 
 ## Where the images go
 

@@ -86,7 +86,7 @@ case "$1" in
     ramdisk) touch uploaded ;;
     run)
         [ "$XL_REBOOT_AFTER:$XL_DETACH:$XL_ADB_SERIAL" = '1:0:TEST' ] || exit 1
-        for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-85}" thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
+        for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-60}" thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
         if [ "$SOAK_CPU_PROFILE" = eight-core ]; then
@@ -191,7 +191,7 @@ case "$1" in
                 equal_quantum=0
                 [ "$TEST_POWER_PROFILE" != equal-quantum ] || equal_quantum=1
                 [ "$XL_FOLLOW_KEEP" = 1 ] || exit 1
-                profile_args="small_cores=0 ddr=0 sched_equal_quantum=$equal_quantum power_trace=1 thermal_stop=60 pcie2_test=0 pcie2_bhi=0 pcie2_mhi=0"
+                profile_args="small_cores=0 ddr=0 sched_equal_quantum=$equal_quantum power_trace=1 pcie2_test=0 pcie2_bhi=0 pcie2_mhi=0"
                 case " $XL_CMDLINE " in
                     *" pcie2_test=1 "*|*" pcie2_bhi=2 "*|*" pcie2_mhi=2 "*) exit 1 ;;
                 esac
@@ -539,7 +539,7 @@ esac
             with self.subTest(profile=profile):
                 (self.root / "logs/last.log").unlink(missing_ok=True)
                 result = self.soak(SOAK_POWER_PROFILE=profile, TEST_POWER_PROFILE=profile,
-                                   SOAK_THERMAL_STOP_C="60", SOAK_POWER_TRACE="1")
+                                   SOAK_THERMAL_STOP_C="55", SOAK_POWER_TRACE="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_radio_profiles_disable_only_the_selected_radio(self):
@@ -675,7 +675,7 @@ esac
     def test_preflight_refuses_before_uploading(self):
         for overrides in (
             {"TEST_LEVEL": "39"}, {"TEST_PRODUCT": "umi"}, {"XL_ADB_SERIAL": "OTHER"},
-            {"TEST_TEMP": "400"}, {"SOAK_THERMAL_STOP_C": "86"},
+            {"TEST_TEMP": "400"}, {"SOAK_THERMAL_STOP_C": "61"},
             {"SOAK_UIM_READONLY": "all"}, {"SOAK_DSDS_PROBE": "all"},
             {"SOAK_DISABLE_AUTO_UNLOCK": "no"},
             {"TEST_FASTBOOT": "OTHER fastboot"}, {"SOAK_STEP": "00"}, {"SOAK_USB_HANDOFF": "all"}, {"TEST_PAYLOAD_EXIT": "1"}, {"SOAK_METAL_APPS": "all"},

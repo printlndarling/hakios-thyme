@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Daily-use regression audit and conservative RAM protection (2026-12-02)
+
+- Reopened interactive heat, tearing and touch latency acceptance.
+  Archived tests show scheduled returns, a sustained-rise return at
+  75.5 °C and a kernel data abort. The manual return after about 90
+  seconds and late USB-only host logs lack an exit cause.
+- Restored 60 °C chip cutoff and 55 °C sustained-rise floor. Removed
+  the test timer from the untimed RAM payload. The host thermal
+  regression and 45 soak tests passed, offline payload preparation
+  succeeded and the local kernel returned at QEMU XNU checkpoint 10.
+  [Run details](power-validation.md#interactive-desktop-regression-audit-2026-12-02).
+
 ## Display tearing fix, 5G NR bridge probe (`pcie2_nr=1`), and 8-core NFC verification (2026-12-02)
 
 ### Display row-hash tearing fix (`xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp`)

@@ -13,7 +13,7 @@ Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM
 |---|---|---|
 | Boot & SpringBoard | **PASS** | Detached daily RAM boot (`SCENE=daily`) to `launchd`, `backboardd`, SpringBoard, and Settings |
 | CPU & Runtime DVFS | **PASS** | 7 cores active; 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz) + thermal cap |
-| Display & Refresh | **PASS** | 1080 × 2340 OLED, hardware 90 Hz (`INTF_1` TE-synced, 0 missed scans), DCS brightness & lock blanking |
+| Display & Refresh | **PARTIAL** | Hardware 90 Hz TE and DCS brightness/blanking verified. Interactive tearing and stale frames need retesting. |
 | GPU (OpenGL) & DVFS | **PASS** | Adreno 650 Mesa/Freedreno HW rendering + GMU HFI runtime DVFS (305–587 MHz) |
 | Metal | **PARTIAL** | `hakios-metal` builds (`metal_apps=1` compositor fix); system `MTLDevice` stability pending |
 | Touch & Buttons | **PASS** | FTS521 multi-touch, gestures, power & volume keys |
@@ -33,6 +33,8 @@ Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM
 | Baidu Maps compatibility | **PARTIAL** | Roads and labels verified with [app-only Metal](devices/thyme/docs/ram-boot.md#app-only-metal) |
 | Sileo & TrollStore | **PASS** | Sileo (11 CN/rootless repos, no Canister nag), TrollStore (`ldid` ready), TrollApps (6 CN sources) |
 | Storage & Dual-Mode Boot | **PARTIAL** | RAM boot and archive restore verified on thyme. UFS installation has booted in QEMU and awaits device testing. |
+
+Daily-use acceptance remains open after manual reports of heat and display artifacts. The default RAM launcher omits test timers and keeps thermal, battery and watchdog protection. See the [exit and display audit](devices/thyme/docs/power-validation.md#interactive-desktop-regression-audit-2026-12-02).
 
 ## Supported Delivery Modes
 

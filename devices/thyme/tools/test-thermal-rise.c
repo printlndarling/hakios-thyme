@@ -17,12 +17,14 @@ test_sustained_rise(void)
     int16_t temperatures[THERMAL_ZONES];
     init_temperatures(temperatures);
 
-    temperatures[3] = 720;
+    temperatures[3] = 505;
     assert(thermal_rise_step(&guard, temperatures, 0) == -1);
-    temperatures[3] = 736;
+    temperatures[3] = 520;
     assert(thermal_rise_step(&guard, temperatures, 500) == -1);
-    temperatures[3] = 753;
-    assert(thermal_rise_step(&guard, temperatures, 1000) == 3);
+    temperatures[3] = 535;
+    assert(thermal_rise_step(&guard, temperatures, 1000) == -1);
+    temperatures[3] = 550;
+    assert(thermal_rise_step(&guard, temperatures, 1500) == 3);
 }
 
 static void

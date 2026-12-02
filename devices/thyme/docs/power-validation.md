@@ -7,6 +7,57 @@ early reboot. Android boot completed. This reading does not identify
 the sensor group, the casing temperature, or the amount of power
 consumed by the device.
 
+## Interactive desktop regression audit (2026-12-02)
+
+The manual return to Android after about 90 seconds of desktop use
+has no matching run identity or console in the retained evidence.
+Recent timed runs count from XNU startup, so desktop time is shorter.
+
+| Console under `logs/` | Timer | Observed cause |
+|---|---:|---|
+| `20261202-140038-run.log` | 1800 s | Timer expired during the historical eight-core soak at the 85 °C cutoff. No continuous manual workload was recorded. |
+| `20261202-183746-run.log` and `20261202-190212-run.log` | 150 s | Timer expired, the loader returned the log and the host requested Android reboot. |
+| `20261202-184924-run.log` | 150 s | Sustained-rise guard on `cpu-1-1` at 75.5 °C. Kernel `4e37d75cc8f5` ran fresh cellular root `bbc01ca87cd2`. The same kernel completed its timer with restored-state root `a009339c2f9b` at 19:02. Both the root and workload differ. |
+| `20261202-185533-run.log` | 150 s | CPU0 data abort in the WLAN-off PCIe2 scene. See `pcie2_bhi_try` in the history. |
+| `20261202-191150-run.log` | 60 s | Timer expired during the short NFC and TE run, followed by host-requested Android reboot. |
+| Late USB handoff, including `soak.1uSQyj1q` and `soak.wzOi5V9M` | 110–150 s | Android reappeared. The kernel exit and hardware reset reasons are unknown. |
+
+Timer and thermal paths can both use PSCI for cleanup and return.
+An explicit recovery marker or hardware reset reason is required
+to attribute an exit to a watchdog bite or PSCI reset.
+
+The development profile restores the 60 °C chip cutoff and 55 °C
+sustained-rise floor. Battery, watchdog and recovery protections stay
+enabled. The daily launcher and `xl` with `XL_SECS=0` omit the test timer.
+The default retains seven cores pending untimed CPU0 recovery validation.
+The local build returned at QEMU XNU checkpoint 10, which covers
+early boot and loader return on the virtual platform.
+
+### Display and input controls
+
+- The framebuffer reads IOSurface data on the CPU, scales and blends
+  into a shadow buffer, retains a copy of the bottom layer and copies
+  and cleans cache lines into the UEFI scanout buffer. A full
+  1080×2340 32-bit image is 10.1 MB. Each full-frame destination
+  reaches about 0.91 GB/s in writes at 90 Hz before reads and cleaning.
+- The TE check estimates the safe write window for an inherited scanout
+  address. After a timeout, `show()` can still write there when no
+  newer swap is queued. Correlate existing `tl:` input/present
+  timestamps, TE misses, copy duration and panel video. A memory
+  screenshot can miss optical tearing. Compare hashes with committed
+  panel data after skipped swaps, blanking and layer changes.
+- Linux MSM DPU tracks frame start and ping-pong completion. Test
+  two separately mapped scanout buffers and retain them through
+  completion. IOSurface import also requires compatible layout and
+  stride, DPU IOVA mapping, producer completion and cache handling.
+  App-only Metal leaves the window server renderer in place.
+  [Linux MSM DPU command-mode encoder](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c)
+  and [DMA buffer sharing and synchronization](https://docs.kernel.org/driver-api/dma-buf.html).
+- Match refresh rate, companion image, starting temperature and input
+  in each comparison. Record fresh app setup and restored-state startup
+  separately. Check 60 and 90 Hz independently. Measure electrical
+  input and thermal slope alongside CPU time and PSCI residency.
+
 ## Steady-state investigation
 
 The user-reported symptom is sustained warmth after the system becomes
@@ -2685,7 +2736,8 @@ hardware EPSS passive throttling (`95 °C`), emergency panic (`115 °C`),
 3. **Staged P0 Exit & Non-Blocking Remaining Optimizations**:
    - With full 8-core boot, dynamic EPSS/DDR/GMU DVFS, screen-on desktop, locked
      standby, and 30-minute sustained operation verified free of thermal runaways
-     or throttling, the active P0 thermal investigation closes as a staged pass.
+     or throttling, the timed workload passed under that profile. The interactive P0
+     remains open; see the regression audit above.
    - Non-blocking remaining floor optimizations (`+8.66 °C` locked vs `+2.8 °C`
      stock Android) recorded in `CHECKLIST.md` for unified follow-up: `SDX55M` MHI
      `M3` + PCIe2 L1ss, `dispcc` `MDSS_CORE_GDSC`/`MM0` gate, `gpu_cx_gdsc` off
