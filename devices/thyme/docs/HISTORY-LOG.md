@@ -1,5 +1,14 @@
 ## Chronological Verification Logs & Evidence
 
+## Display snapshot after a superseded swap (2026-12-03)
+
+- HDB reads the scanout buffer when the presenter still has
+  unsubmitted shadow rows. A host replay reproduced the earlier
+  mismatch and verified padded stride, ordinary captures and the
+  root permission check. The kernel compiled, reached the QEMU
+  checkpoint and passed the offline untimed payload check.
+  Physical screenshot and 60/90 Hz interaction still need validation.
+
 ## Calendar rendering stack and untimed staged option (2026-12-03)
 
 - Retained real-device stack frames resolved to SwiftUI

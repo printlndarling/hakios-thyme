@@ -689,7 +689,7 @@ hdbFramebuffer SYSCTL_HANDLER_ARGS
 		return EPERM;
 	}
 	IOMobileFramebuffer * fb = __atomic_load_n(&gPublishedFramebuffer, __ATOMIC_ACQUIRE);
-	if (fb == NULL || fb->fShadow == NULL) {
+	if (fb == NULL || fb->fShadow == NULL || fb->fBase == NULL) {
 		return ENXIO;
 	}
 	const uint32_t width = fb->fPanelWidth, height = fb->fPanelHeight;
@@ -698,6 +698,9 @@ hdbFramebuffer SYSCTL_HANDLER_ARGS
 		return EOVERFLOW;
 	}
 	const uint32_t stride = width * 4;
+	if (fb->fRowBytes < stride) {
+		return EOVERFLOW;
+	}
 	const size_t pixels = (size_t)stride * height;
 	const struct {
 		char magic[4];
@@ -713,7 +716,15 @@ hdbFramebuffer SYSCTL_HANDLER_ARGS
 	IOLockLock(fb->fLock);
 	const bool ready = fb->fGraphics && fb->fSwapsShown != 0;
 	if (ready) {
-		memcpy(snapshot, fb->fShadow, pixels);
+		if (fb->fPendingCopyEnd == 0) {
+			memcpy(snapshot, fb->fShadow, pixels);
+		} else {
+			/* A superseded swap may be composed but still absent from scanout. */
+			for (uint32_t y = 0; y < height; y++) {
+				memcpy(snapshot + (size_t)y * stride,
+				    fb->fBase + (size_t)y * fb->fRowBytes, stride);
+			}
+		}
 	}
 	IOLockUnlock(fb->fLock);
 	/* Never hold the presenter lock across copyout to user memory. */

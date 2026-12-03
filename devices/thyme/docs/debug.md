@@ -749,10 +749,13 @@ python3 devices/thyme/tools/usbmux-winusb.py -- \
   python3 tools/hdb.py --usb screenshot screen.png
 ```
 
-The command also supports `--host PHONE_LAN_IP`. The kernel returns a
-copy of a completed composited frame only to root with
-`hdb_screen=1`. The host validates the image data and saves an RGB PNG.
-The kernel releases the display lock before copying data to user space.
+The command also supports `--host PHONE_LAN_IP`. The kernel returns
+image data only to root with `hdb_screen=1`. When a superseded swap
+has left unsubmitted rows in the compositor shadow, the capture
+reads the scanout buffer and removes the row padding. Otherwise it
+uses the synchronized shadow. The host validates the image data
+and saves an RGB PNG. The kernel releases the display lock before
+copying data to user space.
 The transfer uses the existing authenticated SSH connection.
 Physical thyme captures showed two different SpringBoard pages at
 1080×2340 with EFI USB already handed off.
