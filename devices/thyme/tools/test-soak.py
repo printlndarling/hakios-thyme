@@ -717,6 +717,37 @@ esac
                          "thermal_rise_stop=1", "wdt=1"} <= set(tokens))
         self.assertFalse(any(arg.startswith(("loader_return_after=", "cpu0_reset_after=")) for arg in tokens))
 
+    def test_daily_staged_thermal_keeps_untimed_guards(self):
+        (self.root / "xnu-usb.img").write_bytes(boot_image(b"MZ" + LOG_POLICY + b"cpu0_ram=1\0"))
+        for name in ("root.apfs", "system.apfs", "hakios-kernel"):
+            (self.root / name).write_bytes(b"XNULIVE3")
+        build = self.root / "xnuloader"
+        build.mkdir()
+        (build / "mkpayload.py").write_text(
+            "from pathlib import Path\nimport sys\n"
+            "Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(b'payload')\n"
+            "Path('boot-cmdline').write_text(sys.argv[sys.argv.index('--cmdline') + 1])\n"
+        )
+        args = [sys.executable, str(self.root / "devices/thyme/ram-boot.py"),
+                "--check", "--bundle-dir", str(self.root), "--staged-thermal"]
+        result = subprocess.run(args, cwd=self.root, text=True, capture_output=True)
+        self.assertIn("Rebuild hakios-kernel with staged thermal protection", result.stderr)
+        self.assertFalse((self.root / "boot-cmdline").exists())
+
+        (self.root / "hakios-kernel").write_bytes(b"XNULIVE3\0thermal: staged chip limit:")
+        result = subprocess.run(args, cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tokens = (self.root / "boot-cmdline").read_text().split()
+        self.assertEqual([arg for arg in tokens if arg.startswith("thermal_rise_stop=")], ["thermal_rise_stop=2"])
+        self.assertTrue({"cpus=8", "cpu0_ram=1", "apss_wdt_boot=1", "thermal_stop=60",
+                         "thermal_battery_stop=40", "wdt=1"} <= set(tokens))
+        self.assertFalse(any(arg.startswith(("loader_return_after=", "cpu0_reset_after=")) for arg in tokens))
+
+        config = self.root / "devices/thyme/ram.args"
+        config.write_text(config.read_text().strip() + " thermal_battery_stop=0\n")
+        result = subprocess.run(args, cwd=self.root, text=True, capture_output=True)
+        self.assertIn("Staged thermal protection requires thermal_battery_stop=40", result.stderr)
+
     def test_loader_policy_checked_before_usb(self):
         for contents in (boot_image(b"MZlegacy"), boot_image(b"MZlegacy", LOG_POLICY), b"ANDROID!"):
             with self.subTest(bytes=len(contents)):

@@ -1105,6 +1105,40 @@ earlier concurrent startup burst still has multiple contributors.
 Evidence is `logs/soak.na4cETe2/kernel.log`, SHA-256
 `36134aa4f50d5421e929f733bf298d50ff241f57d2550fce378cbe9cb849e630`.
 
+### Hardware stack sample during Calendar rendering
+
+A separate protected eight-core run used the same kernel and
+generation 2 data archive, adding a single targeted
+`spindump` 20 seconds after the CPU profiler started. The battery
+was 26.2 °C in Android before boot. The last recorded nominal
+minute reading was 38.9 °C. The 180 s timer completed and Android
+returned normally. See `logs/soak.y8TcbZuU/kernel.log`, SHA-256
+`05b5a1bdf7463c16678d8570e062f8363538e0802a94bcaf40dc7222da628829`.
+
+The loader lost the beginning of the report when it trimmed the
+middle of the console. Its retained call tree and binary images
+identify SwiftUI, AttributeGraph and the CalendarWidget private
+framework. The SwiftUI, Foundation, CoreFoundation and
+AttributeGraph image UUIDs and base addresses agreed on the
+shared-cache slide `0x47b9c000`. Symbol lookup resolved repeated
+frames to `AG::Graph::update_attribute`,
+`AG::Graph::UpdateStack::update`, Foundation's
+`__PlistEncoder.box` and keyed encoding. Running leaves include
+Swift and malloc's `tiny_free_list_add_ptr` and `szone_free`.
+This is consistent with rendering and serialization of widget
+content, with allocation churn accounting for the memory advice
+seen earlier. A partial one-second report cannot determine the
+total cost of every widget or whether all timelines were rebuilt.
+
+The same local generation 2 archive contains 121
+`.chrono-timeline` files. Their stored modification times are
+from November 30. That establishes what the archive included.
+It does not establish which timeline entries were accepted at
+this boot or when the extension stopped. The earlier longer
+profile observed the extension finish producing placeholders
+and system load fall.
+[Longer profile](#normal-dvfs-steady-state-validation-with-full-user-data-and-widget-archive).
+
 ### Remove synthetic work from a startup comparison
 
 Process 1 normally walks the companion and devfs, creates and

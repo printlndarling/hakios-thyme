@@ -1,5 +1,17 @@
 ## Chronological Verification Logs & Evidence
 
+## Calendar rendering stack and untimed staged option (2026-12-03)
+
+- Retained real-device stack frames resolved to SwiftUI
+  AttributeGraph evaluation, Foundation plist encoding and
+  allocator work. The 180 s timed capture returned to Android.
+  [Evidence](power-validation.md#hardware-stack-sample-during-calendar-rendering).
+- The RAM launcher now accepts `--staged-thermal` as an opt-in
+  for manual boot without a test timer. A local bundle with the
+  graphics tail fix passed offline checks. The combined
+  untimed profile still needs interactive hardware validation.
+  [Launcher](ram-boot.md#optional-staged-startup-cooling).
+
 ## Calendar user and VM time split on hardware (2026-12-03)
 
 - A staged eight-core run completed the 180 s timer and returned

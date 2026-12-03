@@ -16,6 +16,24 @@ the seven-core watcher or the explicit `SOAK_CPU_PROFILE=eight-core`
 profile. Rebuild both the kernel and the USB boot image before using
 the new daily profile.
 
+## Optional staged startup cooling
+
+For a guarded manual test without a time limit, use
+`--staged-thermal` with a matched eight-core kernel and loader.
+Pair it with `--check` to assemble the payload offline first.
+
+```sh
+python3 devices/thyme/ram-boot.py --bundle-dir PATH --staged-thermal --check
+```
+
+This selects the staged response used in the timed startup tests.
+The launcher checks the normal battery protection and watchdog
+arguments before enabling it. The strict policy remains the
+default. Staged startup has been observed in timed hardware
+runs. Untimed watchdog behavior and interactive use still need
+verification together on the phone.
+[Timed evidence](power-validation.md#calendar-memory-advice-versus-task-cpu).
+
 ## Where the images go
 
 The launcher uses `thyme-bundle/` beside the README when it exists. Use

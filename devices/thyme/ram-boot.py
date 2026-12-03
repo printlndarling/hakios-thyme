@@ -250,10 +250,22 @@ def check_app_metal(root_image):
         raise ValueError("App Metal needs a thyme root image built with the current METAL_PLUGIN=ca")
 
 
-def build_payload(files, payload, metal_apps=False):
-    if b"XNULIVE3" not in files["hakios-kernel"].read_bytes():
+def build_payload(files, payload, metal_apps=False, staged_thermal=False):
+    kernel = files["hakios-kernel"].read_bytes()
+    if b"XNULIVE3" not in kernel:
         raise ValueError("Rebuild hakios-kernel for untimed eight-core RAM boot")
     base_args = (ROOT / "devices/thyme/ram.args").read_text().split()
+    if staged_thermal:
+        if b"thermal: staged chip limit:" not in kernel:
+            raise ValueError("Rebuild hakios-kernel with staged thermal protection")
+        required = {
+            "cpufreq": "1", "thermal": "1", "thermal_stop": "60", "thermal_battery_stop": "40",
+            "thermal_rise_stop": "1", "battery": "1", "wdt": "1",
+        }
+        for key, value in required.items():
+            if [arg for arg in base_args if arg.startswith(f"{key}=")] != [f"{key}={value}"]:
+                raise ValueError(f"Staged thermal protection requires {key}={value} in ram.args")
+        base_args[base_args.index("thermal_rise_stop=1")] = "thermal_rise_stop=2"
     args = " ".join(arg for arg in base_args if not arg.startswith(("bootcpu=", "cpus=")))
     cmdline = (f"epoch={int(time.time())} sb_delay=8 debug=0x8 rd=md0 "
                f"{args} bootcpu=0 cpus=8 small_cores_after=0 cpu0_ram=1 apss_wdt_boot=1 "
@@ -318,6 +330,7 @@ def main():
     mode.add_argument("--check-eight-core-loader", type=Path, help="verify support for eight-core RAM recovery")
     mode.add_argument("--check-metal-apps", type=Path, help="validate a root image supports the app-only Metal profile")
     parser.add_argument("--metal-apps", action="store_true", help="enable application Metal while keeping the regular compositor")
+    parser.add_argument("--staged-thermal", action="store_true", help="use staged startup cooling before a thermal return")
     args = parser.parse_args()
     url = args.bundle_url
     if url is None and args.bundle_dir is None:
@@ -341,7 +354,7 @@ def main():
         check_loader(files["xnu-usb.img"], untimed_cpu0=True)
         with tempfile.TemporaryDirectory() as folder:
             payload = Path(folder) / "run-payload.bin"
-            build_payload(files, payload, metal_apps=args.metal_apps)
+            build_payload(files, payload, metal_apps=args.metal_apps, staged_thermal=args.staged_thermal)
             if not args.check:
                 ram_boot(*platform_tools(), files, payload)
     except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, zlib.error, KeyboardInterrupt) as error:
