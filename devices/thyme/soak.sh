@@ -16,6 +16,15 @@ SOAK_SECS=${SOAK_SECS:-1800}
 SOAK_STEP=${SOAK_STEP:-300}
 ARGS=$(tr -d '\n' < devices/thyme/ram.args)
 
+lockscreen_replay=${SOAK_LOCKSCREEN_REPLAY:-0}
+case "$lockscreen_replay" in
+0) ;;
+1) SOAK_TOUCH_TRACE=0
+   SOAK_HDB_SCREEN=1
+   SOAK_DISABLE_AUTO_UNLOCK=1 ;;
+*) echo "soak: SOAK_LOCKSCREEN_REPLAY must be 0 or 1" >&2; exit 1 ;;
+esac
+
 case "${SOAK_FB_HZ:-}" in
 "") ;;
 60|90) ARGS=$(sed -E "s/\bfb_hz=[0-9]+\b/fb_hz=$SOAK_FB_HZ/" <<<"$ARGS") ;;
@@ -321,3 +330,6 @@ if ! grep -axq -- '--- loader_return_after expired ---' "$evidence/kernel.log" |
 	exit 1
 fi
 echo "soak: timed return verified for ${SOAK_SECS}s; evidence $evidence"
+if [ "$lockscreen_replay" = 1 ]; then
+	python3 devices/thyme/tools/check-lockscreen.py "$evidence/kernel.log"
+fi

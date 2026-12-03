@@ -3,6 +3,7 @@
  *
  * usage: rwtouch STEP...
  *   wait SECONDS                 pause
+ *   wait-lit                     wait up to 5 s for the thyme backlight factor
  *   tap X Y                      a short touch
  *   swipe X0 Y0 X1 Y1 [MS]       drag from one point to the other in MS milliseconds (default 300)
  *   drag X0 Y0 X1 Y1 MS HOLD [GRAB]
@@ -156,6 +157,32 @@ zigzag(double x, double y0, double y1, int ms, int times, int step_ms)
 	post(HAKIOS_TOUCH_UP, x, y0);
 }
 
+/* Lock-screen tests must begin inside the finite wake interval. */
+static int
+wait_lit(void)
+{
+	for (unsigned check = 0; check < 50; check++) {
+		int factor;
+		size_t size = sizeof(factor);
+
+		if (sysctlbyname("kern.hakios.backlight_factor", &factor, &size, NULL, 0) != 0) {
+			perror("rwtouch: wait-lit");
+			return 1;
+		}
+		if (size != sizeof(factor)) {
+			fprintf(stderr, "rwtouch: wait-lit returned an invalid backlight factor\n");
+			return 1;
+		}
+		if (factor > 0) {
+			printf("rwtouch: backlight active (factor %d)\n", factor);
+			return 0;
+		}
+		usleep(100000);
+	}
+	fprintf(stderr, "rwtouch: backlight stayed off for 5 seconds\n");
+	return 1;
+}
+
 /* Sample the scanout without writing the user's screen pixels to the log. */
 static int
 frame(const char *label)
@@ -239,6 +266,10 @@ main(int argc, char **argv)
 		if (strcmp(step, "wait") == 0 && left >= 1) {
 			usleep((useconds_t)(atof(argv[i + 1]) * 1e6));
 			i += 1;
+		} else if (strcmp(step, "wait-lit") == 0) {
+			if (wait_lit() != 0) {
+				return 1;
+			}
 		} else if (strcmp(step, "tap") == 0 && left >= 2) {
 			double x = atof(argv[i + 1]), y = atof(argv[i + 2]);
 

@@ -1,5 +1,31 @@
 ## Chronological Verification Logs & Evidence
 
+## Fit the unlock replay inside the on-device wake interval (2026-12-03)
+
+- The low-trace eight-core 90 Hz trial used kernel `365b401c5d07`
+  and companion `04cd6e4bb7d8` (`logs/soak.tUjnKRsu`,
+  SHA-256
+  `642a1af0bad0e6db4176187ba81d015c377c5de2fcbc1c8dd87445f2ebd1bfb0`).
+  Hardware executed the new bottom-layer clear path. SpringBoard
+  completed the boot UI, then the 180 s timer returned the phone
+  to Android. Mesa submit errors and the window server crash again
+  occurred after the timer and Adreno shutdown.
+- All four frames survived. The first tap brought the digitizer to
+  mode `0x101`. The screen was off again about 6.5 s later, before
+  the scripted bottom-edge swipe, which woke it a second time.
+  The two initial fingerprints matched, and the subsequent snapshots
+  changed with wake. The log contains no unlock acknowledgement.
+- The chip briefly reached 61.9 °C at startup, had a nominal 39.3 °C
+  minute sample, then reached 60 °C again after the screen became
+  active. The trace is enough to time the return and wake sequence.
+  Interactive heat, touch latency and optical tearing stay open.
+- The revised replay waits on the actual backlight factor, samples
+  twice one second apart and stops if the wake times out. A host
+  fixture checked immediate wake, delayed wake, timeout and invalid
+  and unavailable sysctls. The local manual image also contains the
+  current HDB client authorization restricted to the same pinned LAN peer.
+  [Replay instructions](debug.md#compare-lock-screen-input-with-scanout).
+
 ## Send bottom-layer clears through framebuffer presentation (2026-12-03)
 
 - Removing layer 0 with its set bit used to clear scanout

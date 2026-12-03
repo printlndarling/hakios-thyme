@@ -6,10 +6,12 @@ For a timed RAM trial, add `userland/rc.jobs.lockscreen` to a local
 diagnostic companion and launch it from the interactive `rc.jobs` job.
 Keep the existing jobs when adding the probe. Build the companion with
 the current `rwtouch` and use the normal thermal and watchdog protections.
-Set `SOAK_HDB_SCREEN=1`, `SOAK_DISABLE_AUTO_UNLOCK=1` and
-`SOAK_TOUCH_TRACE=0`. This keeps the probe messages in the console
-without recording every frame and run-loop turn. Use a trial of at
-least 180 seconds so the probe can finish after launchd starts.
+Set `SOAK_LOCKSCREEN_REPLAY=1` when invoking the timed soak. It
+enables debug framebuffer snapshots, turns off automatic unlock
+and turns off per-frame tracing. On return, the runner verifies
+wake, the swipe dispatch, cover-sheet dismissal and changed
+framebuffer samples in that order. Use a trial of at least 180
+seconds so the probe can finish after launchd starts.
 For a separate EAGL pixel investigation, `glaudit=N` enables
 surface sampling every N frames.
 When repacking from a private host workspace, keep the outer workspace
@@ -17,11 +19,11 @@ and image private and preserve mode `0755` on the guest volume root.
 The boot tools reject a root without traversal permission for service
 accounts. This check leaves the permissions of credential files intact.
 
-The probe waits 90 seconds after its job starts, taps once to
-wake the display if it is asleep, and gives the digitizer seven
-seconds to enter its normal input mode. It samples the framebuffer
-twice with no further input, replays one bottom-edge swipe, then
-replays a horizontal swipe. `rwtouch: frame` logs dimensions and a
+The probe waits 90 seconds after its job starts and taps once to
+wake the display if it is asleep. It waits up to five seconds for
+the kernel to report a positive backlight factor. It then samples
+the framebuffer twice, one second apart with no intervening input,
+replays one bottom-edge swipe and then a horizontal swipe. `rwtouch: frame` logs dimensions and a
 sampled pixel hash. It leaves screen pixels out of the log and reports
 when the root-only framebuffer sysctl has no frame available. Compare the
 two untouched samples with the post-gesture samples. A changed hash alone

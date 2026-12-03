@@ -42,6 +42,9 @@ class SoakTest(unittest.TestCase):
         thyme.mkdir(parents=True)
         for name in ("soak.sh", "ram-boot.py", "ram.args"):
             shutil.copy2(ROOT / "devices" / "thyme" / name, thyme)
+        verifier = thyme / "tools" / "check-lockscreen.py"
+        verifier.parent.mkdir()
+        shutil.copy2(ROOT / "devices/thyme/tools/check-lockscreen.py", verifier)
         (self.root / "image").write_bytes(b"mock-image")
         (self.root / "boot.img").write_bytes(boot_image(b"MZ" + LOG_POLICY))
         self.env = dict(
@@ -57,7 +60,7 @@ class SoakTest(unittest.TestCase):
             SOAK_THERMAL_RISE="strict", TEST_THERMAL_RISE="1",
             SOAK_TURNSTILE_BATCH="0", TEST_TURNSTILE_BATCH="0",
             SOAK_ADSP_DELAY_S="0", TEST_ADSP_DELAY_S="0",
-            SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0",
+            SOAK_DISABLE_AUTO_UNLOCK="0", TEST_DISABLE_AUTO_UNLOCK="0", SOAK_LOCKSCREEN_REPLAY="0",
         )
         self.env.pop("XL_FOLLOW", None)
         self.env.pop("XL_FOLLOW_KEEP", None)
@@ -616,6 +619,34 @@ esac
     def test_disable_springboard_auto_unlock(self):
         result = self.soak(SOAK_DISABLE_AUTO_UNLOCK="1", TEST_DISABLE_AUTO_UNLOCK="1")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_lock_screen_replay_requires_ordered_evidence_before_return(self):
+        replay = "\n".join((
+            "rwtouch: backlight active (factor 1000)",
+            "console prefix rwtouch: frame lock-before 1080x2340 hash=f2ee13ff",
+            "rwtouch: frame lock-control 1080x2340 hash=f2ee13ff",
+            "hakios: input: a swipe up from the bottom edge: the unlock asked for",
+            "hakios: unlock: the cover sheet was dismissed directly",
+            "rwtouch: frame after-unlock 1080x2340 hash=7354a00c",
+            "rwtouch: frame after-page 1080x2340 hash=248764d3",
+        ))
+        crashed = "launchd: (com.apple.backboardd [24]) exited due to SIGSEGV"
+        for log, error in (
+            (replay + "\n" + TIMER + "\n" + crashed, None),
+            (TIMER + "\n" + replay, "missing replay evidence for backlight"),
+            (replay.replace("was dismissed", "was unavailable") + "\n" + TIMER, "cover sheet dismissal"),
+            (replay.replace("248764d3", "7354a00c") + "\n" + TIMER, "sampled scanout unchanged"),
+            (crashed + "\n" + replay + "\n" + TIMER, "backboardd crashed during the replay"),
+        ):
+            with self.subTest(error=error):
+                result = self.soak(SOAK_LOCKSCREEN_REPLAY="1", TEST_TOUCH_TRACE="0",
+                                   TEST_HDB_SCREEN="1", TEST_DISABLE_AUTO_UNLOCK="1", TEST_LOG=log)
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("cover-sheet dismissal and changed scanout verified", result.stdout)
 
     def test_var_store_is_opt_in(self):
         result = self.soak(SOAK_VAR_STORE="1", TEST_VAR_STORE="1")
