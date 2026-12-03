@@ -263,7 +263,7 @@ def check_app_metal(root_image):
         raise ValueError("App Metal needs a thyme root image built with the current METAL_PLUGIN=ca")
 
 
-def build_payload(files, payload, metal_apps=False, staged_thermal=False):
+def build_payload(files, payload, metal_apps=False, staged_thermal=False, manual_unlock=False):
     check_companion_root(files["root.apfs"])
     kernel = files["hakios-kernel"].read_bytes()
     if b"XNULIVE3" not in kernel:
@@ -287,6 +287,8 @@ def build_payload(files, payload, metal_apps=False, staged_thermal=False):
     if metal_apps:
         check_app_metal(files["root.apfs"])
         cmdline += " metal=1 metal_apps=2"
+    if manual_unlock:
+        cmdline += " autounlock=0"
     mac_file = ROOT / "fw-wifi" / "mac"
     if mac_file.is_file():
         mac = mac_file.read_text().strip()
@@ -346,6 +348,7 @@ def main():
     mode.add_argument("--check-metal-apps", type=Path, help="validate a root image supports the app-only Metal profile")
     parser.add_argument("--metal-apps", action="store_true", help="enable application Metal while keeping the regular compositor")
     parser.add_argument("--staged-thermal", action="store_true", help="use staged startup cooling before a thermal return")
+    parser.add_argument("--manual-unlock", action="store_true", help="keep the lock screen up for a manual swipe")
     args = parser.parse_args()
     url = args.bundle_url
     if url is None and args.bundle_dir is None:
@@ -372,7 +375,8 @@ def main():
         check_loader(files["xnu-usb.img"], untimed_cpu0=True)
         with tempfile.TemporaryDirectory() as folder:
             payload = Path(folder) / "run-payload.bin"
-            build_payload(files, payload, metal_apps=args.metal_apps, staged_thermal=args.staged_thermal)
+            build_payload(files, payload, metal_apps=args.metal_apps, staged_thermal=args.staged_thermal,
+                          manual_unlock=args.manual_unlock)
             if not args.check:
                 ram_boot(*platform_tools(), files, payload)
     except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, zlib.error, KeyboardInterrupt) as error:

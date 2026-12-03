@@ -6,8 +6,12 @@ For a timed RAM trial, add `userland/rc.jobs.lockscreen` to a local
 diagnostic companion and launch it from the interactive `rc.jobs` job.
 Keep the existing jobs when adding the probe. Build the companion with
 the current `rwtouch` and use the normal thermal and watchdog protections.
-Set `SOAK_HDB_SCREEN=1` and `SOAK_DISABLE_AUTO_UNLOCK=1`. Use a trial of
-at least 180 seconds so the probe can finish after launchd starts.
+Set `SOAK_HDB_SCREEN=1`, `SOAK_DISABLE_AUTO_UNLOCK=1` and
+`SOAK_TOUCH_TRACE=0`. This keeps the probe messages in the console
+without recording every frame and run-loop turn. Use a trial of at
+least 180 seconds so the probe can finish after launchd starts.
+For a separate EAGL pixel investigation, `glaudit=N` enables
+surface sampling every N frames.
 When repacking from a private host workspace, keep the outer workspace
 and image private and preserve mode `0755` on the guest volume root.
 The boot tools reject a root without traversal permission for service

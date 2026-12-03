@@ -1212,10 +1212,10 @@ frame_begin(struct eagl *e)
 /*
  * An audit of the surfaces a frame drew with: a surface that adds up to nothing while its
  * texture is drawn with is what a black box is made of, and a texture drawn with that was
- * never filled is the other way to one. Every audit_every frames (boot-arg glaudit=N, 0:
- * never), and only a surface all zero is said, with enough to know which.
+ * never filled is the other way to one. Enable the diagnostic with the boot argument
+ * glaudit=N to sample every N frames. A zero interval leaves the audit off.
  */
-static unsigned audit_every = 60;
+static unsigned audit_every;
 static unsigned zero_screen;            /* audits in a row in which the display's surface was all zero */
 static unsigned black_screen;           /* ... and in which it was opaque black (rgb 0, alpha not) */
 static void

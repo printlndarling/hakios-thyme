@@ -97,7 +97,7 @@ SYSTEM=1 SCENE=daily devices/thyme/build-root.sh
 devices/thyme/build-loader.sh
 ```
 
-可加 `--check` 在连接手机前检查输入和载荷大小。构建输出位置、清单及异常恢复步骤见 [跨平台启动说明](devices/thyme/docs/ram-boot.md)。
+可加 `--check` 在连接手机前检查输入和载荷大小。测试手动解锁时加 `--manual-unlock`，开机后由用户上滑进入桌面。构建输出位置、清单及异常恢复步骤见 [跨平台启动说明](devices/thyme/docs/ram-boot.md)。
 
 ## 后续重点
 

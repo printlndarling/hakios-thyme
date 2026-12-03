@@ -1,5 +1,31 @@
 ## Chronological Verification Logs & Evidence
 
+## Corrected companion boots the hardware compositor (2026-12-03)
+
+- Ran the mode-`0755` companion for 180 seconds on eight cores at
+  the 90 Hz setting (`logs/soak.pnrHCD2S`, kernel `57dcc183af51`,
+  companion `4410bf501d66`, battery 27.7 °C before boot). At matched
+  APFS UUID the control image differs from the corrected image only
+  in the volume root mode and the checksum for that block.
+- The trace retained 3,667 scanout completions from the active
+  compositor, with median blit time 1.88 ms and p90 2.63 ms. It lost
+  the middle of the run to per-frame output. No frame fingerprints
+  or swipe acknowledgements survived in this capture. In QEMU
+  the untimed companion's virtual power key took the digitizer
+  from wake to on, then a tablet swipe dismissed the lock screen.
+- The recorded hotspot reached 38.5 °C at an intermediate minute
+  sample, then repeatedly reached 60.0 °C under rendering and
+  triggered staged cooling. The timed return completed and Android
+  booted. Mesa submit errors and backboardd's SIGSEGV began after
+  the timer expired and Adreno shutdown started. The timed log
+  SHA-256 is
+  `c82f5c58f760d24b1c995e959cf38ba119c89dbc45856ec0397596f4fe09cc2d`.
+- The daily launcher offers `--manual-unlock` for untimed manual
+  testing. The EAGL IOSurface audit is now opt-in through
+  `glaudit=N`. Use `SOAK_TOUCH_TRACE=0` for the next guarded
+  lock-screen replay so the probe's markers survive in the console.
+  [Manual launch option](ram-boot.md#manual-lock-screen-check).
+
 ## Restore the lock-screen touch bridge in rebuilt RAM images (2026-12-03)
 
 - A guarded eight-core hardware trial (`logs/soak.R739Uy5h`, kernel

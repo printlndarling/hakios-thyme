@@ -34,6 +34,18 @@ runs. Untimed watchdog behavior and interactive use still need
 verification together on the phone.
 [Timed evidence](power-validation.md#calendar-memory-advice-versus-task-cpu).
 
+## Manual lock-screen check
+
+Add `--manual-unlock` to keep the lock screen visible until a swipe
+from the bottom edge. If the display is asleep, wake it with the side
+button before swiping. Use a regular daily companion without scripted
+gestures. The untimed launcher's recovery and battery guards apply
+with either thermal policy.
+
+```sh
+python3 devices/thyme/ram-boot.py --bundle-dir PATH --staged-thermal --manual-unlock --check
+```
+
 ## Where the images go
 
 The launcher uses `thyme-bundle/` beside the README when it exists. Use

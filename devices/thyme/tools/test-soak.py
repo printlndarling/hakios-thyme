@@ -720,6 +720,7 @@ esac
         tokens = (self.root / "boot-cmdline").read_text().split()
         self.assertEqual([arg for arg in tokens if arg.startswith("cpus=")], ["cpus=8"])
         self.assertEqual([arg for arg in tokens if arg.startswith("bootcpu=")], ["bootcpu=0"])
+        self.assertNotIn("autounlock=0", tokens)
         self.assertTrue({"cpu0_ram=1", "apss_wdt_boot=1", "ufs_native=1",
                          "thermal_stop=60", "thermal_battery_stop=40",
                          "thermal_rise_stop=1", "wdt=1"} <= set(tokens))
@@ -737,7 +738,7 @@ esac
             "Path('boot-cmdline').write_text(sys.argv[sys.argv.index('--cmdline') + 1])\n"
         )
         args = [sys.executable, str(self.root / "devices/thyme/ram-boot.py"),
-                "--check", "--bundle-dir", str(self.root), "--staged-thermal"]
+                "--check", "--bundle-dir", str(self.root), "--staged-thermal", "--manual-unlock"]
         result = subprocess.run(args, cwd=self.root, text=True, capture_output=True)
         self.assertIn("Rebuild hakios-kernel with staged thermal protection", result.stderr)
         self.assertFalse((self.root / "boot-cmdline").exists())
@@ -747,6 +748,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         tokens = (self.root / "boot-cmdline").read_text().split()
         self.assertEqual([arg for arg in tokens if arg.startswith("thermal_rise_stop=")], ["thermal_rise_stop=2"])
+        self.assertEqual([arg for arg in tokens if arg.startswith("autounlock=")], ["autounlock=0"])
         self.assertTrue({"cpus=8", "cpu0_ram=1", "apss_wdt_boot=1", "thermal_stop=60",
                          "thermal_battery_stop=40", "wdt=1"} <= set(tokens))
         self.assertFalse(any(arg.startswith(("loader_return_after=", "cpu0_reset_after=")) for arg in tokens))
