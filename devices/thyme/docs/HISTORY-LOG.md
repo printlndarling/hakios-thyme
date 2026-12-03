@@ -1,5 +1,28 @@
 ## Chronological Verification Logs & Evidence
 
+## Send bottom-layer clears through framebuffer presentation (2026-12-03)
+
+- Removing layer 0 with its set bit used to clear scanout
+  immediately, including when an allocated shadow and TE sync
+  were active. A transition could expose that black frame before
+  the remaining layers were composited.
+- The clear now updates the shadow and backing buffers and marks the
+  full frame for the regular copy, including dirty rows outside the
+  remaining layers. The direct framebuffer fallback still clears
+  its stride-padded visible rows. A host replay reproduced the early
+  write and verified both paths, including cache clean on the direct
+  path and no cache clean before committing a staged clear.
+- In the earlier hardware log the panel measured 89.169 Hz. The
+  estimated DMA-idle window after calibration was about 2.73 ms.
+  The longest copy in the last eight summaries was 2.695 ms.
+  This is a narrow margin next to the observed TE misses.
+- The quiet QEMU replay showed the first swipe waking an asleep
+  digitizer. A subsequent tablet swipe reached the unlock handler.
+  With wake separated from the unlock swipe, QEMU logged cover-sheet
+  dismissal and all four frame snapshots with the new kernel.
+  The manual bundle passed the offline APFS and payload checks.
+  [Display measurements](power-validation.md#command-mode-copy-budget-at-90-hz).
+
 ## Corrected companion boots the hardware compositor (2026-12-03)
 
 - Ran the mode-`0755` companion for 180 seconds on eight cores at
@@ -7,10 +30,12 @@
   companion `4410bf501d66`, battery 27.7 °C before boot). At matched
   APFS UUID the control image differs from the corrected image only
   in the volume root mode and the checksum for that block.
-- The trace retained 3,667 scanout completions from the active
-  compositor, with median blit time 1.88 ms and p90 2.63 ms. It lost
-  the middle of the run to per-frame output. No frame fingerprints
-  or swipe acknowledgements survived in this capture. In QEMU
+- The trace retained 3,667 framebuffer swap records. The last
+  eight five-second summaries counted 3,484 processed swaps and
+  1,091 framebuffer copies. Of 1,214 attempts to find an idle
+  window, 123 were superseded. The framebuffer counters measure
+  memory updates. No frame fingerprints or swipe acknowledgements
+  survived the per-frame logging in this capture. In QEMU
   the untimed companion's virtual power key took the digitizer
   from wake to on, then a tablet swipe dismissed the lock screen.
 - The recorded hotspot reached 38.5 °C at an intermediate minute

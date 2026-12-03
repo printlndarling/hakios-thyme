@@ -2431,18 +2431,26 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 					fbLine("fbshow: swap %u: the bottom layer is taken away with it set: the screen is made black\n",
 					    swapWord(swap, SWAP_ID));
 				}
-				for (uint32_t y = 0; y < fPanelHeight; y++) {
-					bzero(fBase + (size_t) y * fRowBytes, (size_t) fPanelWidth * 4);
-					if (fShadow != NULL) {
-						bzero(fShadow + (size_t) y * fPanelWidth, (size_t) fPanelWidth * 4);
+				const size_t rowBytes = (size_t) fPanelWidth * sizeof(uint32_t);
+				if (fShadow != NULL) {
+					/* Present the background and any remaining layers in one TE-synchronized copy. */
+					bzero(fShadow, rowBytes * fPanelHeight);
+					blit0 = 0;
+					blit1 = (int32_t) fPanelHeight;
+					if (fRowHashSingle) {
+						memset(fRowDirty, 1, fPanelHeight);
 					}
-					if (fBacking != NULL) {
-						bzero(fBacking + (size_t) y * fPanelWidth, (size_t) fPanelWidth * 4);
+				} else {
+					for (uint32_t y = 0; y < fPanelHeight; y++) {
+						bzero(fBase + (size_t) y * fRowBytes, rowBytes);
+					}
+					if (gClean) {
+						panelToMemory(fBase, fRowBytes, 0, 0, (int32_t) fPanelWidth, (int32_t) fPanelHeight,
+						    fPanelWidth, fPanelHeight);
 					}
 				}
-				if (gClean) {
-					panelToMemory(fBase, fRowBytes, 0, 0, (int32_t) fPanelWidth, (int32_t) fPanelHeight,
-					    fPanelWidth, fPanelHeight);
+				if (fBacking != NULL) {
+					bzero(fBacking, rowBytes * fPanelHeight);
 				}
 			}
 			continue;

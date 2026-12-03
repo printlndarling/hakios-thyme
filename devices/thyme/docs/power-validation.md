@@ -910,6 +910,26 @@ profiles. Interactive load, full graphics behavior and sustained
 desktop thermals still require measurements with the corrected image.
 [Run sequence](HISTORY-LOG.md#restore-the-lock-screen-touch-bridge-in-rebuilt-ram-images-2026-12-03)
 
+### Command-mode copy budget at 90 Hz
+
+The corrected-root trace calibrated the live panel at 89.169 Hz.
+The 1,583-line counter with a 7.084 µs line period and an idle
+start at line 1,197 gives a nominal 2.73 ms idle window. Before the
+mode switch the measured 59.397 Hz period gave about 8.25 ms.
+The longest shadow-to-scanout copy reported in the last eight
+five-second intervals was 2.695 ms. These intervals report 123
+superseded swaps and zero copies started outside an available
+window by the presenter's fallback. A measured idle start and an
+admission decision do not establish when each copy finished relative
+to the next TE edge. Use separate visual and timing evidence at
+both rates before changing the current TE margin.
+
+A separate source review found a full-screen clear bypassing this
+path. Removing the bottom layer with its set bit used to clear
+scanout immediately. The presenter now clears its shadow first
+and sends that clear and any remaining layers through the ordinary
+copy. The direct path is used when the framebuffer has no shadow.
+
 ### First staged eight-core hardware run
 
 A single 180 s RAM trial (`logs/soak.ZIwgB4rO/kernel.log`, SHA-256

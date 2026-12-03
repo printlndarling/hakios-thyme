@@ -17,8 +17,10 @@ and image private and preserve mode `0755` on the guest volume root.
 The boot tools reject a root without traversal permission for service
 accounts. This check leaves the permissions of credential files intact.
 
-The probe waits 90 seconds after its job starts, samples the actual
-framebuffer twice with no input, replays one bottom-edge swipe, then
+The probe waits 90 seconds after its job starts, taps once to
+wake the display if it is asleep, and gives the digitizer seven
+seconds to enter its normal input mode. It samples the framebuffer
+twice with no further input, replays one bottom-edge swipe, then
 replays a horizontal swipe. `rwtouch: frame` logs dimensions and a
 sampled pixel hash. It leaves screen pixels out of the log and reports
 when the root-only framebuffer sysctl has no frame available. Compare the
