@@ -18,12 +18,16 @@
  *   button NAME [MS]             press a button: home, lock, volup, voldown
  *   read                         print the samples that arrive, forever (to watch the queue)
  *   notify NAME                  post a Darwin notification (com.hakios.unlock: see inject_sb.c)
+ *   frame LABEL                  log a panel fingerprint (root, hdb_screen=1)
  *   clock                        how long short sleeps really take (a check of the kernel's timers)
  * Positions are fractions of the screen: 0 0 is the top left corner, 1 1 the bottom right.
  * Example, "swipe up from the bottom edge two minutes after boot":
  *   rwtouch wait 120 swipe 0.5 0.99 0.5 0.4 250
  */
+#include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
+#include <sys/sysctl.h>
 #include <mach/mach_time.h>
 #include <notify.h>
 #include <pthread.h>
@@ -152,9 +156,74 @@ zigzag(double x, double y0, double y1, int ms, int times, int step_ms)
 	post(HAKIOS_TOUCH_UP, x, y0);
 }
 
+/* Sample the scanout without writing the user's screen pixels to the log. */
+static int
+frame(const char *label)
+{
+	static const char name[] = "kern.hakios.hdb_framebuffer";
+	struct {
+		char magic[4];
+		uint32_t width, height, stride;
+	} header;
+	size_t size = 0;
+	uint8_t *snapshot;
+	uint32_t hash = UINT32_C(2166136261);
+
+	if (sysctlbyname(name, NULL, &size, NULL, 0) != 0) {
+		goto error;
+	}
+	if (size < sizeof(header) || size > sizeof(header) + 16u * 1024u * 1024u) {
+		errno = EINVAL;
+		goto error;
+	}
+	snapshot = malloc(size);
+	if (snapshot == NULL) {
+		goto error;
+	}
+	if (sysctlbyname(name, snapshot, &size, NULL, 0) != 0) {
+		goto free_error;
+	}
+	if (size < sizeof(header)) {
+		errno = EINVAL;
+		goto free_error;
+	}
+	memcpy(&header, snapshot, sizeof(header));
+	if (memcmp(header.magic, "HKFB", 4) != 0 || header.width == 0 || header.height == 0 ||
+	    header.width > 4096 || header.height > 4096 || header.stride != 4 * header.width ||
+	    size - sizeof(header) != (size_t)header.stride * header.height) {
+		errno = EINVAL;
+		goto free_error;
+	}
+	for (uint32_t y = 0; y < header.height; y += 8) {
+		const uint8_t *row = snapshot + sizeof(header) + (size_t)y * header.stride;
+
+		for (uint32_t x = 0; x < header.width; x += 8) {
+			for (uint32_t byte = 0; byte < 3; byte++) {
+				hash = (hash ^ row[4 * x + byte]) * UINT32_C(16777619);
+			}
+		}
+	}
+	free(snapshot);
+	printf("rwtouch: frame %s %ux%u hash=%08x\n", label, header.width, header.height, hash);
+	return 0;
+
+free_error:
+	{
+		int saved = errno;
+
+		free(snapshot);
+		errno = saved;
+	}
+error:
+	fprintf(stderr, "rwtouch: frame %s unavailable: %s\n", label, strerror(errno));
+	return 1;
+}
+
 int
 main(int argc, char **argv)
 {
+	int frame_errors = 0;
+
 	/* a gesture is a matter of timing: do not let the rest of a busy system stretch it */
 	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	mach_timebase_info(&timebase);
@@ -236,6 +305,8 @@ main(int argc, char **argv)
 
 			printf("rwtouch: notification %s: %s\n", argv[i + 1], status == NOTIFY_STATUS_OK ? "posted" : "FAILED");
 			i += 1;
+		} else if (strcmp(step, "frame") == 0 && left >= 1) {
+			frame_errors |= frame(argv[++i]);
 		} else if (strcmp(step, "clock") == 0) {
 			static const useconds_t lengths[] = { 1000, 16000, 100000 };
 			mach_timebase_info_data_t timebase;
@@ -273,5 +344,5 @@ main(int argc, char **argv)
 		}
 		usleep(50000);
 	}
-	return 0;
+	return frame_errors;
 }

@@ -13,10 +13,13 @@ phone test. Fail here, before the image is promoted.
 import hashlib
 import os
 import plistlib
+import stat
 import sys
 
 root, rc_jobs = sys.argv[1], sys.argv[2]
 missing = []
+if not os.stat(root).st_mode & stat.S_IXOTH:
+    missing.append(". (service accounts need directory traversal access)")
 
 
 def need(rel):
@@ -104,7 +107,7 @@ if scenario == "rc.jobs.power":
     rel = "LaunchDaemons/com.hakios.pkgsetup.plist"
     if os.path.lexists(os.path.join(root, rel)):
         missing.append(f"{rel} (would overlap the staged startup)")
-    for rel in (".", "bin", "bin/umi_bluetool", "bin/scname", "LaunchDaemons"):
+    for rel in ("bin", "bin/umi_bluetool", "bin/scname", "LaunchDaemons"):
         path = os.path.join(root, rel)
         if os.path.exists(path) and not os.stat(path).st_mode & 0o001:
             missing.append(f"{rel} (service accounts need execute access)")

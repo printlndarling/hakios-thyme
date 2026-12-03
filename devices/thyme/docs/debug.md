@@ -1,5 +1,30 @@
 # Real-device debugging on thyme
 
+## Compare lock-screen input with scanout
+
+For a timed RAM trial, add `userland/rc.jobs.lockscreen` to a local
+diagnostic companion and launch it from the interactive `rc.jobs` job.
+Keep the existing jobs when adding the probe. Build the companion with
+the current `rwtouch` and use the normal thermal and watchdog protections.
+Set `SOAK_HDB_SCREEN=1` and `SOAK_DISABLE_AUTO_UNLOCK=1`. Use a trial of
+at least 180 seconds so the probe can finish after launchd starts.
+When repacking from a private host workspace, keep the outer workspace
+and image private and preserve mode `0755` on the guest volume root.
+The boot tools reject a root without traversal permission for service
+accounts. This check leaves the permissions of credential files intact.
+
+The probe waits 90 seconds after its job starts, samples the actual
+framebuffer twice with no input, replays one bottom-edge swipe, then
+replays a horizontal swipe. `rwtouch: frame` logs dimensions and a
+sampled pixel hash. It leaves screen pixels out of the log and reports
+when the root-only framebuffer sysctl has no frame available. Compare the
+two untouched samples with the post-gesture samples. A changed hash alone
+can reflect an animation or the clock. Correlate it with
+`hakios: input: a swipe up from the bottom edge`, the SpringBoard unlock
+messages and any `thermal-exit:` stages. The software replay enters
+through `/dev/hakios-touch`. Use a separate manual gesture with the
+replay disabled to test the FTS521 controller and actual panel response.
+
 ## LAN development scene
 
 The SSH scene uses the Procursus OpenSSH already present in the local

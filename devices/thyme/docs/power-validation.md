@@ -894,6 +894,22 @@ the before-desktop interval to separate SpringBoard, backboardd,
 LaunchServices, drivers and optional app setup. Avoid adding a
 new blanket startup frequency ceiling.
 
+### Lock-screen interaction and companion permissions
+
+The later guarded display trial reached its 180 s timer despite an
+unresponsive lock screen. FTS521 reported zero transfer errors, and
+backboardd waited for a digitizer. The companion root was `0700` after
+a local repack, which blocked access by the service accounts under
+`/redwood`. At matched APFS geometry and volume UUID, restoring
+`0755` made a pure repack byte-for-byte identical to the original.
+QEMU reproduced the missing digitizer and then replayed a successful
+swipe to dismiss the cover sheet with the corrected permissions.
+The four earlier staged profile captures with the same missing
+digitizer establish the measured CPU and thermal behavior of those
+profiles. Interactive load, full graphics behavior and sustained
+desktop thermals still require measurements with the corrected image.
+[Run sequence](HISTORY-LOG.md#restore-the-lock-screen-touch-bridge-in-rebuilt-ram-images-2026-12-03)
+
 ### First staged eight-core hardware run
 
 A single 180 s RAM trial (`logs/soak.ZIwgB4rO/kernel.log`, SHA-256

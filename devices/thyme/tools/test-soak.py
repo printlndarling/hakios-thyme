@@ -50,7 +50,7 @@ class SoakTest(unittest.TestCase):
             SOAK_CPU_PROFILE="default", SOAK_GPU_WORK_DVFS="0",
             SOAK_SECS="5", SOAK_STEP="1", SOAK_METAL_APPS="0", SOAK_UIM_READONLY="0", TEST_UIM_READONLY="0", TEST_METAL="0",
             SOAK_USB_HANDOFF="0", TEST_USB_HANDOFF="0", SOAK_USB_GADGET="0", TEST_USB_GADGET="0", SOAK_DSDS_PROBE="0", TEST_DSDS_PROBE="0", TEST_METAL_BUNDLE="1", TEST_LEVEL="75", TEST_TEMP="310", TEST_LOG=TIMER,
-            TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
+            TEST_ROOT_MODE="040755", TEST_PRODUCT="thyme", TEST_FASTBOOT="", TEST_RUN_EXIT="0", TEST_PAYLOAD_EXIT="0",
             SOAK_POWER_PROFILE="daily", TEST_POWER_PROFILE="daily", SOAK_POWER_TRACE="0",
             SOAK_RADIO_PROFILE="daily", TEST_WLAN="1", TEST_BLUETOOTH="1",
             SOAK_TOUCH_TRACE="1", TEST_TOUCH_TRACE="1", SOAK_FB_HZ="", TEST_FB_HZ="90",
@@ -65,7 +65,9 @@ class SoakTest(unittest.TestCase):
         apfs.mkdir(parents=True)
         (apfs / "apfs.py").write_text(
             "import os, sys\n"
-            "if os.environ['TEST_METAL_BUNDLE'] == '1':\n"
+            "if sys.argv[1] == 'stat':\n"
+            "    print('mode        %s (directory)  uid 0  gid 0' % os.environ.get('TEST_ROOT_MODE', '040755'))\n"
+            "elif os.environ['TEST_METAL_BUNDLE'] == '1':\n"
             "    sys.stdout.buffer.write(bytes.fromhex('cffaedfe') + "
             "b'the window server stays on its existing renderer (metal_apps=2)')\n"
         )
@@ -438,6 +440,12 @@ esac
         self.assertIn("reboot was not acknowledged", result.stderr)
         self.assertIn("phone is back in Android", result.stdout)
         self.assertEqual(commands.count("reboot"), 1)
+
+    def test_private_companion_root_is_refused_before_upload(self):
+        result = self.soak(TEST_ROOT_MODE="040700")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("root directory must allow traversal", result.stdout + result.stderr)
+        self.assertFalse((self.root / "uploaded").exists())
 
     def test_clean_timer(self):
         result = self.soak()

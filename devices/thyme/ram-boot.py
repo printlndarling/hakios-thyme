@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -238,6 +239,18 @@ def preflight(adb):
     return serial
 
 
+def check_companion_root(root_image):
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "tools/apfs/apfs.py"), "stat", str(root_image), "/", "-v", "redwood"],
+        capture_output=True, text=True, timeout=30,
+    )
+    mode = re.search(r"^mode\s+([0-7]{6})\s", result.stdout, re.MULTILINE)
+    if result.returncode or not mode or not stat.S_ISDIR(int(mode[1], 8)):
+        raise ValueError("Cannot read the redwood APFS root directory")
+    if not int(mode[1], 8) & stat.S_IXOTH:
+        raise ValueError("The redwood APFS root directory must allow traversal by service accounts (use mode 0755)")
+
+
 def check_app_metal(root_image):
     result = subprocess.run(
         [sys.executable, str(ROOT / "tools/apfs/apfs.py"), "cat", str(root_image),
@@ -251,6 +264,7 @@ def check_app_metal(root_image):
 
 
 def build_payload(files, payload, metal_apps=False, staged_thermal=False):
+    check_companion_root(files["root.apfs"])
     kernel = files["hakios-kernel"].read_bytes()
     if b"XNULIVE3" not in kernel:
         raise ValueError("Rebuild hakios-kernel for untimed eight-core RAM boot")
@@ -328,6 +342,7 @@ def main():
     mode.add_argument("--preflight", action="store_true", help="check Android and print the USB serial without booting")
     mode.add_argument("--check-loader", type=Path, help="verify a thyme USB loader keeps its logs in RAM")
     mode.add_argument("--check-eight-core-loader", type=Path, help="verify support for eight-core RAM recovery")
+    mode.add_argument("--check-companion-root", type=Path, help="verify the APFS root is traversable by service accounts")
     mode.add_argument("--check-metal-apps", type=Path, help="validate a root image supports the app-only Metal profile")
     parser.add_argument("--metal-apps", action="store_true", help="enable application Metal while keeping the regular compositor")
     parser.add_argument("--staged-thermal", action="store_true", help="use staged startup cooling before a thermal return")
@@ -346,6 +361,9 @@ def main():
         if args.check_loader or args.check_eight_core_loader:
             check_loader(args.check_loader or args.check_eight_core_loader,
                          eight_cores=args.check_eight_core_loader is not None)
+            return
+        if args.check_companion_root:
+            check_companion_root(args.check_companion_root)
             return
         if args.check_metal_apps:
             check_app_metal(args.check_metal_apps)

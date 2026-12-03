@@ -1,5 +1,28 @@
 ## Chronological Verification Logs & Evidence
 
+## Restore the lock-screen touch bridge in rebuilt RAM images (2026-12-03)
+
+- A guarded eight-core hardware trial (`logs/soak.R739Uy5h`, kernel
+  `57dcc183af51`, companion `c78a32183ba0`) reported zero FTS521
+  transfer errors and waited for a main screen digitizer. Both replayed
+  swipes left the sampled 1080×2340 scanout unchanged. The trial
+  completed the 180 s return, reached 37.7 °C in its last minute
+  sample and booted Android. The log SHA-256 is
+  `5d191407006ac3fa873aa329066b24cf17a740b6a564fc5ad9273f008b54437b`.
+- The rebuilt APFS root carried mode `0700` from private host staging.
+  Root could read it and run the probe, while service accounts could
+  not traverse `/redwood`. With the original file set, matching APFS
+  UUID and slack, only the root mode and the affected block checksum
+  differed. Restoring mode `0755` reproduced the original image
+  byte-for-byte.
+- The corrected diagnostic image registered the digitizer in QEMU.
+  With automatic unlock disabled, replayed input reached backboardd
+  and SpringBoard dismissed the cover sheet. The RAM launcher and
+  timed soak now inspect the packed root before USB. Repacked local
+  candidates keep the host image under a private directory. Physical
+  touch and corrected on-device UI still need validation.
+  [Probe and output](debug.md#compare-lock-screen-input-with-scanout).
+
 ## Display snapshot after a superseded swap (2026-12-03)
 
 - HDB reads the scanout buffer when the presenter still has

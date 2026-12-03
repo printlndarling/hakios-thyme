@@ -212,6 +212,7 @@ case "${SOAK_GPU_WORK_DVFS:-0}" in
 *) echo "soak: SOAK_GPU_WORK_DVFS must be 0 or 1" >&2; exit 1 ;;
 esac
 python3 devices/thyme/ram-boot.py "$loader_check" "$XL_BOOT_IMAGE"
+python3 devices/thyme/ram-boot.py --check-companion-root "$SCENE"
 ./xl check-payload
 
 serial=$(python3 devices/thyme/ram-boot.py --preflight)
