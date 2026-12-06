@@ -4161,7 +4161,7 @@ camdev_read(__unused dev_t dev, struct uio *uio, int ioflag)
 		}
 		f.frame_lines_min = real_source ? floor : ios_mode->frame_length;
 	}
-	f.frame_lines_max = FRAME_LINES_MAX;
+	f.frame_lines_max = real_source ? ios_mode->frame_length : FRAME_LINES_MAX;
 	f.margin = EXPOSURE_MARGIN;
 	f.sensor = hw_index;
 	/* The UMI session's motor is its own: the capture stack's search follows the

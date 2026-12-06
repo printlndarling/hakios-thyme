@@ -1445,8 +1445,8 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 			af->best = af->at;
 			af->best_sharpness = sharpness;
 			af->worse = 0;
-		} else if (af->had_rise && af->best_sharpness > af->min_sharpness * 1.40f &&
-		    sharpness < af->best_sharpness * 0.65f) {
+		} else if ((af->had_rise || af->best_sharpness > af->min_sharpness * 1.50f) &&
+		    af->best_sharpness > af->min_sharpness * 1.40f && sharpness < af->best_sharpness * 0.65f) {
 			af->worse++;
 		} else {
 			af->worse = 0;

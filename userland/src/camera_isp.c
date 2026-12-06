@@ -305,7 +305,7 @@ bool
 isp_ae(struct isp *isp, const struct hakios_camera_frame *f, const struct isp_stats *s, struct hakios_camera_command *c)
 {
 	double now = (double)f->exposure_lines * f->gain / f->gain_unity * isp->digital, ratio, want;
-	double target = 0.15 * WHITE;
+	double target = 0.13 * WHITE;
 	/*
 	 * The mean is smoothed: a panning preview's moves from a bright wall to a dark fridge
 	 * and back within a frame or two, and an exposure that chased each frame flashed the
@@ -328,19 +328,26 @@ isp_ae(struct isp *isp, const struct hakios_camera_frame *f, const struct isp_st
 	 * Once settled, ignore violent shakes that change light faster than smoothing; during
 	 * initial startup/switch convergence, adjust immediately so white-out clears in < 0.5 s.
 	 */
-	if (!startup && isp->ae_prev_mean > 1 && fabsf((float)mean - isp->ae_prev_mean) > 0.15f * isp->ae_prev_mean) {
+	if (!startup && measured <= 0.55 * WHITE && isp->ae_prev_mean > 1 && fabsf((float)mean - isp->ae_prev_mean) > 0.15f * isp->ae_prev_mean) {
 		isp->ae_prev_mean = (float)mean;
 		return false;
 	}
 	isp->ae_prev_mean = (float)mean;
 	double bright = s->bright * isp->digital;
 	uint32_t fast = f->frame_lines_min - f->margin, longest = isp->max_frame_lines ? isp->max_frame_lines : 2 * f->frame_lines_min;
+	if (f->frame_lines_max >= f->frame_lines_min && longest > f->frame_lines_max) {
+		longest = f->frame_lines_max;
+	}
 	uint32_t lines, gain, frame_lines = 0;
 	double digital = 1;
 
 	if (isp->asked && (f->exposure_lines != isp->asked_lines || f->gain != isp->asked_gain)) {
-		return false;                   /* (the last change not in the frames yet) */
+		if (++isp->asked_wait < 6) {
+			return false;           /* (the last change not in the frames yet) */
+		}
+		isp->asked = false;
 	}
+	isp->asked_wait = 0;
 	if (isp->ae_hold > 0) {
 		isp->ae_hold--;                 /* (the front's change stops and starts the sensor: let the frames come first) */
 		return false;
@@ -400,6 +407,7 @@ isp_ae(struct isp *isp, const struct hakios_camera_frame *f, const struct isp_st
 	isp->asked_gain = gain;
 	isp->asked_frame_lines = frame_lines;
 	isp->asked = true;
+	isp->asked_wait = 0;
 	isp->ae_hold = startup ? 2 : (isp->ae_hold_frames ? isp->ae_hold_frames : 4);
 	memset(c, 0, sizeof(*c));
 	c->command = HAKIOS_CAMERA_EXPOSURE;
