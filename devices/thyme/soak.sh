@@ -23,12 +23,14 @@ wlan-off) ARGS=$(sed -E 's/(^| )wifi=1($| )/\1wifi=0\2/' <<<"$ARGS") ;;
 *) echo "soak: SOAK_RADIO_PROFILE must be daily, bluetooth-off, or wlan-off" >&2; exit 1 ;;
 esac
 
-# Thermal diagnostics can set a lower cutoff while keeping the existing guard.
+# Thermal diagnostics can set a cutoff while keeping any non-zero ram.args cap.
 if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
 	default_stop=$(sed -n 's/.*\bthermal_stop=\([0-9]*\).*/\1/p' devices/thyme/ram.args)
-	if ! [[ $SOAK_THERMAL_STOP_C =~ ^[1-9][0-9]{0,2}$ && $default_stop =~ ^[1-9][0-9]*$ ]] ||
-	   (( SOAK_THERMAL_STOP_C > default_stop )); then
-		echo "soak: SOAK_THERMAL_STOP_C must be at or below the daily thermal cutoff" >&2
+	if ! [[ $SOAK_THERMAL_STOP_C =~ ^[1-9][0-9]{0,2}$ ]] ||
+	   (( SOAK_THERMAL_STOP_C > 105 )) ||
+	   ! [[ $default_stop =~ ^(0|[1-9][0-9]*)$ ]] ||
+	   { (( default_stop > 0 )) && (( SOAK_THERMAL_STOP_C > default_stop )); }; then
+		echo "soak: SOAK_THERMAL_STOP_C must be 1..105 and at or below the daily thermal cutoff" >&2
 		exit 1
 	fi
 	ARGS=$(sed -E "s/\bthermal_stop=[0-9]+\b/thermal_stop=$SOAK_THERMAL_STOP_C/" <<<"$ARGS")
