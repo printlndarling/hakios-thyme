@@ -7,6 +7,7 @@
 #   devices/thyme/build-root.sh
 #   SCENE=jiggle devices/thyme/build-root.sh
 set -euo pipefail
+umask 022
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SCENE=${SCENE:-daily}

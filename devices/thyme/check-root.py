@@ -35,15 +35,17 @@ for rel in ("bin/gl_test", "lib/libhakios.gl.dylib", "lib/libOSMesa.8.dylib",
             "lib/libhakios.media.dylib", "lib/HakiosAudio.driver/HakiosAudio"):
     need(rel)
 
-# The QCA bootstrap contract and the Settings computer name.
-for rel in ("bin/umi_bluetool", "bin/scname", "lib/libhakios.bluetooth.dylib",
+# The QCA bootstrap contract, VoLTE RTP daemon, and the Settings computer name.
+for rel in ("bin/umi_bluetool", "bin/scname", "bin/volte_rtp",
+            "lib/libhakios.bluetooth.dylib",
             "LaunchDaemons/com.apple.bluetoothd.plist",
             "LaunchDaemons/com.apple.BTServer.le.plist",
             "LaunchDaemons/com.apple.BTServer.avrcp.plist",
             "LaunchDaemons/com.apple.BTServer.map.plist",
             "LaunchDaemons/com.apple.BTServer.pbap.plist",
             "LaunchDaemons/com.apple.bluetoothuserd.plist",
-            "LaunchDaemons/com.hakios.scname.plist"):
+            "LaunchDaemons/com.hakios.scname.plist",
+            "LaunchDaemons/com.hakios.volte-rtp.plist"):
     need(rel)
 
 # Firmware the kernel reads from /redwood/fw after it mounts the image.
@@ -68,6 +70,14 @@ if os.path.isfile(os.path.join(root, "LaunchDaemons/com.apple.bluetoothd.plist")
     env = plist("LaunchDaemons/com.apple.bluetoothd.plist").get("EnvironmentVariables", {})
     if "com.hakios.bluetooth" not in env.get("BT_HCI_TRANSPORT", ""):
         missing.append("LaunchDaemons/com.apple.bluetoothd.plist (no H4 transport)")
+
+launchd_dir = os.path.join(root, "LaunchDaemons")
+if os.path.isdir(launchd_dir):
+    for name in sorted(os.listdir(launchd_dir)):
+        if name.endswith(".plist"):
+            mode = os.stat(os.path.join(launchd_dir, name)).st_mode
+            if mode & 0o022:
+                missing.append("LaunchDaemons/%s (group/world writable: %04o)" % (name, mode & 0o777))
 
 # The TrollStore install path: the helper and the prefs a store scene seeds, and the ldid
 # binary mcm_test copies into TrollStore's container bundle.  Without ldid the helper

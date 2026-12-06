@@ -6,7 +6,13 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/userland/obj/amr-arm64"
 WORK="${TMPDIR:-/tmp}/hakios-amr-build"
-SDK="${SDK:-$ROOT/xnu-deps/sdk}"
+if [ -z "${SDK:-}" ]; then
+    if [ -d "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" ]; then
+        SDK="${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk"
+    else
+        SDK="$ROOT/xnu-deps/sdk"
+    fi
+fi
 
 if [ ! -d "$SDK" ]; then
     echo "mk-amr: iOS SDK not found at $SDK" >&2
@@ -18,6 +24,9 @@ CXX_BIN="${CXX:-clang++}"
 AR_BIN="${AR:-llvm-ar}"
 RANLIB_BIN="${RANLIB:-llvm-ranlib}"
 TARGET="-target arm64-apple-ios16.5 -isysroot $SDK"
+if [ -x "$ROOT/xnu-deps/host/bin/ld64" ]; then
+    TARGET="$TARGET --ld-path=$ROOT/xnu-deps/host/bin/ld64"
+fi
 
 mkdir -p "$WORK" "$OUT/lib" "$OUT/include"
 cd "$WORK"
@@ -35,8 +44,8 @@ tar xf "vo-amrwbenc-${VOAMR_VER}.tar.gz"
 
 (
     cd "opencore-amr-${OPENCORE_VER}"
-    CC="$CC_BIN $TARGET" CXX="$CXX_BIN $TARGET -std=c++11" AR="$AR_BIN" RANLIB="$RANLIB_BIN" \
-    CFLAGS="-O2" CXXFLAGS="-O2 -std=c++11" \
+    CC="$CC_BIN $TARGET" CXX="$CXX_BIN $TARGET" AR="$AR_BIN" RANLIB="$RANLIB_BIN" \
+    CFLAGS="-O2" CXXFLAGS="-O2" \
     ./configure --host=aarch64-apple-darwin --prefix="$OUT" --disable-shared --enable-static
     make -j"$(nproc)"
     make install
