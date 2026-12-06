@@ -319,5 +319,59 @@ class DirectAddressTest(unittest.TestCase):
         self.assertEqual(transport.calls, [("list",)])
 
 
+class LinuxBulkMuxTest(unittest.TestCase):
+    def test_negotiate_open_lockdown_exchange_and_close(self):
+        hdr = bridge["MUX_TCP_HEADER"]
+        body = plistlib.dumps({"Value": "192.168.10.6"})
+        reply_frame = LOCKDOWN_HEADER.pack(len(body)) + body
+
+        class FakePipe:
+            def __init__(self):
+                self.tx = []
+                self.rx = []
+
+            def alive(self):
+                return True
+
+            def close(self):
+                pass
+
+            def write_bulk(self, data):
+                self.tx.append(data)
+                if data == bridge["MUX_VERSION_REQUEST"]:
+                    self.rx.append(bridge["MUX_VERSION_REPLY"])
+                    return
+                proto, _, sport, dport, seq, _, _, flags, _, _, _, _ = hdr.unpack_from(data)
+                assert proto == 6
+                if flags == 2:  # SYN -> SYN/ACK
+                    self.rx.append(hdr.pack(6, 28, dport, sport, 100, seq + 1, 0x50, 0x12, 2, 0, 0, 0))
+                elif flags == 0x18:  # PSH|ACK -> reply PSH|ACK
+                    ack = seq + (len(data) - 28)
+                    self.rx.append(hdr.pack(6, 28 + len(reply_frame), dport, sport, 101, ack, 0x50, 0x18, 2, 0, 0, 0) + reply_frame)
+
+            def read_bulk(self, size):
+                return self.rx.pop(0)[:size]
+
+        pipe = FakePipe()
+        bus = bridge["BulkMuxBus"](pipe, max_packet=512)
+        bus.negotiate()
+        self.assertEqual(bus.command(b"P 1"), b"ready")
+        opened = bus.command(b"O 62078")
+        self.assertTrue(opened.startswith(b"connected "))
+        source = opened.split()[1]
+        req = plistlib.dumps({"Request": "GetValue", "Domain": "com.hakios.debug", "Key": "SSHAddress"})
+        frame = LOCKDOWN_HEADER.pack(len(req)) + req
+        ans_b64 = bus.command(b"D " + source + b" " + base64.b64encode(frame))
+        self.assertEqual(base64.b64decode(ans_b64), reply_frame)
+        self.assertEqual(bus.command(b"C " + source), b"closed")
+
+    def test_select_transport_picks_libusb_on_native_linux(self):
+        with patch.dict("os.environ", {}, clear=True), \
+                patch.object(bridge["sys"], "platform", "linux"), \
+                patch.object(bridge["Path"], "read_text", return_value="Linux version 6.8.0-generic"), \
+                patch.dict(bridge["select_transport"].__globals__, {"LibUSB": lambda: "libusb"}):
+            self.assertEqual(bridge["select_transport"](), "libusb")
+
+
 if __name__ == "__main__":
     unittest.main()

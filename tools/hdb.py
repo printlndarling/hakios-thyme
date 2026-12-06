@@ -32,18 +32,25 @@ def lan_ip(value):
 
 
 def usb_host():
-    command = USB_ADDRESS
+    probe = ROOT / 'devices/thyme/tools/usbmux-winusb.py'
     native_windows = sys.platform == 'win32'
     if native_windows:
-        probe = ROOT / 'devices/thyme/tools/usbmux-winusb.py'
-        command = [sys.executable, str(probe), '--ssh-address']
-    try:
-        info = subprocess.run(command, capture_output=True, text=True, check=True, timeout=35 if native_windows else 20)
-    except FileNotFoundError as error:
-        dependency = 'the bundled WinUSB probe' if native_windows else 'ideviceinfo on PATH'
-        raise ValueError(f'USB discovery requires {dependency}') from error
-    except subprocess.SubprocessError as error:
-        raise ValueError('USB discovery could not query the thyme development device') from error
+        commands = ([sys.executable, str(probe), '--ssh-address'],)
+    else:
+        commands = (USB_ADDRESS, [sys.executable, str(probe), '--ssh-address'])
+    last_error = None
+    for idx, command in enumerate(commands):
+        timeout = 35 if native_windows or idx == 1 else 20
+        try:
+            info = subprocess.run(command, capture_output=True, text=True, check=True, timeout=timeout)
+            break
+        except (FileNotFoundError, subprocess.SubprocessError) as error:
+            last_error = error
+    else:
+        if isinstance(last_error, FileNotFoundError):
+            dependency = 'the bundled WinUSB probe' if native_windows else 'ideviceinfo or libusb-1.0'
+            raise ValueError(f'USB discovery requires {dependency}') from last_error
+        raise ValueError('USB discovery could not query the thyme development device') from last_error
     try:
         return lan_ip(info.stdout.strip())
     except argparse.ArgumentTypeError as error:

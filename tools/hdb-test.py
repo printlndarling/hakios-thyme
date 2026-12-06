@@ -71,6 +71,16 @@ class USBDiscovery(unittest.TestCase):
         run.assert_called_once_with([hdb.sys.executable, str(probe), '--ssh-address'], capture_output=True,
                                     text=True, check=True, timeout=35)
 
+    def test_linux_falls_back_to_bundled_usb_probe_when_ideviceinfo_missing(self):
+        info = subprocess.CompletedProcess([], 0, stdout='192.168.10.6\n', stderr='')
+        with patch.object(hdb.sys, 'platform', 'linux'), \
+                patch.object(hdb.subprocess, 'run', side_effect=[FileNotFoundError('ideviceinfo'), info]) as run:
+            self.assertEqual(hdb.usb_host(), '192.168.10.6')
+        probe = hdb.ROOT / 'devices/thyme/tools/usbmux-winusb.py'
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0], hdb.USB_ADDRESS)
+        self.assertEqual(run.call_args_list[1].args[0], [hdb.sys.executable, str(probe), '--ssh-address'])
+
     def test_rejects_absent_public_and_ambiguous_addresses(self):
         for stdout in ('', '203.0.113.5', '169.254.0.2', '192.168.10.6\n192.168.10.7', '-oProxyCommand=x'):
             with self.subTest(stdout=stdout):
