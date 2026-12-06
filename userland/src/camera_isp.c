@@ -849,7 +849,7 @@ isp_render_nv12(const struct isp *isp, const struct hakios_camera_frame *f, cons
 	uint8_t lift_row[3 * 8192];
 	uint32_t unity = f->gain_unity ? f->gain_unity : 32;
 	int coring = f->gain >= 16 * unity ? 8 : f->gain >= 8 * unity ? 5 : 3;
-	int lift = 4 + (isp->zoom > 1.15f ? (int)((isp->zoom - 1) * 6) : 0);
+	int lift = 7 + (isp->zoom > 1.15f ? (int)((isp->zoom - 1) * 6) : 0);
 
 	if (width == 0 || width > 8192 || height == 0) {
 		return;
@@ -860,8 +860,10 @@ isp_render_nv12(const struct isp *isp, const struct hakios_camera_frame *f, cons
 	float gains[isp->lsc.on ? area.cell_count : 1][3];
 	struct preview_cache cache = { { cells[0], cells[1] }, gains, { UINT32_MAX, UINT32_MAX }, UINT32_MAX };
 
-	if (f->gain >= 24 * unity) {
+	if (f->gain >= 40 * unity) {
 		lift = lift > 4 ? 4 : lift;
+	} else if (f->gain >= 16 * unity) {
+		lift = lift > 6 ? 6 : lift;
 	}
 	lift = lift > 12 ? 12 : lift;
 	for (uint32_t row = first_row & ~1u; row < end_row && row < height; row += 2) {

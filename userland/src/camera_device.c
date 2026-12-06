@@ -474,7 +474,7 @@ struct stream {
 	float           last_lux;       /* the last frame's lux index, for the automatic flash */
 	int             format_index;
 	double          min_fps, max_fps;
-	float           zoom;           /* ZoomFactor: the picture is the middle 1/zoom of the sensor each way */
+	uint32_t        zoom_bits;      /* ZoomFactor bits: the picture is the middle 1/zoom of the sensor each way */
 	const struct camera *camera;
 	CFStringRef     port;
 	bool            af_now;         /* a focus asked for (AutoFocusNow and the like): a search at the next frame */
@@ -495,6 +495,25 @@ static struct stream *
 stream_of(CMBaseObjectRef o)
 {
 	return derived_storage(o);
+}
+
+static inline float
+stream_zoom(const struct stream *s)
+{
+	uint32_t bits = __atomic_load_n(&s->zoom_bits, __ATOMIC_RELAXED);
+	float zoom;
+
+	memcpy(&zoom, &bits, sizeof(zoom));
+	return zoom;
+}
+
+static inline void
+stream_set_zoom(struct stream *s, float zoom)
+{
+	uint32_t bits;
+
+	memcpy(&bits, &zoom, sizeof(bits));
+	__atomic_store_n(&s->zoom_bits, bits, __ATOMIC_RELAXED);
 }
 
 static int
@@ -591,7 +610,7 @@ stream_copy_property(CMBaseObjectRef o, CFStringRef key, CFAllocatorRef allocato
 	} else if (key_is(key, "MaxZoomFactor")) {
 		value = number_f(MAX_ZOOM);
 	} else if (key_is(key, "ZoomFactor")) {
-		value = number_f(s->zoom);
+		value = number_f(stream_zoom(s));
 	} else if (key_is(key, "SupportedColorSpaces")) {
 		CFNumberRef srgb = number_i(0);
 
@@ -702,10 +721,12 @@ stream_set_property(CMBaseObjectRef o, CFStringRef key, CFTypeRef value)
 			CFNumberGetValue(value, kCFNumberDoubleType, &zoom);
 		}
 		zoom = zoom < 1 ? 1 : zoom > MAX_ZOOM ? MAX_ZOOM : zoom;
-		if (fabs(zoom - s->zoom) >= 0.25 || (zoom == 1) != (s->zoom == 1)) {
+		float prev = stream_zoom(s);
+
+		if (fabs(zoom - prev) >= 0.25 || (zoom == 1) != (prev == 1)) {
 			say("stream: zoom %.2fx", zoom);
 		}
-		s->zoom = (float)zoom;
+		stream_set_zoom(s, (float)zoom);
 		return 0;
 	}
 	if (key_is(key, "MinimumFrameRate") || key_is(key, "MaximumFrameRate")) {
@@ -1071,8 +1092,16 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 	}
 	CVPixelBufferLockBaseAddress(pb, 0);
 
+	/*
+	 * Latch the latest requested zoom immediately before rendering and restamp MD_ZOOM after
+	 * rendering so BWMultiStreamCameraSourceNode always sees appliedZoom == requestedZoom during
+	 * continuous pinch gestures instead of falling back to the absent AppleM2ScalerCSCDriver.
+	 */
+	struct isp render_isp = *isp;
 	bool still_output = strcmp(out->name, "StillImage") == 0;
-	struct render_job job = { isp, f, raw, pb, pf, width, height, 8, still_output && pf != PF_BGRA };
+
+	render_isp.zoom = stream_zoom(s);
+	struct render_job job = { &render_isp, f, raw, pb, pf, width, height, 8, still_output && pf != PF_BGRA };
 	uint64_t began = mach_absolute_time();
 
 	dispatch_apply_f(job.pieces, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), &job, render_piece);
@@ -1096,6 +1125,7 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 	if (metadata != NULL) {
 		CFMutableDictionaryRef m = CFDictionaryCreateMutableCopy(NULL, 0, metadata);
 
+		md_put(m, MD_ZOOM, number_f(stream_zoom(s)));
 		CVBufferSetAttachment(pb, md_attachment, m, kCVAttachmentMode_ShouldPropagate);
 		CFRelease(m);
 	}
@@ -1862,7 +1892,7 @@ worker(void *context)
 		s->last_lux = (float)lux;
 		cct = cct < 0 ? colour_temperature(&isp) : cct * 0.97f + colour_temperature(&isp) * 0.03f;
 		isp_tune(&isp, lux, cct);
-		isp.zoom = s->zoom;
+		isp.zoom = stream_zoom(s);
 		isp.turned = s->camera->turned;
 		if (isp_ae(&isp, f, &st, &c)) {
 			/*
@@ -1896,6 +1926,7 @@ worker(void *context)
 
 		bool af_busy = f->focus != HAKIOS_CAMERA_NO_FOCUS &&
 		    (af.state == AF_CLIMB || af.state == AF_SWEEP || af.state == AF_FINE_SEARCH || af.state == AF_SETTLE);
+		isp.zoom = stream_zoom(s);
 		CFDictionaryRef metadata = frame_metadata(&isp, f, &st, s->port, af_busy, s->af_locked);
 
 		/*
@@ -2195,7 +2226,7 @@ stream_create(CFAllocatorRef allocator, const struct camera *camera, CFStringRef
 	pthread_mutex_init(&s->metadata_lock, NULL);
 	s->torch = -1;
 	s->min_fps = 2;
-	s->zoom = 1;
+	stream_set_zoom(s, 1);
 	s->af_window[0] = s->af_window[1] = 0.3f;
 	s->af_window[2] = s->af_window[3] = 0.7f;
 	s->max_fps = 30;
