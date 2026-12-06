@@ -343,15 +343,15 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 			const int mid_r = idle_r + (cap - idle_r) / 3;
 			int target = epss_cur_row[d];
 
-			if (max_busy[d] >= 85) {
+			if (max_busy[d] >= 90) {
 				quiet_ticks[d] = 0;
 				busy_ticks[d]++;
 				if (target < mid_r) {
 					target = mid_r;
-				} else if (busy_ticks[d] >= 4 && target < cap) {
+				} else if (busy_ticks[d] >= 6 && target < cap) {
 					target = MIN(cap, target + 1);
 				}
-			} else if (max_busy[d] >= 35) {
+			} else if (max_busy[d] >= 50) {
 				busy_ticks[d] = 0;
 				quiet_ticks[d] = 0;
 				if (target < mid_r) {
@@ -359,7 +359,7 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 				} else if (target > mid_r) {
 					target = MAX(mid_r, target - 1);
 				}
-			} else if (max_busy[d] < 15) {
+			} else if (max_busy[d] < 25) {
 				busy_ticks[d] = 0;
 				quiet_ticks[d]++;
 				if (target > mid_r) {
