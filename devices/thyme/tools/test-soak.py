@@ -86,7 +86,7 @@ case "$1" in
     ramdisk) touch uploaded ;;
     run)
         [ "$XL_REBOOT_AFTER:$XL_DETACH:$XL_ADB_SERIAL" = '1:0:TEST' ] || exit 1
-        for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-0}" thermal_battery_stop=40 thermal_rise_stop=1 battery_stop=25 wdt=1; do
+        for arg in thermal=1 "thermal_stop=${SOAK_THERMAL_STOP_C:-0}" thermal_battery_stop=40 thermal_rise_stop=0 battery_stop=25 wdt=1; do
             case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
         done
         if [ "$SOAK_CPU_PROFILE" = eight-core ]; then
@@ -101,9 +101,10 @@ case "$1" in
                 case " $XL_CMDLINE " in *" $arg "*) ;; *) exit 1 ;; esac
             done
         fi
-        case " $XL_CMDLINE :$SOAK_GPU_WORK_DVFS" in
-            *" gpu_dvfs_work=1 "*:1) ;;
-            *" gpu_dvfs_work="*|*:1) exit 41 ;;
+        case " $XL_CMDLINE " in
+            *" gpu_dvfs_work=0 "*" gpu_dvfs_work=1 "*|*" gpu_dvfs_work=1 "*" gpu_dvfs_work=0 "*) exit 41 ;;
+            *" gpu_dvfs_work=$SOAK_GPU_WORK_DVFS "*) ;;
+            *) exit 41 ;;
         esac
         for radio in "wifi=$TEST_WLAN" "bt=$TEST_BLUETOOTH"; do
             case " $XL_CMDLINE " in
@@ -175,7 +176,8 @@ case "$1" in
                 ramp_arg=${TEST_STARTUP_RAMP_S:-1}
                 case " $XL_CMDLINE :$TEST_POWER_PROFILE" in
                     *" cpufreq_startup=$ramp_arg "*":startup-ramp") ;;
-                    *" cpufreq_startup="*|*":startup-ramp") exit 1 ;;
+                    *" cpufreq_startup=120 "*":daily") ;;
+                    *) exit 1 ;;
                 esac
                 case " $XL_CMDLINE " in
                     *" ddr=0 "*|*" small_cores=0 "*|*" sched_equal_quantum="*) exit 1 ;;

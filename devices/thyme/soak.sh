@@ -36,8 +36,7 @@ if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
 	ARGS=$(sed -E "s/\bthermal_stop=[0-9]+\b/thermal_stop=$SOAK_THERMAL_STOP_C/" <<<"$ARGS")
 fi
 case "${SOAK_TOUCH_TRACE:-1}" in
-0) ARGS=$(sed -E 's/(^| )touch_lat=1($| )/\1touch_lat=0\2/' <<<"$ARGS") ;;
-1) ;;
+0|1) ARGS=$(sed -E "s/(^| )touch_lat=[01]($| )/\\1touch_lat=${SOAK_TOUCH_TRACE:-1}\\2/" <<<"$ARGS") ;;
 *) echo "soak: SOAK_TOUCH_TRACE must be 0 or 1" >&2; exit 1 ;;
 esac
 case "${SOAK_POWER_TRACE:-0}" in
@@ -90,7 +89,11 @@ startup-ramp)
 		echo "soak: SOAK_STARTUP_RAMP_S must be an integer from 1 to 600" >&2
 		exit 1
 	fi
-	ARGS="$ARGS cpufreq_startup=$ramp_s"
+	if grep -Eq '(^| )cpufreq_startup=[0-9]+($| )' <<<"$ARGS"; then
+		ARGS=$(sed -E "s/(^| )cpufreq_startup=[0-9]+($| )/\\1cpufreq_startup=$ramp_s\\2/" <<<"$ARGS")
+	else
+		ARGS="$ARGS cpufreq_startup=$ramp_s"
+	fi
 	;;
 isolated|equal-quantum)
 	pcie2_test=0
@@ -182,9 +185,14 @@ case "${SOAK_UFS_NATIVE:-0}" in
 1|2|3) XL_CMDLINE="$XL_CMDLINE ufs_native=$SOAK_UFS_NATIVE" ;;
 *) echo "soak: SOAK_UFS_NATIVE must be 0, 1, 2 or 3" >&2; exit 1 ;;
 esac
-case "${SOAK_GPU_WORK_DVFS:-0}" in
-0) ;;
-1) XL_CMDLINE="$XL_CMDLINE gpu_dvfs_work=1" ;;
+case "${SOAK_GPU_WORK_DVFS:-1}" in
+0|1)
+	if grep -Eq '(^| )gpu_dvfs_work=[01]($| )' <<<"$XL_CMDLINE"; then
+		XL_CMDLINE=$(sed -E "s/(^| )gpu_dvfs_work=[01]($| )/\\1gpu_dvfs_work=${SOAK_GPU_WORK_DVFS:-1}\\2/" <<<"$XL_CMDLINE")
+	else
+		XL_CMDLINE="$XL_CMDLINE gpu_dvfs_work=${SOAK_GPU_WORK_DVFS:-1}"
+	fi
+	;;
 *) echo "soak: SOAK_GPU_WORK_DVFS must be 0 or 1" >&2; exit 1 ;;
 esac
 python3 devices/thyme/ram-boot.py "$loader_check" "$XL_BOOT_IMAGE"
