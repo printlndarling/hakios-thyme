@@ -2,13 +2,13 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **545 arguments**: 469 read by the kernel, 17 by the loader, 73 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **548 arguments**: 470 read by the kernel, 19 by the loader, 73 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
 Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl kern.bootargs`).
 
-## GPU and display (92)
+## GPU and display (93)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -81,6 +81,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gpu` | K | `hakios.adreno.c`, `hakios.thyme_adreno.c` | `CONFIG_GPU` |  |
 | `gpu_cached` | K | `hakios.gpu.cpp`, `hakios.thyme_gpu.cpp` | `CONFIG_GPU_CACHED` |  |
 | `gpu_dvfs` | K | `hakios.thyme_adreno.c` | `CONFIG_GPU_DVFS` |  |
+| `gpu_dvfs_work` | K | `hakios.thyme_adreno.c` | `CONFIG_GPU_DVFS_WORK` |  |
 | `gpu_exact` | K | `hakios.adreno.c`, `hakios.thyme_adreno.c` | `CONFIG_GPU_EXACT` |  |
 | `gpu_keep` | K | `hakios.gpu.cpp`, `hakios.thyme_gpu.cpp` | `CONFIG_GPU_KEEP` |  |
 | `gpu_log` | K | `hakios.adreno.c`, `hakios.thyme_adreno.c` | `CONFIG_GPU_LOG` |  |
@@ -289,7 +290,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cam_shutter` | K | `hakios.camera.c`, `hakios.thyme_camera.c`, `hakios.thyme_umi_camera.c` | `CONFIG_CAM_SHUTTER` |  |
 | `cam_vblank` | K | `hakios.camera.c`, `hakios.thyme_camera.c` | `CONFIG_CAM_VBLANK` |  |
 
-## Touch and buttons (18)
+## Touch and buttons (19)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -297,6 +298,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `buttons_steps` | K | `hakios.buttons.c` | `CONFIG_BUTTONS_STEPS` |  |
 | `cdsp` | K | `hakios.thyme_keys.c` | `CONFIG_CDSP` |  |
 | `epoch` | K | `GenericARMPE.cpp`, `hakios.thyme_keys.c` |  | xl (the host's clock) |
+| `loader_return_after` | KL | `hakios.thyme_keys.c`, `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `press_power` | K | `hakios.buttons.c`, `hakios.thyme_keys.c` | `CONFIG_PRESS_POWER` |  |
 | `press_power_gap` | K | `hakios.thyme_keys.c` | `CONFIG_PRESS_POWER_GAP` |  |
 | `press_power_ms` | K | `hakios.buttons.c`, `hakios.thyme_keys.c` | `CONFIG_PRESS_POWER_MS` |  |
@@ -416,7 +418,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `thermal_tm0` | K | `hakios.thermal.c` | `CONFIG_THERMAL_TM0` |  |
 | `thermal_tm1` | K | `hakios.thermal.c` | `CONFIG_THERMAL_TM1` |  |
 
-## CPU, memory and boot (20)
+## CPU, memory and boot (19)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -425,7 +427,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `bootcpu` | KL | `loader.c`, `loader_return.c` | `CONFIG_BOOTCPU` |  |
 | `hdb_usb_log` | K | `(patch)` | `CONFIG_HDB_USB_LOG` |  |
 | `hv_wdt_pet` | K | `loader_return.c` |  | the loader, when it has armed the watchdog (the runner also passes it) |
-| `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `machine_name` | K | `GenericARMPE.cpp` | `CONFIG_MACHINE_NAME` |  |
 | `rd` | KL | `(patch)`, `loader.c` | `CONFIG_RD` |  |
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
@@ -452,10 +453,12 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ustacks_threads` | K | `user_exception_trace.c` | `CONFIG_USTACKS_THREADS` |  |
 | `ustacks_tname` | K | `user_exception_trace.c` | `CONFIG_USTACKS_TNAME` |  |
 
-## Loader (8)
+## Loader (10)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
+| `apss_wdt_boot` | L | `loader.c` | `CONFIG_APSS_WDT_BOOT` |  |
+| `cpu0_reset_after` | L | `loader.c` | `CONFIG_CPU0_RESET_AFTER` |  |
 | `cpumask` | L | `loader.c` | `CONFIG_CPUMASK` |  |
 | `cpus` | L | `loader.c` | `CONFIG_CPUS` |  |
 | `gamut` | L | `loader.c` | `CONFIG_GAMUT` |  |

@@ -58,6 +58,7 @@ applog	k
 applog_name	k
 appprof	u
 appprof_secs	u
+apss_wdt_boot	l
 autounlock	u
 battery	kl
 battery_shared_pa	k
@@ -100,6 +101,7 @@ cam_shutter2	k
 cam_vblank	k
 cc_fade	u
 cdsp	k
+cpu0_reset_after	l
 cpufreq	k
 cpufreq_dvfs	k
 cpufreq_startup	k
@@ -211,6 +213,7 @@ glyes	u
 gpu	k
 gpu_cached	k
 gpu_dvfs	k
+gpu_dvfs_work	k
 gpu_exact	k
 gpu_keep	k
 gpu_log	k

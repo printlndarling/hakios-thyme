@@ -57,6 +57,7 @@ APPLOG	arg	applog	CPU, memory and boot	k	(patch)
 APPLOG_NAME	arg	applog_name	CPU, memory and boot	k	(patch)	
 APPPROF	arg	appprof	User space	u	inject_app.c	
 APPPROF_SECS	arg	appprof_secs	User space	u	inject_app.c	
+APSS_WDT_BOOT	arg	apss_wdt_boot	Loader	l	loader.c	
 AUTOUNLOCK	arg	autounlock	User space	u	inject_sb.c	
 BATTERY	arg	battery	Audio and battery	kl	hakios.adsp.c,hakios.battery.c,hakios.thyme_adsp.c,hakios.thyme_slpi.c,loader.c	
 BATTMGR	arg	battmgr	Audio and battery	k	hakios.adsp.c,hakios.thyme_adsp.c,hakios.thyme_slpi.c	every property once, for the log (which number is which on this phone's firmware)
@@ -94,6 +95,7 @@ CAM_SHUTTER2	arg	cam_shutter2	User space	k	hakios.thyme_umi_camera.c
 CAM_VBLANK	arg	cam_vblank	Cameras	k	hakios.camera.c,hakios.thyme_camera.c	
 CC_FADE	arg	cc_fade	User space	u	inject_sb.c	
 CDSP	arg	cdsp	Touch and buttons	k	hakios.thyme_keys.c	
+CPU0_RESET_AFTER	arg	cpu0_reset_after	Loader	l	loader.c	
 CPUFREQ_DVFS	arg	cpufreq_dvfs	Chip, thermal and PMIC	k	hakios.thyme_cpufreq.c	
 CPUFREQ_STARTUP	arg	cpufreq_startup	Chip, thermal and PMIC	k	hakios.thyme_cpufreq.c	
 CPULOAD	arg	cpuload	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture)
@@ -201,6 +203,7 @@ GLWAIT	arg	glwait	GPU and display	u	eagl.c
 GLYES	arg	glyes	User space	u	inject.c	the renderer is made to answer that it has those functions after all
 GPU_CACHED	arg	gpu_cached	GPU and display	k	hakios.gpu.cpp,hakios.thyme_gpu.cpp	
 GPU_DVFS	arg	gpu_dvfs	GPU and display	k	hakios.thyme_adreno.c	
+GPU_DVFS_WORK	arg	gpu_dvfs_work	GPU and display	k	hakios.thyme_adreno.c	
 GPU_EXACT	arg	gpu_exact	GPU and display	k	hakios.adreno.c,hakios.thyme_adreno.c	
 GPU_KEEP	arg	gpu_keep	GPU and display	k	hakios.gpu.cpp,hakios.thyme_gpu.cpp	
 GPU_LOG	arg	gpu_log	GPU and display	k	hakios.adreno.c,hakios.thyme_adreno.c	
