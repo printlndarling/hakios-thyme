@@ -72,7 +72,7 @@ extern void loader_log_putc(char c);
 #define CBCR_OFF                   (1u << 31)
 #define GDSC_POWER_ON              (1u << 31)
 
-#define THYME_BL_MIN_LEVEL         16u
+#define THYME_BL_MIN_LEVEL         80u
 #define THYME_BL_MAX_LEVEL         4095u
 #define THYME_BL_DEFAULT_PERMILLE  600
 #define THYME_BL_ANDROID_MAX       2047u
@@ -323,6 +323,8 @@ dsi_send_short(const uint8_t *payload, unsigned length)
 	return dsi_send_words(&word, 1);
 }
 
+static void wait_dma_idle_brief(void);
+
 static bool
 send_backlight(uint32_t level)
 {
@@ -334,6 +336,7 @@ send_backlight(uint32_t level)
 	payload[0] = 0x51;
 	payload[1] = (level >> 8) & 0xff;
 	payload[2] = level & 0xff;
+	wait_dma_idle_brief();
 	return dsi_send_long(payload, sizeof(payload));
 }
 
