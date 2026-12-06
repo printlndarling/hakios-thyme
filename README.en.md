@@ -13,20 +13,20 @@ Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM
 |---|---|---|
 | Boot & SpringBoard | **PASS** | Detached daily RAM boot (`SCENE=daily` via `devices/thyme/ram-boot.bat` / `ram-boot.sh`) to `launchd`, `backboardd`, SpringBoard, and Settings |
 | CPU & Runtime DVFS | **PARTIAL** | 7 cores active with EPSS scaling and thermal cap; 8-core/UFS probes verified, but desktop load stays elevated and `CPU0` is held back by default |
-| Display & Refresh | **PARTIAL** | 1080 × 2340 OLED, hardware 90 Hz (`INTF_1` TE-synced), DCS brightness & lock blanking; low-brightness stability, auto-brightness & 60/90 Hz switching [pending](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
+| Display & Refresh | **PASS** | 1080 × 2340 OLED, 60 Hz TE-synced (`fb_hz=60`), touch/display, auto-lock, DCS brightness, and minimum-brightness non-blackout floor verified on device |
 | GPU (OpenGL) & DVFS | **PASS** | Adreno 650 Mesa/Freedreno HW rendering + GMU HFI runtime DVFS (305–587 MHz) |
 | Metal | **PARTIAL** | `hakios-metal` builds (`metal_apps=1` compositor fix); system `MTLDevice` stability pending |
 | Touch & Buttons | **PASS** | FTS521 multi-touch, gestures, power & volume keys |
-| Audio & Haptics | **PARTIAL** | Dual CS35L41 L/R + earpiece, dual mics (`mic=4`) & AW8697 haptics drivers work; VoiceMemos, volume HUD, system sounds, silent mode & USB-C/BT routing [pending](devices/thyme/CHECKLIST.md#audio-input-voice-memos-and-system-controls) |
-| Camera & Torch | **PARTIAL** | Rear S5KHMX & front S5K3T2 capture real frames with AF and PM8150L flash; pacing & front quality [under test](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
-| Cellular & VoLTE | **PARTIAL** | SDX55M (`pcie2_mhi=2` native `AppleBaseband`/`CommCenter`) 4G LTE & VoLTE outbound calls work; SMS, incoming calls, airplane mode & data toggle [pending](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
-| Dual-SIM | **PARTIAL** | Both SIMs READY and PS-attached; independent line switching [under test](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
+| Audio & Haptics | **PASS** | Dual CS35L41 speakers, Bluetooth A2DP playback, AW8697 haptics & mono ADC1 mic recording verified (eliminated SoundWire 4687.5 Hz slot-collision static; quiet-room `-47.9 dBFS`) |
+| Camera & Torch | **PASS** | Rear S5KHMX & front S5K3T2 switching, PM8150L torch, rear AE `frame_lines_max` deadlock fix & AK7377 AF sweep early-stop verified with zero dropped frames |
+| Cellular & VoLTE | **PARTIAL** | SDX55M (`pcie2_mhi=2` native `AppleBaseband`/`CommCenter`) LTE attach & China Broadnet (`460-15`) SIM recognition work; `460-15` outbound voice (`10099`) currently fails (`vops=0`/IMS provisioning, `err 0x30`) |
+| Dual-SIM | **PARTIAL** | Slot-2 physical SIM maps cleanly to logical slot 1 for carrier detection & PS attach; independent line switching [under test](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
 | GPS / everyday location | **PARTIAL** | Wi-Fi-assisted positioning & map refresh verified; open-sky 3D satellite fix [pending](devices/thyme/CHECKLIST.md#maps-and-positioning) |
 | Wi-Fi (QCA6390) | **PASS** | 2.4/5 GHz WPA2, DHCP/TLS, locale (`CN`), 65 s lock/wake, AP deauth & power auto-rejoin |
-| Bluetooth (QCA6390) | **PARTIAL** | 3 Mbaud H4, A2DP audio, pairing & BlueTool deepsleep work; HFP/SCO calls, AVRCP & HID [pending](devices/thyme/CHECKLIST.md#3-existing-subsystem-daily-driver-completeness) |
-| Live device debugging | **PARTIAL** | Pinned LAN SSH, WinUSB usbmux/Lockdown TLS, AFC & screenshot verified ([details](devices/thyme/docs/debug.md)); USB install & native host discovery pending |
-| Battery & Thermal | **PARTIAL** | Fuel gauge, PM8150B/TSENS/`bq25970` telemetry & locked standby (`~40.5 °C`) verified; cold boot and unlocked 90 Hz desktop (`backboardd` ~44%–46% CPU, ~48%–50% total) overheat (`ram.args` currently sets `thermal_stop=0`), deep sleep & active fast/wireless charge pending |
-| Sensors (SLPI) | **PARTIAL** | LSM6DSO, `mag_cal` 50 Hz AK0991x compass, front/rear ALS & `BMP285` baro work; ADSP ultrasonic proximity & Hall sensor unintegrated |
+| Bluetooth (QCA6390) | **PARTIAL** | 3 Mbaud H4, scan, headphone pairing & A2DP playback verified; HFP/SCO calls, AVRCP & HID [pending](devices/thyme/CHECKLIST.md#3-existing-subsystem-daily-driver-completeness) |
+| Live device debugging | **PASS** | LAN SSH, WinUSB & native Linux `libusb-1.0` usbmux transport, `hdb --usb`, Lockdown TLS, AFC & screenshot verified ([details](devices/thyme/docs/debug.md)) |
+| Battery & Thermal | **PARTIAL** | Fuel gauge, PM8150B/TSENS/`bq25970` telemetry & guards active; 60 Hz pacing + higher DVFS thresholds keep idle at `~495 mA`, battery `36–37 °C`, SoC `49.0 °C` (`backboardd` ~`19%`), deep sleep & fast/wireless charge pending |
+| Sensors (SLPI) | **PASS** | Tightened `fastrpc_early` (`+138.5 ms` / `flags=0x17b`) brings up LSM6DSO accel/gyro, bias-zeroed mag compass, front/rear ALS, `BMP285` baro & orientation |
 | Hexagon CDSP / IR / RTC / WDT | **PASS** | `CDSP` TZ boot & FastRPC session, `/dev/hakios-ir` (38 kHz NEC), SPMI RTC sync, TRNG, APSS WDT |
 | NFC (`nq-nci`) & VPU (`venus`) | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 polling & Venus clock/power prep verified; physical tags & HFI decode pending |
 | Localization & UI | **PARTIAL** | Simplified Chinese UI & PingFang fonts load; Pinyin switching, Settings/CC sync, notifications/alarms & daily app acceptance [pending](devices/thyme/CHECKLIST.md#audio-input-voice-memos-and-system-controls) |
