@@ -72,7 +72,7 @@ static uint32_t dmic_channel = 1;
 static uint32_t mic_chmask;
 static uint32_t mic_path = 1;   /* mixer_paths_overlay_static.xml's ADC path */
 static uint32_t dmic_probe;
-static uint32_t mic_channels = 2;   /* THYME's static handset overlay is stereo */
+static uint32_t mic_channels = 1;   /* mono ADC1 on SoundWire DP1 avoids DP2/ADC4 lane-1 slot collision */
 
 static int say(const char *format, ...) __printflike(1, 2);
 
