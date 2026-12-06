@@ -283,6 +283,7 @@ static inline int cbd_answer(struct cbd_setup *s, uint32_t service, const uint8_
 #define CBD_IMSI_BYTES 8u
 #define CBD_ACTIVATION_TLVS 24u
 #define CBD_ACTIVATION_SIM_TLVS (CBD_ACTIVATION_TLVS + 3u + CBD_ICCID_BYTES + 3u + CBD_IMSI_BYTES)
+#define CBD_ACTIVATION_DUAL_SIM_TLVS (CBD_ACTIVATION_SIM_TLVS + 4u + 3u + CBD_ICCID_BYTES + 3u + CBD_IMSI_BYTES)
 static inline uint32_t cbd_activation_state(uint8_t *tlvs, uint32_t room, const uint8_t *iccid, const uint8_t *imsi)
 {
     const uint8_t state = CBD_ACTIVATED, provisioned = CBD_PROVISIONED, accepted = CBD_ACCEPTED, mode = CBD_ACTIVATION_DISABLED;
@@ -296,6 +297,22 @@ static inline uint32_t cbd_activation_state(uint8_t *tlvs, uint32_t room, const 
     w += cbd_tlv(tlvs + w, room - w, 0x15, &mode, 1);
     if (iccid) w += cbd_tlv(tlvs + w, room - w, 0x42, iccid, CBD_ICCID_BYTES);
     if (iccid && imsi) w += cbd_tlv(tlvs + w, room - w, 0x43, imsi, CBD_IMSI_BYTES);
+    return w;
+}
+static inline uint32_t cbd_activation_state_dual(uint8_t *tlvs, uint32_t room,
+                                                 const uint8_t *iccid1, const uint8_t *imsi1,
+                                                 const uint8_t *iccid2, const uint8_t *imsi2)
+{
+    uint32_t w = cbd_activation_state(tlvs, room, iccid1, imsi1);
+    if (!w) return 0;
+    const uint8_t provisioned = CBD_PROVISIONED;
+    const uint32_t need = (iccid2 ? 4u + 3u + CBD_ICCID_BYTES : 0u) + (iccid2 && imsi2 ? 3u + CBD_IMSI_BYTES : 0u);
+    if (room - w < need) return 0;
+    if (iccid2) {
+        w += cbd_tlv(tlvs + w, room - w, 0x51, &provisioned, 1);
+        w += cbd_tlv(tlvs + w, room - w, 0x46, iccid2, CBD_ICCID_BYTES);
+    }
+    if (iccid2 && imsi2) w += cbd_tlv(tlvs + w, room - w, 0x47, imsi2, CBD_IMSI_BYTES);
     return w;
 }
 
@@ -372,6 +389,23 @@ static inline uint32_t cbd_uim_read_file(const uint8_t *sdu, uint32_t n)
     if (!cbd_sdu_ok(sdu, n) || sdu[0] != 0u || cbd_rd16(sdu + 3) != CBD_UIM_READ_TRANSPARENT) return 0;
     const uint8_t *file = cbd_find(sdu, n, 0x02, &len);
     return file && len >= 3u ? cbd_rd16(file) : 0u;
+}
+/* SIM slot index (0 or 1) from UIM Read Transparent Session Information TLV 0x01 (byte 0: session type). */
+static inline uint8_t cbd_uim_read_slot(const uint8_t *sdu, uint32_t n)
+{
+    uint32_t len = 0;
+    const uint8_t *sess = cbd_find(sdu, n, 0x01, &len);
+    if (!sess || len < 1u) return 0;
+    switch (sess[0]) {
+    case 2u: /* Secondary GW */
+    case 3u: /* Secondary 1X */
+    case 5u: /* Nonprovisioning Slot 2 */
+    case 7u: /* Card Slot 2 */
+    case 9u: /* Logical Channel Slot 2 */
+        return 1;
+    default:
+        return 0;
+    }
 }
 /* The content of a successful read, at most room bytes: its length, or 0. */
 static inline uint32_t cbd_uim_read_content(const uint8_t *sdu, uint32_t n, uint8_t *out, uint32_t room)

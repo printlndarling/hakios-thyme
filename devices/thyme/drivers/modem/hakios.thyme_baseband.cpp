@@ -110,6 +110,21 @@ static uint8_t bb_out[BB_FRAME_MAX];     // answers built under bb_lock
 static struct cbp_client bb_pdp_clients[CBQ_MAX_CLIENTS];
 static uint32_t bb_pdp_owners[CBQ_MAX_CLIENTS];
 static enum wds_binding bb_wds_bindings[CBQ_MAX_CLIENTS];
+static uint8_t bb_wds_sim_slot[CBQ_MAX_CLIENTS];
+// Dual-SIM CommCenter opens ~18 concurrent QMI NAS (0x03) clients, exceeding the X55's
+// ~16-client NAS limit (QMI_ERR_CLIENT_IDS_EXHAUSTED -> NAS stops answering all requests).
+// Multiplex all host NAS clients onto 2 dedicated X55 QRTR ports (one per subscription).
+#define BB_NAS_MUX_PORT_BASE 0x4210u
+#define BB_NAS_PENDING_MAX   64u
+struct bb_nas_pending {
+  uint8_t used, channel, cid, sub;
+  uint16_t mux_txn, orig_txn, msg;
+  uint32_t sent_ms;
+};
+static uint8_t bb_nas_sub[CBQ_MAX_CLIENTS];
+static bool bb_nas_mux_bound[2];
+static uint16_t bb_nas_mux_txn;
+static bb_nas_pending bb_nas_pend[BB_NAS_PENDING_MAX];
 static bb_pdp_if bb_pdp_ifaces[CBP_INTERFACES];
 static uint32_t bb_pdp_next;
 // IP_HW0 is raw IP over QMAP (5): set by the kernel (umi_bb_link) and kept unless ABM's own WDA request changes it.
@@ -710,13 +725,17 @@ static void bb_wda_answer(const uint8_t *sdu, uint32_t n)
 }
 
 // ------------------------------------------------------------------ activation and SIM identity (bb_lock held)
-// The activation indication (coachz_bb_data.h) to the BSP client that registered, with slot one's ICCID and IMSI once read.
-static uint8_t bb_iccid[CBD_ICCID_BYTES], bb_imsi[CBD_IMSI_BYTES], bb_iccid_known, bb_imsi_known, bb_act_known, bb_act_channel, bb_act_cid;
+// The activation indication (coachz_bb_data.h) to the BSP client that registered, with each slot's ICCID and IMSI once read.
+static uint8_t bb_iccid[2][CBD_ICCID_BYTES], bb_imsi[2][CBD_IMSI_BYTES], bb_iccid_known[2], bb_imsi_known[2];
+static uint8_t bb_act_known, bb_act_channel, bb_act_cid;
 static void bb_activation_indicate(void)
 {
   if (!bb_act_known) return;
-  uint8_t tlvs[CBD_ACTIVATION_SIM_TLVS];
-  const uint32_t t = cbd_activation_state(tlvs, sizeof tlvs, bb_iccid_known ? bb_iccid : nullptr, bb_imsi_known ? bb_imsi : nullptr);
+  uint8_t tlvs[CBD_ACTIVATION_DUAL_SIM_TLVS];
+  const uint32_t t = cbd_activation_state_dual(
+      tlvs, sizeof tlvs,
+      bb_iccid_known[0] ? bb_iccid[0] : nullptr, bb_imsi_known[0] ? bb_imsi[0] : nullptr,
+      bb_iccid_known[1] ? bb_iccid[1] : nullptr, bb_imsi_known[1] ? bb_imsi[1] : nullptr);
   const uint32_t n = cbq_private_indication(CBD_BSP_ACTIVATION_REGISTER, CBD_SVC_BSP, bb_act_cid, tlvs, t, bb_out, sizeof bb_out);
   if (!n) return;
   bb_push(bb_act_channel, bb_out, n);
@@ -724,16 +743,17 @@ static void bb_activation_indicate(void)
   if (sent++ < 8) BB_LOG("activation mode disabled (0x15=1) sent\n");
 }
 
-// CommCenter's own EF_ICCID and EF_IMSI reads: client, transaction and file, so the answer can be recognized. Never logged.
-struct bb_sim_read { uint8_t used, channel, cid; uint16_t txn, file; };
-static bb_sim_read bb_sim_reads[8];
+// CommCenter's own EF_ICCID and EF_IMSI reads: client, slot, transaction and file, so the answer can be recognized. Never logged.
+struct bb_sim_read { uint8_t used, channel, cid, slot; uint16_t txn, file; };
+static bb_sim_read bb_sim_reads[16];
 static uint32_t bb_sim_next;
 static void bb_sim_request(const struct cbq_result &r, const uint8_t *sdu)
 {
   if (r.service != CBD_SVC_UIM) return;
   const uint32_t file = cbd_uim_read_file(sdu, r.len);
   if (file != CBD_EF_ICCID && file != CBD_EF_IMSI) return;
-  bb_sim_reads[bb_sim_next++ % 8] = { 1, r.channel, r.cid, cbd_rd16(sdu + 1), (uint16_t)file };
+  const uint8_t slot = cbd_uim_read_slot(sdu, r.len);
+  bb_sim_reads[bb_sim_next++ % 16u] = { 1, r.channel, r.cid, slot, cbd_rd16(sdu + 1), (uint16_t)file };
 }
 static void bb_sim_answer(const struct cbq_result &r, const uint8_t *sdu, uint32_t n)
 {
@@ -758,11 +778,12 @@ static void bb_sim_answer(const struct cbq_result &r, const uint8_t *sdu, uint32
     const uint32_t len = cbd_uim_read_content(sdu, n, ef, sizeof ef);
     const bool iccid = q.file == CBD_EF_ICCID;
     if (iccid ? !cbd_iccid_from_ef(ef, len, value) : !cbd_imsi_from_ef(ef, len, value)) return;
-    uint8_t *have = iccid ? bb_iccid : bb_imsi, *known = iccid ? &bb_iccid_known : &bb_imsi_known;
+    const uint8_t slot = q.slot < 2u ? q.slot : 0u;
+    uint8_t *have = iccid ? bb_iccid[slot] : bb_imsi[slot], *known = iccid ? &bb_iccid_known[slot] : &bb_imsi_known[slot];
     const uint32_t size = iccid ? CBD_ICCID_BYTES : CBD_IMSI_BYTES;
     if (*known && !memcmp(value, have, size)) return;
     memcpy(have, value, size); *known = 1;
-    BB_LOG("slot one %s read from the card, activation indication %s\n", iccid ? "ICCID" : "IMSI",
+    BB_LOG("slot %s %s read from the card, activation indication %s\n", slot ? "two" : "one", iccid ? "ICCID" : "IMSI",
            bb_act_known ? "sent again with it" : "waits for registration");
     bb_activation_indicate();
     return;
@@ -811,8 +832,9 @@ static int bb_private_answer(uint32_t channel, const struct cbq_result &r, const
     bb_act_known = 1; bb_act_channel = (uint8_t)channel; bb_act_cid = r.cid;
     bb_activation_indicate();
     if (bb_activations++ < 4)
-      BB_LOG("activation register answered, state activated, slot one ICCID %s, IMSI %s\n", bb_iccid_known ? "included" : "not read yet",
-             bb_imsi_known ? "included" : "not read yet");
+      BB_LOG("activation register answered, state activated, slot1 ICCID %s IMSI %s, slot2 ICCID %s IMSI %s\n",
+             bb_iccid_known[0] ? "in" : "no", bb_imsi_known[0] ? "in" : "no",
+             bb_iccid_known[1] ? "in" : "no", bb_imsi_known[1] ? "in" : "no");
     return 1;
   }
   return 0;
@@ -820,10 +842,12 @@ static int bb_private_answer(uint32_t channel, const struct cbq_result &r, const
 
 // China Broadnet (PLMN 46015) uses Apple's signed CMCC_cn.bundle (same MOCN VoLTE/IMS stack),
 // whose default Internet APN is "cmnet"; rewrite the 5-byte "cmnet" APN in-place to "cbnet" on
-// WDS Create/Modify Profile (0x27/0x28/0xc7) and Start Network (0x20) when slot one's IMSI is 46015.
-static bool bb_cbn_apn_fix(uint32_t service, uint8_t *sdu, uint32_t n)
+// WDS Create/Modify Profile (0x27/0x28/0xc7) and Start Network (0x20) when the bound SIM slot's IMSI is 46015.
+static bool bb_cbn_apn_fix(uint32_t service, uint8_t sim_slot, uint8_t *sdu, uint32_t n)
 {
-  if (service != CBD_SVC_WDS || !bb_imsi_known || bb_imsi[0] != 0x46 || bb_imsi[1] != 0x01 || (bb_imsi[2] >> 4) != 5u) return false;
+  if (service != CBD_SVC_WDS || sim_slot >= 2u || !bb_imsi_known[sim_slot] ||
+      bb_imsi[sim_slot][0] != 0x46 || bb_imsi[sim_slot][1] != 0x01 || (bb_imsi[sim_slot][2] >> 4) != 5u)
+    return false;
   if (!cbd_sdu_ok(sdu, n) || sdu[0] != 0u) return false;
   const uint32_t msg = cbd_rd16(sdu + 3);
   if (msg != 0x0020u && msg != 0x0027u && msg != 0x0028u && msg != 0x00c7u) return false;
@@ -923,8 +947,12 @@ static void bb_host_write(uint32_t channel, const uint8_t *data, uint32_t len)
   switch (r.kind) {
   case CBQ_TO_HOST:
     // CTL allocation or release may recycle a QRTR port with a different QMUX owner.
-    if (r.service == CBD_SVC_WDS && r.local_port >= CBQ_PORT_BASE && r.local_port < CBQ_PORT_BASE + CBQ_MAX_CLIENTS)
+    if (r.service == CBD_SVC_WDS && r.local_port >= CBQ_PORT_BASE && r.local_port < CBQ_PORT_BASE + CBQ_MAX_CLIENTS) {
       bb_wds_bindings[r.local_port - CBQ_PORT_BASE] = WDS_UNBOUND;
+      bb_wds_sim_slot[r.local_port - CBQ_PORT_BASE] = 0;
+    }
+    if (r.service == CBD_SVC_NAS && r.local_port >= CBQ_PORT_BASE && r.local_port < CBQ_PORT_BASE + CBQ_MAX_CLIENTS)
+      bb_nas_sub[r.local_port - CBQ_PORT_BASE] = 0;
     ims_note_ctl(data, len, bb_out, r.len);
     bb_push(channel, bb_out, r.len);
     if (bb_qmux.ctl_other != bb_ctl_logged) {
@@ -967,9 +995,60 @@ static void bb_host_write(uint32_t channel, const uint8_t *data, uint32_t len)
                cbd_rd16(sdu + 1), r.cid);
       break;
     }
+    // Multiplex all CommCenter NAS (0x03) clients onto 2 X55 QRTR ports (sub 0 / sub 1)
+    // and reject Apple-only 0x55xx vendor NAS commands locally without touching the X55.
+    if (r.service == CBD_SVC_NAS && cbd_sdu_ok(sdu, n) && sdu[0] == CBQ_QMI_REQUEST) {
+      const uint32_t nas_msg = cbd_rd16(sdu + 3);
+      if (nas_msg >= 0x5500u && nas_msg <= 0x55ffu) {
+        const uint32_t m = cbq_private_answer(sdu, CBD_SVC_NAS, r.cid, 0x47u, nullptr, 0, bb_out, sizeof bb_out);
+        if (m) bb_push(channel, bb_out, m);
+        break;
+      }
+      const uint32_t cslot = r.local_port - CBQ_PORT_BASE;
+      if (nas_msg == 0x0045u) {
+        uint32_t vlen = 0;
+        const uint8_t *v = cbd_find(sdu, n, 0x01u, &vlen);
+        const uint8_t sub = (v && vlen >= 1u && v[0] == 1u) ? 1u : 0u;
+        if (cslot < CBQ_MAX_CLIENTS) bb_nas_sub[cslot] = sub;
+        static uint32_t bind_logs;
+        if (bind_logs++ < 16)
+          BB_LOG("NAS mux: cid %u -> sub %u%s\n", r.cid, sub, bb_nas_mux_bound[sub] ? " (cached)" : " (bind X55)");
+        if (bb_nas_mux_bound[sub]) {
+          const uint32_t m = cbq_private_answer(sdu, CBD_SVC_NAS, r.cid, 0u, nullptr, 0, bb_out, sizeof bb_out);
+          if (m) bb_push(channel, bb_out, m);
+          break;
+        }
+        bb_nas_mux_bound[sub] = true;
+      }
+      const uint8_t sub = (cslot < CBQ_MAX_CLIENTS) ? bb_nas_sub[cslot] : 0u;
+      if (n <= sizeof bb_fix) {
+        voice_note("tx", r, sdu, n);
+        uint32_t pi = BB_NAS_PENDING_MAX, oldest = 0;
+        for (uint32_t i = 0; i < BB_NAS_PENDING_MAX; i++) {
+          if (!bb_nas_pend[i].used) { pi = i; break; }
+          if (bb_nas_pend[i].sent_ms < bb_nas_pend[oldest].sent_ms) oldest = i;
+        }
+        if (pi == BB_NAS_PENDING_MAX) pi = oldest;
+        if (++bb_nas_mux_txn == 0u) bb_nas_mux_txn = 1u;
+        const uint16_t mtxn = bb_nas_mux_txn, otxn = (uint16_t)cbd_rd16(sdu + 1);
+        memcpy(bb_fix, sdu, n);
+        bb_fix[1] = (uint8_t)(mtxn & 0xffu);
+        bb_fix[2] = (uint8_t)(mtxn >> 8);
+        bb_nas_pend[pi] = { 1, (uint8_t)r.channel, r.cid, sub, mtxn, otxn, (uint16_t)nas_msg, bb_now_ms() };
+        bb_queue_tx(BB_NAS_MUX_PORT_BASE + sub, r.node, r.port, bb_fix, n);
+      }
+      break;
+    }
     if (r.service == CBD_SVC_WDS) bb_pdp_note(r.local_port, r.cid, r.channel, sdu, n);
     if (r.service == BB_SVC_WDA) bb_wda_request(sdu, n);
     bb_sim_request(r, sdu);
+    const uint32_t wds_slot = r.local_port - CBQ_PORT_BASE;
+    const uint32_t msg = cbd_sdu_ok(sdu, n) && sdu[0] == CBQ_QMI_REQUEST ? cbd_rd16(sdu + 3) : 0u;
+    if (r.service == CBD_SVC_WDS && wds_slot < CBQ_MAX_CLIENTS && msg == 0x00afu) {
+      const uint32_t sub = cbd_u32(sdu, n, 0x01u);
+      if (sub == 1u || sub == 2u) bb_wds_sim_slot[wds_slot] = (uint8_t)(sub - 1u);
+    }
+    const uint8_t sim_slot = (r.service == CBD_SVC_WDS && wds_slot < CBQ_MAX_CLIENTS) ? bb_wds_sim_slot[wds_slot] : 0u;
     // A bind naming only a mux (v23: WDS 0xa2 and QOS 0x2b, answered QMI_ERR_INVALID_ARG 0x30) gets the X55's data port.
     const struct cbd_fix f = cbd_endpoint_fix(r.service, sdu, n, bb_fix, sizeof bb_fix, CBD_EP_PCIE, CBD_EP_IP_HW0);
     if (f.len) {
@@ -984,7 +1063,7 @@ static void bb_host_write(uint32_t channel, const uint8_t *data, uint32_t len)
         BB_LOG("DMS operating mode %u (%s) sent as low power (1): the X55 is not restarted here\n", mode,
                mode == UBP_MODE_RESET ? "reset" : "shutting down");
         sdu = bb_fix;
-      } else if (bb_cbn_apn_fix(r.service, bb_fix, n)) {
+      } else if (bb_cbn_apn_fix(r.service, sim_slot, bb_fix, n)) {
         sdu = bb_fix;
       }
     }
@@ -997,13 +1076,11 @@ static void bb_host_write(uint32_t channel, const uint8_t *data, uint32_t len)
       0x00, 0xaf, 0xfe, 0xaf, 0x00, 0x07, 0x00,
       0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00
     };
-    const uint32_t slot = r.local_port - CBQ_PORT_BASE;
-    if (r.service != CBD_SVC_WDS || slot >= CBQ_MAX_CLIENTS) {
+    if (r.service != CBD_SVC_WDS || wds_slot >= CBQ_MAX_CLIENTS) {
       bb_forward(r, sdu, n);
       break;
     }
-    enum wds_binding &binding = bb_wds_bindings[slot];
-    const uint32_t msg = cbd_sdu_ok(sdu, n) && sdu[0] == CBQ_QMI_REQUEST ? cbd_rd16(sdu + 3) : 0u;
+    enum wds_binding &binding = bb_wds_bindings[wds_slot];
     const enum wds_bind_action action = wds_bind_action_for(binding, msg);
     if (action == WDS_BIND_BEFORE && bb_queue_tx(r.local_port, r.node, r.port, wds_bind_sub1, sizeof wds_bind_sub1))
       binding = WDS_FALLBACK;
@@ -1539,6 +1616,9 @@ public:
       for (uint32_t i = 0; i < CBQ_MAX_CLIENTS; i++)
         if (bb_qmux.client[i].used && bb_qmux.client[i].channel < CBQ_CHANNELS) ubp_forget(&bb_pending, CBQ_PORT_BASE + i);
       const uint32_t freed = cbq_reset_host_clients(&bb_qmux);
+      bzero(bb_nas_sub, sizeof bb_nas_sub);
+      bzero(bb_nas_pend, sizeof bb_nas_pend);
+      bzero(bb_wds_sim_slot, sizeof bb_wds_sim_slot);
       cellinfo_prune();
       // Report what is really there: only a live link may be called untouched. umi_modem.c holds PERST after a fault and
       // restarts the X55 itself, so a reset ABM asks for while the transport is dead is what starts (or retries) that
@@ -2036,6 +2116,9 @@ extern "C" void umi_bb_modem_lost(void)
   bzero(bb_pdp_clients, sizeof bb_pdp_clients);
   bzero(bb_pdp_owners, sizeof bb_pdp_owners);
   bzero(bb_wds_bindings, sizeof bb_wds_bindings);
+  bzero(bb_wds_sim_slot, sizeof bb_wds_sim_slot);
+  bzero(bb_nas_sub, sizeof bb_nas_sub);
+  bzero(bb_nas_pend, sizeof bb_nas_pend);
   ims_audit.registration = -1; ims_audit.pending = false; ims_audit.bound = false;
   ims_audit.release = false; ims_audit.port = 0; ims_audit.next_at = bb_now_ms();
   ims_imss_chain = 0;   /* the 0x2a control-point registration died with the modem: redo the preamble */
@@ -2073,7 +2156,8 @@ extern "C" void umi_bb_del_server(uint32_t service, uint32_t node, uint32_t port
   if (service == UCI_SERVICE && cellinfo.node == node && cellinfo.port == port) {
     cellinfo_finish(3); cellinfo.pending = false; cellinfo.port = 0; cellinfo.sampled = false; cellinfo.release = true;
   }
-  if (service == CBD_SVC_WDS) { bzero(bb_pdp_clients, sizeof bb_pdp_clients); bzero(bb_wds_bindings, sizeof bb_wds_bindings); }
+  if (service == CBD_SVC_WDS) { bzero(bb_pdp_clients, sizeof bb_pdp_clients); bzero(bb_wds_bindings, sizeof bb_wds_bindings); bzero(bb_wds_sim_slot, sizeof bb_wds_sim_slot); }
+  if (service == CBD_SVC_NAS) { bzero(bb_nas_sub, sizeof bb_nas_sub); bzero(bb_nas_pend, sizeof bb_nas_pend); bb_nas_mux_bound[0] = bb_nas_mux_bound[1] = false; }
   IOLockUnlock(bb_lock);
   BB_LOG("X55 service %u left (node %u port %u)\n", service, node, port);
 }
@@ -2130,6 +2214,52 @@ extern "C" int umi_bb_qrtr(uint32_t dst_port, uint32_t src_node, uint32_t src_po
       gnss_receive(src_node, src_port, static_cast<const uint8_t *>(body), size);
       IOLockUnlock(bb_lock);
     }
+    return 1;
+  }
+  if (dst_port == BB_NAS_MUX_PORT_BASE || dst_port == BB_NAS_MUX_PORT_BASE + 1u) {
+    if (!bb_published) return 1;
+    const uint8_t *sdu = static_cast<const uint8_t *>(body);
+    if (size < CBQ_SDU_HDR || CBQ_HDR + size > sizeof bb_out) return 1;
+    const uint8_t sub = (uint8_t)(dst_port - BB_NAS_MUX_PORT_BASE);
+    IOLockLock(bb_lock);
+    if (sdu[0] == CBQ_QMI_RESPONSE) {
+      const uint16_t mtxn = (uint16_t)cbd_rd16(sdu + 1);
+      for (uint32_t i = 0; i < BB_NAS_PENDING_MAX; i++) {
+        bb_nas_pending &p = bb_nas_pend[i];
+        if (!p.used || p.sub != sub || p.mux_txn != mtxn) continue;
+        p.used = 0;
+        static uint32_t bb_nas_mux_rx_logged;
+        if (bb_nas_mux_rx_logged < 8u) {
+          bb_nas_mux_rx_logged++;
+          BB_LOG("NAS mux rx: sub %u msg 0x%x cid %u\n", sub, (uint32_t)cbd_rd16(sdu + 3), p.cid);
+        }
+        cbq_frame_header(bb_out, size, CBD_SVC_NAS, p.cid);
+        memcpy(bb_out + CBQ_HDR, sdu, size);
+        bb_out[CBQ_HDR + 1] = (uint8_t)(p.orig_txn & 0xffu);
+        bb_out[CBQ_HDR + 2] = (uint8_t)(p.orig_txn >> 8);
+        struct cbq_result r = { CBQ_TO_HOST, CBQ_HDR + size, src_node, src_port, dst_port, p.channel, CBD_SVC_NAS, p.cid };
+        voice_note("rx", r, bb_out + CBQ_HDR, size);
+        bb_vops_claim(CBD_SVC_NAS, bb_out, CBQ_HDR + size);
+        bb_push(p.channel == 0 ? CBH_QMUX1 : CBH_QMUX2, bb_out, CBQ_HDR + size);
+        break;
+      }
+    } else if (sdu[0] == CBQ_QMI_INDICATION) {
+      bool noted = false;
+      for (uint32_t i = 0; i < CBQ_MAX_CLIENTS; i++) {
+        const struct cbq_client &c = bb_qmux.client[i];
+        if (!c.used || c.private_service || c.service != CBD_SVC_NAS || bb_nas_sub[i] != sub) continue;
+        cbq_frame_header(bb_out, size, CBD_SVC_NAS, c.cid);
+        memcpy(bb_out + CBQ_HDR, sdu, size);
+        if (!noted) {
+          struct cbq_result r = { CBQ_TO_HOST, CBQ_HDR + size, src_node, src_port, dst_port, c.channel, CBD_SVC_NAS, c.cid };
+          voice_note("rx", r, bb_out + CBQ_HDR, size);
+          noted = true;
+        }
+        bb_vops_claim(CBD_SVC_NAS, bb_out, CBQ_HDR + size);
+        bb_push(c.channel == 0 ? CBH_QMUX1 : CBH_QMUX2, bb_out, CBQ_HDR + size);
+      }
+    }
+    IOLockUnlock(bb_lock);
     return 1;
   }
   if (dst_port < CBQ_PORT_BASE || dst_port >= CBQ_PORT_BASE + CBQ_MAX_CLIENTS) return 0;
@@ -2285,6 +2415,16 @@ extern "C" unsigned umi_bb_poll(umi_bb_send_t send, umi_bb_release_t release)
            late.txn, late.cid, late.port);
     if (cbq_client_find(&bb_qmux, late.channel, late.service, late.cid) == (int)(late.port - CBQ_PORT_BASE))
       bb_answer_error(late.channel, late.service, late.cid, late.txn, late.message, UBP_ERR_INTERNAL, "X55 silent");
+  }
+  const uint32_t now_ms = bb_now_ms();
+  for (uint32_t i = 0; i < BB_NAS_PENDING_MAX; i++) {
+    bb_nas_pending &p = bb_nas_pend[i];
+    if (p.used && now_ms - p.sent_ms >= UBP_ANSWER_MS) {
+      p.used = 0;
+      BB_LOG("no answer from the X55 in %u ms: svc 0x3 msg 0x%x txn %u cid %u sub %u\n", UBP_ANSWER_MS, p.msg, p.orig_txn, p.cid, p.sub);
+      if (cbq_client_find(&bb_qmux, p.channel, CBD_SVC_NAS, p.cid) >= 0)
+        bb_answer_error(p.channel, CBD_SVC_NAS, p.cid, p.orig_txn, p.msg, UBP_ERR_INTERNAL, "X55 silent");
+    }
   }
   IOLockUnlock(bb_lock);
   for (uint32_t i = 0; i < n; i++) {

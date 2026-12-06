@@ -218,7 +218,8 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
 /redwood/lib/libhakios.prefs.dylib Preferences
 /redwood/lib/libhakios.hfr.dylib @apps
 /redwood/lib/libhakios.sydexc.dylib syncdefaultsd
-/redwood/lib/libhakios.bluetooth.dylib bluetoothd"}
+/redwood/lib/libhakios.bluetooth.dylib bluetoothd
+/redwood/lib/libhakios.commcenter.dylib CommCenter"}
 # WEATHERLOG=1: the Weather app started with a library that says every URL request it makes
 # (src/inject_weatherlog.m; docs/weather-data-shim.md)
 if [ -n "${WEATHERLOG:-}" ]; then
@@ -453,6 +454,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.bluetooth.dylib \
 			-framework CoreFoundation -framework IOKit -lobjc \
 			-o obj/libhakios.bluetooth.dylib src/inject_bluetooth.c
+		$DYN -dynamiclib -install_name /redwood/lib/libhakios.commcenter.dylib \
+			-framework CoreFoundation -lMobileGestalt \
+			-o obj/libhakios.commcenter.dylib src/inject_commcenter.c
 		# The QCA bootstrap responder, and the computer name Bluetooth Settings reads through
 		# SCDynamicStoreCopyComputerName (src/umi_bluetool.c, src/scname.c).
 		if [ "${BLUETOOTH-0}" = 1 ]; then
@@ -643,6 +647,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.media.dylib ] && cp obj/libhakios.media.dylib root/lib/     # (as with cpu_test)
 	[ -f obj/libhakios.app.dylib ] && cp obj/libhakios.app.dylib root/lib/
 	[ -f obj/libhakios.bluetooth.dylib ] && cp obj/libhakios.bluetooth.dylib root/lib/
+	[ -f obj/libhakios.commcenter.dylib ] && cp obj/libhakios.commcenter.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
 	[ -f obj/libhakios.prefs.dylib ] && cp obj/libhakios.prefs.dylib root/lib/
 		cp obj/libhakios.hfr.dylib root/lib/
