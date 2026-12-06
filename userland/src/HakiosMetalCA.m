@@ -2152,7 +2152,9 @@ hm_boot_arg_set(const char *what)
 			if (strncmp(at, "/private", 8) == 0) {
 				at += 8;        /* dyld reports /private/var/... : /var is a link to /private/var */
 			}
-			application = application && strncmp(at, "/var/containers/Bundle/Application/", 35) == 0;
+			application = application &&
+			    (strncmp(at, "/var/containers/Bundle/Application/", 35) == 0 ||
+			     strncmp(at, "/var/jb/Applications/", 21) == 0);
 			if (!application && !window_server) {
 				HM_ONCE("%s (%s) is outside the Metal app scope\n",
 				    name ? name : "?", path);
