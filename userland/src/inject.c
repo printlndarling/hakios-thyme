@@ -1420,15 +1420,18 @@ sensor_thread(void *arg)
 				double sx = mag_max[0] - mag_min[0];
 				double sy = mag_max[1] - mag_min[1];
 				double sz = mag_max[2] - mag_min[2];
-				if (sx >= 20.0 && sy >= 20.0) {
+				if (sx >= 20.0 || fabs(ux) > 95.0) {
 					ux -= 0.5 * (mag_max[0] + mag_min[0]);
+				}
+				if (sy >= 20.0 || fabs(uy) > 95.0) {
 					uy -= 0.5 * (mag_max[1] + mag_min[1]);
-					if (sz >= 20.0) {
-						uz -= 0.5 * (mag_max[2] + mag_min[2]);
-					}
-				} else if (!mag_bias_logged) {
+				}
+				if (sz >= 20.0 || fabs(uz) > 95.0) {
+					uz -= 0.5 * (mag_max[2] + mag_min[2]);
+				}
+				if (sx < 20.0 && sy < 20.0 && !mag_bias_logged) {
 					mag_bias_logged = true;
-					say("hakios: sensor: mag norm=%.1f uT (>95 uT, awaiting mag_cal or rotation)\n", norm);
+					say("hakios: sensor: mag norm=%.1f uT (>95 uT, zeroing static bias while rotating)\n", norm);
 				}
 			}
 			IOHIDEventRef ev = IOHIDEventCreateCompassEvent(NULL, mach_absolute_time(), ux, uy, uz, 0);

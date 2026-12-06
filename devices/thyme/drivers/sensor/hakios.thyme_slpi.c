@@ -6086,11 +6086,18 @@ fastrpc_call_as(uint32_t client_id, uint32_t tid, uint32_t handle, uint32_t sc, 
 	}
 	printf("slpi: fastrpc: > %s client %u tid %u handle %u sc %#x ctx %#x addr %#llx size %u\n", what, client_id, tid, handle, sc,
 	    context, physical, size);
-	for (unsigned ms = 0; ms < wait_ms; ms++) {
+	bool fast_poll = fastrpc_early && fastrpc_registered_us == 0;
+	unsigned polls = fast_poll ? wait_ms * 5u : wait_ms;
+
+	for (unsigned i = 0; i < polls; i++) {
 		if (fastrpc_responses[slot].seen && fastrpc_responses[slot].ctx == context) {
 			break;
 		}
-		sleep_ms(1);
+		if (fast_poll) {
+			sleep_us(200);
+		} else {
+			sleep_ms(1);
+		}
 	}
 	if (!(fastrpc_responses[slot].seen && fastrpc_responses[slot].ctx == context)) {
 		printf("slpi: fastrpc: %s: no response in %u ms\n", what, wait_ms);
@@ -8169,7 +8176,11 @@ fastrpc_phone_chain(uint64_t physical, uint32_t shared_offset, bool shared, uint
 				}
 				break;
 			}
-			sleep_ms(1);
+			if (fastrpc_early) {
+				sleep_us(500);
+			} else {
+				sleep_ms(1);
+			}
 		}
 	}
 	if (fastrpc_grow_after) {
@@ -8193,7 +8204,11 @@ fastrpc_phone_chain(uint64_t physical, uint32_t shared_offset, bool shared, uint
 			if (inited && fastrpc_call_retval == 0) {
 				break;
 			}
-			sleep_ms(1);
+			if (fastrpc_early) {
+				sleep_us(500);
+			} else {
+				sleep_ms(1);
+			}
 		}
 		if (!inited || fastrpc_call_retval != 0) {
 			return;
@@ -8210,7 +8225,7 @@ fastrpc_phone_chain(uint64_t physical, uint32_t shared_offset, bool shared, uint
 	for (unsigned t = 0; t < (fastrpc_early ? 250u : 1u) && handle == 0; t++) {
 		handle = fastrpc_open_name("adsp_default_listener", physical, shared_offset, packet, reply, 5000);
 		if (handle == 0 && fastrpc_early) {
-			sleep_ms(2);
+			sleep_us(500);
 		}
 	}
 	if (handle == 0) {
@@ -10865,7 +10880,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
-		sleep_us(1000);
+		sleep_us(fastrpc_early && fastrpc_registered_us == 0 ? 200 : 1000);
 		doorbells();
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
 			last = words;
@@ -11138,8 +11153,8 @@ step_link(void)
 		return false;
 	}
 	thread_deallocate(thread);
-	for (unsigned tick = 0; tick < 10000 && (!glink.channel[CHANNEL_QRTR].open || (fastrpc_early && !glink.channel[CHANNEL_FASTRPC].open)) && !glink.broken; tick++) {
-		sleep_us(fastrpc_early ? 500 : 1000);
+	for (unsigned tick = 0; tick < 25000 && !(fastrpc_early ? glink.channel[CHANNEL_FASTRPC].open : glink.channel[CHANNEL_QRTR].open) && !glink.broken; tick++) {
+		sleep_us(fastrpc_early ? 200 : 1000);
 	}
 	if (!fastrpc_early) {
 		sleep_ms(50);
@@ -11148,7 +11163,7 @@ step_link(void)
 	    "the DSP also opened \"%s\" \"%s\" \"%s\" \"%s\"\n", step, (now_us() - began) / 1000, glink.agreed ? "agreed" :
 	    "NOT AGREED", glink.features, glink.channel[CHANNEL_QRTR].open ? "OPEN" : "NOT OPEN",
 	    glink.channel[CHANNEL_APR].open ? "OPEN" : "NOT OPEN", glink.others[0], glink.others[1], glink.others[2], glink.others[3]);
-	return glink.channel[CHANNEL_QRTR].open;
+	return fastrpc_early ? glink.channel[CHANNEL_FASTRPC].open : glink.channel[CHANNEL_QRTR].open;
 }
 
 /* ---- step 10: QRTR ---------------------------------------------------------------------------------- */
@@ -11160,7 +11175,7 @@ step_qrtr(void)
 {
 	unsigned services = 0;
 
-	if (!glink.channel[CHANNEL_QRTR].open) {
+	if (!glink.channel[CHANNEL_QRTR].open && !(fastrpc_early && glink.channel[CHANNEL_FASTRPC].open)) {
 		return false;
 	}
 	uint32_t sns_on = keep ? 1u : 0u, fastrpc_smmu = keep ? 2u : 0u, fastrpc_call = keep ? 9u : 0u;
@@ -11245,31 +11260,35 @@ step_qrtr(void)
 	PE_parse_boot_argn("fastrpc_early", &fastrpc_early, sizeof(fastrpc_early));
 	PE_parse_boot_argn("slpi_listen", &listen_seconds, sizeof(listen_seconds));
 	announce("listen to QRTR on the channel: the DSP's hello (answered from the link's thread), and the services it tells of");
-	if (sns_on) {
-		sns_reg_advertise();
-	}
-	servreg_loc_advertise();
 	if (fastrpc_early) {
 		/*
 		 * The sensor process starts with the DSP and reads its registry once, when its PD
-		 * starts: step 10's order (after this listen) is too late for it, so the listener is
-		 * brought up here, as the FastRPC channel opens.
+		 * starts: waiting for QRTR/advertising or reading SMMU debug state adds milliseconds
+		 * to the critical path before adsp_default_listener_register completes, so register
+		 * the listener first as the FastRPC channel opens.
 		 */
 		for (unsigned ms = 0; ms < 5000 && !glink.channel[CHANNEL_FASTRPC].open; ms++) {
 			sleep_ms(1);
 		}
 		printf("slpi: %u: FastRPC early: the channel is %s; the listener comes before the listen\n", step,
 		    glink.channel[CHANNEL_FASTRPC].open ? "open" : "NOT OPEN");
-		if (fastrpc_smmu) {
-			fastrpc_smmu_look();
-		}
 		if (fastrpc_smmu >= 2) {
 			fastrpc_smmu_bypass();
 		}
 		if (fastrpc_call && fastrpc_smmu >= 2) {
 			fastrpc_first_calls(fastrpc_call);
 		}
+		for (unsigned ms = 0; ms < 5000 && !glink.channel[CHANNEL_QRTR].open && !glink.broken; ms++) {
+			sleep_ms(1);
+		}
+		if (!glink.channel[CHANNEL_QRTR].open) {
+			return false;
+		}
 	}
+	if (sns_on) {
+		sns_reg_advertise();
+	}
+	servreg_loc_advertise();
 	for (unsigned ms = 0; ms < listen_seconds * 1000; ms++) {
 		sleep_ms(1);
 	}
