@@ -5,31 +5,31 @@
 **Device fork of [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) for the Xiaomi Mi 10S (`thyme`, Snapdragon 870 / SM8250-AC).**
 Boots Apple's open-source Darwin/XNU kernel (`xnu-8796.121.2`) directly from RAM without modifying Android or user partitions, keeping verified `thyme` hardware drivers alongside selectively merged upstream improvements.
 
-> Every `PASS` below is verified on a physical Xiaomi Mi 10S. Full checklist lives in [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md).
+> `PASS` means verified end-to-end on physical Xiaomi Mi 10S hardware; `PARTIAL` marks modules where the driver or bring-up path works but thermal, stability, or daily-driver acceptance items remain open. Full checklist lives in [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md).
 
 ## Hardware & Feature Status
 
 | Subsystem | Status | Summary |
 |---|---|---|
-| Boot & SpringBoard | **PASS** | Detached daily RAM boot (`SCENE=daily`) to `launchd`, `backboardd`, SpringBoard, and Settings |
-| CPU & Runtime DVFS | **PASS** | 7 cores active; 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz) + thermal cap |
-| Display & Refresh | **PASS** | 1080 × 2340 OLED, hardware 90 Hz (`INTF_1` TE-synced, 0 missed scans), DCS brightness & lock blanking |
+| Boot & SpringBoard | **PASS** | Detached daily RAM boot (`SCENE=daily` via `devices/thyme/ram-boot.bat` / `ram-boot.sh`) to `launchd`, `backboardd`, SpringBoard, and Settings |
+| CPU & Runtime DVFS | **PARTIAL** | 7 cores active with EPSS scaling and thermal cap; 8-core/UFS probes verified, but desktop load stays elevated and `CPU0` is held back by default |
+| Display & Refresh | **PARTIAL** | 1080 × 2340 OLED, hardware 90 Hz (`INTF_1` TE-synced), DCS brightness & lock blanking; low-brightness stability, auto-brightness & 60/90 Hz switching [pending](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
 | GPU (OpenGL) & DVFS | **PASS** | Adreno 650 Mesa/Freedreno HW rendering + GMU HFI runtime DVFS (305–587 MHz) |
 | Metal | **PARTIAL** | `hakios-metal` builds (`metal_apps=1` compositor fix); system `MTLDevice` stability pending |
 | Touch & Buttons | **PASS** | FTS521 multi-touch, gestures, power & volume keys |
-| Audio & Haptics | **PASS** | Dual CS35L41 L/R + earpiece, 0-short-read mics (VoiceMemos), 15 s retry recovery, AW8697 CoreHaptics |
+| Audio & Haptics | **PARTIAL** | Dual CS35L41 L/R + earpiece, dual mics (`mic=4`) & AW8697 haptics drivers work; VoiceMemos, volume HUD, system sounds, silent mode & USB-C/BT routing [pending](devices/thyme/CHECKLIST.md#audio-input-voice-memos-and-system-controls) |
 | Camera & Torch | **PARTIAL** | Rear S5KHMX & front S5K3T2 capture real frames with AF and PM8150L flash; pacing & front quality [under test](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
-| Cellular & VoLTE | **PASS** | SDX55M (`pcie2_mhi=2` native `AppleBaseband`/`CommCenter`), 4G LTE dual-stack + VoLTE (`Mav17`) |
+| Cellular & VoLTE | **PARTIAL** | SDX55M (`pcie2_mhi=2` native `AppleBaseband`/`CommCenter`) 4G LTE & VoLTE outbound calls work; SMS, incoming calls, airplane mode & data toggle [pending](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
 | Dual-SIM | **PARTIAL** | Both SIMs READY and PS-attached; independent line switching [under test](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
-| GPS / everyday location | **PASS** | Map positioning & refresh verified; open-sky 3D fix tracked in [checklist](devices/thyme/CHECKLIST.md#maps-and-positioning) |
+| GPS / everyday location | **PARTIAL** | Wi-Fi-assisted positioning & map refresh verified; open-sky 3D satellite fix [pending](devices/thyme/CHECKLIST.md#maps-and-positioning) |
 | Wi-Fi (QCA6390) | **PASS** | 2.4/5 GHz WPA2, DHCP/TLS, locale (`CN`), 65 s lock/wake, AP deauth & power auto-rejoin |
-| Bluetooth (QCA6390) | **PASS** | 3 Mbaud H4, discovery, phone pairing, headphone A2DP audio & BlueTool deepsleep |
+| Bluetooth (QCA6390) | **PARTIAL** | 3 Mbaud H4, A2DP audio, pairing & BlueTool deepsleep work; HFP/SCO calls, AVRCP & HID [pending](devices/thyme/CHECKLIST.md#3-existing-subsystem-daily-driver-completeness) |
 | Live device debugging | **PARTIAL** | Pinned LAN SSH, WinUSB usbmux/Lockdown TLS, AFC & screenshot verified ([details](devices/thyme/docs/debug.md)); USB install & native host discovery pending |
-| Battery & Thermal | **PASS** | Fuel gauge, `bq25970`/`fsa4480` telemetry, stepwise EPSS DVFS & `CPU0` `WFE` (`~40.5 °C` standby, `~50.2 °C` desktop) |
-| Sensors (SLPI) | **PASS** | LSM6DSO, `mag_cal` 50 Hz AK0991x compass, front `TCS3701` + rear `TSL2540` ALS, `BMP285` baro, pedometer, orient |
+| Battery & Thermal | **PARTIAL** | Fuel gauge, PM8150B/TSENS/`bq25970` telemetry & locked standby (`~40.5 °C`) verified; cold boot and unlocked 90 Hz desktop (`backboardd` ~44%–46% CPU, ~48%–50% total) overheat (`ram.args` currently sets `thermal_stop=0`), deep sleep & active fast/wireless charge pending |
+| Sensors (SLPI) | **PARTIAL** | LSM6DSO, `mag_cal` 50 Hz AK0991x compass, front/rear ALS & `BMP285` baro work; ADSP ultrasonic proximity & Hall sensor unintegrated |
 | Hexagon CDSP / IR / RTC / WDT | **PASS** | `CDSP` TZ boot & FastRPC session, `/dev/hakios-ir` (38 kHz NEC), SPMI RTC sync, TRNG, APSS WDT |
 | NFC (`nq-nci`) & VPU (`venus`) | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 polling & Venus clock/power prep verified; physical tags & HFI decode pending |
-| Localization & UI | **PASS** | Boots directly in Simplified Chinese with PingFang fonts and Pinyin keyboard |
+| Localization & UI | **PARTIAL** | Simplified Chinese UI & PingFang fonts load; Pinyin switching, Settings/CC sync, notifications/alarms & daily app acceptance [pending](devices/thyme/CHECKLIST.md#audio-input-voice-memos-and-system-controls) |
 | Baidu Maps compatibility | **PARTIAL** | Roads and labels verified with [app-only Metal](devices/thyme/docs/ram-boot.md#app-only-metal) |
 | Sileo & TrollStore | **PASS** | Sileo (11 CN/rootless repos, no Canister nag), TrollStore (`ldid` ready), TrollApps (6 CN sources) |
 | Storage & Dual-Mode Boot | **PARTIAL** | RAM boot and archive restore verified on thyme. UFS installation has booted in QEMU and awaits device testing. |

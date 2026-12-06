@@ -5,31 +5,31 @@
 **本项目为 [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) 的小米 10S（`thyme`，骁龙 870 / SM8250-AC）长期维护分支。**
 系统默认以 RAM 方式引导 Apple 开源 Darwin/XNU 内核（`xnu-8796.121.2`），不刷写、不修改原有 Android 分区与用户数据；保留经真机验证的 `thyme` 专属驱动与修复，并选择性合并上游通用更新。
 
-> 下表所有 `PASS` 均经小米 10S 真机实测验证。完整逐项清单请见 [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md)。
+> 下表 `PASS` 表示已在小米 10S 真机完成端到端实测；`PARTIAL` 表示驱动或基础路径已打通，但仍存在发热、稳定性或日常使用待验收项。完整逐项清单请见 [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md)。
 
 ## 硬件与功能状态
 
 | 功能模块 | 状态 | 实测摘要 |
 |---|---|---|
-| 系统启动与桌面 | **PASS** | `SCENE=daily` 独立脱线启动（`boot-hakios-ram.bat`）至 `launchd`、`backboardd` 与 SpringBoard |
-| CPU 与动态调频 | **PASS** | 默认 7 核在线，支持 EPSS 调频与温控。独立 RAM Boot 已验证真机 8 核与原生 UFS |
-| 显示与刷新率 | **PASS** | 1080 × 2340 OLED，真硬件 90 Hz（`INTF_1` TE 同步零漏扫）、DCS 亮度与锁屏灭背光 |
+| 系统启动与桌面 | **PASS** | `SCENE=daily` 独立脱线启动（`devices/thyme/ram-boot.bat` / `ram-boot.sh`）至 `launchd`、`backboardd` 与 SpringBoard |
+| CPU 与动态调频 | **PARTIAL** | 默认 7 核在线并支持 EPSS 调频，独立 RAM Boot 已验证 8 核与原生 UFS；桌面态负载偏高且 `CPU0` 尚未默认放开 |
+| 显示与刷新率 | **PARTIAL** | 1080 × 2340 OLED，90 Hz（`INTF_1` TE 同步）与锁屏灭背光已通；低亮度稳定性、自动亮度与 60/90 Hz 动态切换[待验收](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
 | GPU（OpenGL）与调频 | **PASS** | Adreno 650 经 Mesa/Freedreno 硬件渲染 + GMU HFI 运行时调频（305–587 MHz） |
 | Metal | **PARTIAL** | `hakios-metal` 可编译（已修 `metal_apps=1` `backboardd` 豁免）；系统 `MTLDevice` 稳定性待测 |
 | 触控与按键 | **PASS** | FTS521 多点触控、手势、电源键与音量键正常 |
-| 音频与触感 | **PASS** | 双 CS35L41 立体声+听筒（15 s 防休眠恢复）、语音备忘录零断流双麦、AW8697 CoreHaptics |
+| 音频与触感 | **PARTIAL** | 双 CS35L41 立体声/听筒、双麦（`mic=4`）与 AW8697 触感驱动已通；原生语音备忘录、音量 HUD、系统提示音、静音模式及 USB-C/BT 自动切换[待验收](devices/thyme/CHECKLIST.md#audio-input-voice-memos-and-system-controls) |
 | 相机与闪光灯 | **PARTIAL** | 前后摄均出真图、支持自动对焦与闪光灯；取景跟手性与前摄画质[待验收](devices/thyme/CHECKLIST.md#camera-photos-and-display) |
-| 蜂窝与通话 | **PASS** | SDX55M（`pcie2_mhi=2` 原生 `AppleBaseband`/`CommCenter`）、4G LTE 双栈与 VoLTE（`Mav17`） |
+| 蜂窝与通话 | **PARTIAL** | SDX55M（`pcie2_mhi=2` 原生 `AppleBaseband`/`CommCenter`）4G LTE 与 VoLTE 去电已通；短信收发、来电接听、飞行模式及数据开关[待验收](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
 | 双卡 | **PARTIAL** | 双 SIM 就绪并完成分组域附着；独立切卡与双卡设置[待验收](devices/thyme/CHECKLIST.md#cellular-phone-and-messages) |
-| GPS 与日常定位 | **PASS** | 真机定位与地图刷新已确认；室外纯卫星 3D 定位见[检查清单](devices/thyme/CHECKLIST.md#maps-and-positioning) |
+| GPS 与日常定位 | **PARTIAL** | Wi-Fi 辅助定位与地图刷新已确认；室外纯卫星 3D 定位[待验收](devices/thyme/CHECKLIST.md#maps-and-positioning) |
 | Wi-Fi（QCA6390） | **PASS** | 2.4/5 GHz WPA2、DHCP/TLS、国家码（`CN`）、65 s 锁屏唤醒、AP 踢下线与断电自动重连 |
-| 蓝牙（QCA6390） | **PASS** | 3 Mbaud H4、蓝牙耳机 A2DP 播放、手机配对与 BlueTool 休眠 |
+| 蓝牙（QCA6390） | **PARTIAL** | 3 Mbaud H4、耳机 A2DP 播放、配对与 BlueTool 休眠已通；HFP/SCO 通话、AVRCP 与 HID 键盘鼠标[待测](devices/thyme/CHECKLIST.md#3-existing-subsystem-daily-driver-completeness) |
 | 真机调试与 USB | **PARTIAL** | LAN SSH、WinUSB usbmux/Lockdown TLS、AFC 传输与截图已验证（见[调试说明](devices/thyme/docs/debug.md)）；USB 安装与助手识别待通 |
-| 电池与温控 | **PASS** | 电量计、PM8150B 原生温度、净电流及低电量保护读数、`bq25970`/`fsa4480` 遥测、渐进式 EPSS 调频及启动上限逐档释放、`CPU0` `WFE`（待机 `~40.5 °C`，桌面 `~50.2 °C`） |
-| 传感器（SLPI） | **PASS** | LSM6DSO、50 Hz `mag_cal` 指南针、前 `TCS3701` + 后 `TSL2540` 光感、气压计、计步与朝向 |
+| 电池与温控 | **PARTIAL** | 电量计、PM8150B/TSENS/`bq25970` 遥测与锁屏待机（`~40.5 °C`）已测；但冷启动或 90 Hz 解锁桌面（`backboardd` 约 44%–46% CPU、整机约 48%–50%）易发烫（当前 `ram.args` 暂设 `thermal_stop=0`），深睡与主动快充/无线充待通 |
+| 传感器（SLPI） | **PARTIAL** | LSM6DSO、50 Hz `mag_cal` 指南针、前后光感与气压计已通；ADSP 超声波距离传感器与霍尔传感器尚未接入 |
 | CDSP / 红外 / RTC / WDT | **PASS** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗、CPU0 真机 PSCI 回退 |
 | NFC 与视频 VPU | **PARTIAL** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬解待通 |
-| 中文界面与日常应用 | **PASS** | 开机默认简体中文界面、苹方字体及拼音输入法 |
+| 中文界面与日常应用 | **PARTIAL** | 开机默认简体中文界面与苹方字体；拼音切换、设置与控制中心联动、通知闹钟及系统应用日常交互[待验收](devices/thyme/CHECKLIST.md#audio-input-voice-memos-and-system-controls) |
 | Sileo 与巨魔商店 | **PASS** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
 | 存储与双模式引导 | **PARTIAL** | 真机已验证 RAM 启动和归档恢复。QEMU 已从原生 UFS 启动到 SpringBoard，验证了 HFSX 日志重放与 SQLite 数据恢复。离线已验证保留数据的 F2FS 缩容、GPT 回滚及 APFS 系统恢复。真机安装待测。 |
 
