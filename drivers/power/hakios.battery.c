@@ -179,7 +179,29 @@ battery_poll(void)
 		battery_page_ignored++;
 		return;
 	}
-	battery_soc_percent = sample.soc_percent;
+	static int pending_soc = -1;
+	int soc_delta = battery_soc_percent >= 0 ? sample.soc_percent - battery_soc_percent : 0;
+
+	if (soc_delta < 0) {
+		soc_delta = -soc_delta;
+	}
+	/* Debounce single-sample UEFI SOC spikes (>15% jump) across two consecutive polls. */
+	if (battery_updates > 0 && battery_soc_percent >= 0 && soc_delta > 15) {
+		int pending_delta = pending_soc >= 0 ? sample.soc_percent - pending_soc : 100;
+
+		if (pending_delta < 0) {
+			pending_delta = -pending_delta;
+		}
+		if (pending_soc >= 0 && pending_delta <= 15) {
+			battery_soc_percent = sample.soc_percent;
+			pending_soc = -1;
+		} else {
+			pending_soc = sample.soc_percent;
+		}
+	} else {
+		battery_soc_percent = sample.soc_percent;
+		pending_soc = -1;
+	}
 	battery_voltage_mv = (sample.flags & LOADER_BATTERY_VOLTAGE_VALID) ? sample.voltage_mv : -1;
 	battery_current_ma = sample.current_ma;
 	battery_temperature_c = sample.temperature_c;
