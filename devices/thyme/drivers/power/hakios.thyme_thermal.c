@@ -80,11 +80,13 @@ static uint32_t thermal_battery_stop_celsius;
 static uint32_t thermal_rise_stop;
 static struct thermal_rise_guard rise_guard;
 static unsigned thermal_stop_strikes;
+static unsigned thermal_battery_stop_strikes;
 static bool thermal_stopping;
 static uint64_t thermal_exit_started_ns;
 static uint32_t power_trace;
 
 #define THERMAL_STOP_TICKS 8               /* two seconds at or above thermal_stop */
+#define THERMAL_BATTERY_MAX_VALID 800      /* tenths of C; filter 125.0 C open-circuit glitches */
 
 SYSCTL_DECL(_kern_hakios);
 SYSCTL_INT(_kern_hakios, OID_AUTO, thermal_pressure, CTLFLAG_RD | CTLFLAG_LOCKED, &thermal_pressure, 0,
@@ -484,8 +486,16 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		int battery = hakios_battery_temperature();
 		unsigned flags;
 		char a[16];
+		static unsigned implausible_batt_logs;
 
 		battery = battery <= -273 ? -2730 : battery * 10;
+		if (battery >= THERMAL_BATTERY_MAX_VALID) {
+			if (implausible_batt_logs < 8) {
+				implausible_batt_logs++;
+				tell("thermal: ignoring implausible battery reading %s C\n", tenths_text(battery, a, sizeof(a)));
+			}
+			battery = -2730;
+		}
 		for (int z = 0; z < THERMAL_ZONES; z++) {
 			readings[z] = read_sensor(hakios_thermal_zones[z].block, hakios_thermal_zones[z].sensor);
 		}
@@ -537,8 +547,13 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		}
 		was_blind = (flags & THERMAL_BLIND) != 0;
 		write_text(battery);
-		const bool battery_hot = thermal_battery_stop_celsius != 0 &&
-		    battery >= (int)thermal_battery_stop_celsius * 10;
+		if (thermal_battery_stop_celsius != 0 &&
+		    battery >= (int)thermal_battery_stop_celsius * 10) {
+			thermal_battery_stop_strikes++;
+		} else {
+			thermal_battery_stop_strikes = 0;
+		}
+		const bool battery_hot = thermal_battery_stop_strikes >= THERMAL_STOP_TICKS;
 		if (thermal_stop_celsius != 0 && gov.hottest_temp != THERMAL_INVALID &&
 		    gov.hottest_temp >= (int)thermal_stop_celsius * 10) {
 			thermal_stop_strikes++;
@@ -554,8 +569,9 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 				}
 			}
 			if (battery_hot) {
-				tell("\n--- thermal: battery reads %s C, at or above thermal_battery_stop=%u: back to the loader ---\n",
-				    tenths_text(battery, a, sizeof(a)), thermal_battery_stop_celsius);
+				tell("\n--- thermal: battery reads %s C, at or above thermal_battery_stop=%u for %d ms: back to the loader ---\n",
+				    tenths_text(battery, a, sizeof(a)), thermal_battery_stop_celsius,
+				    THERMAL_STOP_TICKS * THERMAL_TICK_MS);
 			} else if (rising_zone >= 0) {
 				tell("\n--- thermal: %s reads %s C during sustained rise: back to the loader ---\n",
 				    hakios_thermal_zones[rising_zone].name, tenths_text(readings[rising_zone], a, sizeof(a)));
