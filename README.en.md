@@ -6,6 +6,7 @@
   <img src="https://img.shields.io/badge/Kernel-XNU%208796.121.2%20(Darwin%2022.5.0)-000000?style=flat-square" alt="Kernel: XNU 8796.121.2" />
   <img src="https://img.shields.io/badge/Boot-RAM%20Boot%20%7C%20UFS%20Dual--Boot-2EA44F?style=flat-square" alt="Boot Modes" />
   <img src="https://img.shields.io/badge/License-APSL--2.0%20%2F%20MIT-blue?style=flat-square" alt="License: APSL-2.0 / MIT" />
+  <a href="https://hakios-developers.com/"><img src="https://img.shields.io/badge/Website-hakios--developers.com-0A66C2?style=flat-square" alt="Website: hakios-developers.com" /></a>
 </p>
 
 [中文](README.md) · English · [Українська](README.uk.md)
@@ -167,19 +168,19 @@ Add `--check` to validate loader and payload size before connecting the phone. F
 
 This repository tracks [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel) for shared kernel, loader, userland, and tooling updates while isolating Mi 10S work under `devices/thyme/`.
 
-| Repository | Description |
+| Repository / Site | Description |
 |---|---|
+| [hakios-developers.com](https://hakios-developers.com/) | Official HakiOS project website |
 | [hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | Upstream common kernel port, drivers, loader, userland, and tools |
 | [`hakios-metal/`](hakios-metal) | Metal command layer on Adreno via the kernel GPU driver |
 | [hakios-sm7325](https://github.com/oosexgang/hakios-sm7325) | POCO X5 Pro 5G (SC7280) device port |
 | [hakios-uefi](https://github.com/oosexgang/hakios-uefi) | Mu-Silicium UEFI and U-Boot bootloaders for HakiOS |
-| [hackios-web](https://github.com/oosexgang/hackios-web) | Project website |
 
 ---
 
 ## Legal & Credits
 
 - **No Apple or vendor blobs** are distributed in this repository; users supply their own IPSW and extract firmware from their own device. See the [Apple services compatibility review](devices/thyme/UPSTREAM.md#apple-services-compatibility-review) for verification status on `thyme`.
-- **Licenses**: XNU patches and derivatives are licensed under [APSL 2.0](LICENSE.APSL); original code is [MIT](LICENSE). See [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), [COMPLIANCE.md](COMPLIANCE.md), and [LEGAL.md](LEGAL.md).
+- **Licenses**: XNU patches and derivatives are licensed under [APSL 2.0](docs/LICENSE.APSL); original code is [MIT](LICENSE). See [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), [COMPLIANCE.md](COMPLIANCE.md), and [LEGAL.md](LEGAL.md).
 - **Disclaimer**: Independent research project, **not affiliated with or endorsed by Apple**.
 - **Thanks**: Upstream HakiOS maintainers and the open-source Qualcomm/SLPI/QMI reverse-engineering community.

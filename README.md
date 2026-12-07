@@ -6,6 +6,7 @@
   <img src="https://img.shields.io/badge/Kernel-XNU%208796.121.2%20(Darwin%2022.5.0)-000000?style=flat-square" alt="Kernel: XNU 8796.121.2" />
   <img src="https://img.shields.io/badge/Boot-RAM%20Boot%20%7C%20UFS%20Dual--Boot-2EA44F?style=flat-square" alt="Boot Modes" />
   <img src="https://img.shields.io/badge/License-APSL--2.0%20%2F%20MIT-blue?style=flat-square" alt="License: APSL-2.0 / MIT" />
+  <a href="https://hakios-developers.com/"><img src="https://img.shields.io/badge/Website-hakios--developers.com-0A66C2?style=flat-square" alt="Website: hakios-developers.com" /></a>
 </p>
 
 中文 · [English](README.en.md) · [Українська](README.uk.md)
@@ -167,19 +168,19 @@ devices/thyme/build-loader.sh
 
 本仓库持续同步 [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel) 的通用内核、引导器、用户空间与工具链更新，小米 10S 专属适配集中维护于 `devices/thyme/`。
 
-| 仓库 | 说明 |
+| 仓库 / 站点 | 说明 |
 |---|---|
+| [hakios-developers.com](https://hakios-developers.com/) | HakiOS 官方网站 |
 | [hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | 上游公共内核移植、驱动、引导器、用户空间与工具 |
 | [`hakios-metal/`](hakios-metal) | 基于内核 GPU 驱动的 Adreno Metal 命令层 |
 | [hakios-sm7325](https://github.com/oosexgang/hakios-sm7325) | POCO X5 Pro 5G（SC7280）设备适配 |
 | [hakios-uefi](https://github.com/oosexgang/hakios-uefi) | HakiOS 所用 Mu-Silicium UEFI 与 U-Boot 引导固件 |
-| [hackios-web](https://github.com/oosexgang/hackios-web) | 项目官网 |
 
 ---
 
 ## 法律声明与致谢
 
 - **不包含 Apple 或厂商闭源固件**：用户空间由用户自行提供的 IPSW 解包，硬件固件从用户自有设备提取。Apple 服务兼容性与实机验收记录见 [兼容性记录](devices/thyme/UPSTREAM.md#apple-services-compatibility-review)。
-- **开源协议**：XNU 补丁及其派生代码遵循 [APSL 2.0](LICENSE.APSL)，其余原创代码遵循 [MIT](LICENSE)。详见 [NOTICE](NOTICE)、[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)、[COMPLIANCE.md](COMPLIANCE.md) 与 [LEGAL.md](LEGAL.md)。
+- **开源协议**：XNU 补丁及其派生代码遵循 [APSL 2.0](docs/LICENSE.APSL)，其余原创代码遵循 [MIT](LICENSE)。详见 [NOTICE](NOTICE)、[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)、[COMPLIANCE.md](COMPLIANCE.md) 与 [LEGAL.md](LEGAL.md)。
 - **免责声明**：本项目为独立技术研究项目，**与 Apple 无任何关联或背书关系**。
 - **致谢**：感谢 HakiOS 上游维护团队以及高通 SLPI/QMI 开源逆向社区。
