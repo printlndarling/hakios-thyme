@@ -34,6 +34,7 @@
 #include "vo-amrwbenc/enc_if.h"
 
 #define LOG(fmt, ...) do { printf("volte_rtp: " fmt "\n", ##__VA_ARGS__); fflush(stdout); } while (0)
+#define VOLTE_ACTIVE_FLAG "/var/tmp/hakios_volte_active"
 
 /* ---- RFC 4867 AMR-NB & AMR-WB bit-length tables (speech bits, excluding 4b CMR & 6b TOC) ---- */
 static const uint16_t amrnb_bits[16] = {
@@ -313,6 +314,7 @@ static void *rx_thread_fn(void *arg) {
             int32_t prev = prev_sample;
             for (int k = 0; k < factor; k++) {
                 int32_t smp = prev + ((cur - prev) * (k + 1)) / factor;
+                smp >>= 1;
                 if (smp > 32767) smp = 32767;
                 if (smp < -32768) smp = -32768;
                 int idx = (i * factor + k) * 2;
@@ -528,9 +530,19 @@ static void *tx_thread_fn(void *arg) {
     return NULL;
 }
 
+static void on_exit_signal(int sig) {
+    (void)sig;
+    unlink(VOLTE_ACTIVE_FLAG);
+    _exit(0);
+}
+
 static void call_stop(void) {
-    if (!g_call.running && g_call.data_fd < 0 && g_call.audio_fd < 0 && g_call.mic_fd < 0) return;
+    if (!g_call.running && g_call.data_fd < 0 && g_call.audio_fd < 0 && g_call.mic_fd < 0) {
+        unlink(VOLTE_ACTIVE_FLAG);
+        return;
+    }
     g_call.running = 0;
+    unlink(VOLTE_ACTIVE_FLAG);
     if (g_call.data_fd >= 0) {
         struct hakios_imsrtp_route off = {0};
         (void)ioctl(g_call.data_fd, HAKIOS_IMSRTP_SET_ROUTE, &off);
@@ -594,7 +606,12 @@ static void call_start(const struct hakios_imsrtp_event *ev) {
     }
 
     g_call.audio_fd = open(HAKIOS_AUDIO_DEVICE, O_WRONLY);
-    if (g_call.audio_fd < 0) LOG("open %s failed: %s", HAKIOS_AUDIO_DEVICE, strerror(errno));
+    if (g_call.audio_fd < 0) {
+        LOG("open %s failed: %s", HAKIOS_AUDIO_DEVICE, strerror(errno));
+    } else {
+        int flag_fd = open(VOLTE_ACTIVE_FLAG, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        if (flag_fd >= 0) close(flag_fd);
+    }
     g_call.mic_fd = open("/dev/hakios-mic", O_RDONLY);
     if (g_call.mic_fd < 0) LOG("open /dev/hakios-mic failed: %s", strerror(errno));
 
@@ -676,6 +693,9 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "tone") == 0) return run_tone_test();
 
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, on_exit_signal);
+    signal(SIGINT, on_exit_signal);
+    unlink(VOLTE_ACTIVE_FLAG);
     memset(&g_call, 0, sizeof(g_call));
     g_call.data_fd = g_call.audio_fd = g_call.mic_fd = -1;
     pthread_mutex_init(&g_call.dtmf_mtx, NULL);
