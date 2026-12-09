@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Package and Publish Open-Source Prebuilt Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run compliance and provenance check
+        run: |
+          python3 tools/provenance-check.py
+
+      - name: Verify prebuilt open-source artifacts
+        run: |
+          test -f prebuilt/hakios-kernel
+          test -f prebuilt/loader.efi
+          test -d prebuilt/userland
+          if [ -f prebuilt/SHA256SUMS ]; then
+            if ! sha256sum -c prebuilt/SHA256SUMS 2>/dev/null; then
+              (cd prebuilt && sha256sum -c SHA256SUMS)
+            fi
+          fi
+
+      - name: Package release assets
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p release-dist
+          tar -czf "release-dist/hakios-thyme-${TAG}-prebuilt.tar.gz" \
+            prebuilt \
+            LICENSE \
+            NOTICE \
+            COMPLIANCE.md \
+            LEGAL.md \
+            VERSION
+          cp prebuilt/hakios-kernel "release-dist/hakios-kernel-${TAG}"
+          cp prebuilt/loader.efi "release-dist/loader-${TAG}.efi"
+          (cd release-dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-dist
+
+      - name: Prepare release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat <<EOF > release-notes.md
+          ## HakiOS for Xiaomi Mi 10S (\`thyme\`) — ${TAG}
+
+          ### 包含内容 / Included Open-Source Artifacts
+          - \`hakios-thyme-${TAG}-prebuilt.tar.gz\`: 开源预编译产物合集（XNU 内核 \`hakios-kernel\`、UEFI 引导 \`loader.efi\`、开源 \`userland/\` 组件与合规文档）
+          - \`hakios-kernel-${TAG}\`: 独立 XNU 内核二进制
+          - \`loader-${TAG}.efi\`: 独立 \`xnuloader\` UEFI 引导程序
+          - \`SHA256SUMS.txt\`: 本次发布所有附件的 SHA-256 校验值
+
+          ### 合规声明 / Compliance Notice
+          本 Release **仅包含本仓库开源源码编译生成的内核、引导与开源用户态组件**，不包含任何 Apple 专有系统镜像（IPSW / dyld 缓存 / 闭源框架）或高通/小米闭源固件。使用者需按照 [README.md](README.md) 与 [devices/thyme/README.md](devices/thyme/README.md) 的说明，使用自己合法获取的文件在本地完成解包与组装。
+
+          This release contains **only open-source artifacts built from this repository** (kernel, UEFI loader, and open-source userland components). No proprietary Apple IPSW/system files or Qualcomm/Xiaomi vendor firmware blobs are included. Follow \`README.md\` and \`devices/thyme/README.md\` to unpack and assemble the remaining components locally.
+
+          ### 刷机与测试提醒 / Safety Reminder
+          在进行任何分区写入前，请先使用 \`tools/backup-partitions.py\` 备份关键分区；日常验证优先使用 RAM Boot（\`./xl\` / \`devices/thyme/ram-boot.py\`）。
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          EXTRA_ARGS=()
+          if [[ "$TAG" == *-* ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          gh release create "$TAG" \
+            release-dist/* \
+            --title "HakiOS thyme ${TAG}" \
+            --notes-file release-notes.md \
+            --generate-notes \
+            "${EXTRA_ARGS[@]}"
