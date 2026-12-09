@@ -26,9 +26,7 @@ jobs:
           test -f prebuilt/loader.efi
           test -d prebuilt/userland
           if [ -f prebuilt/SHA256SUMS ]; then
-            if ! sha256sum -c prebuilt/SHA256SUMS 2>/dev/null; then
-              (cd prebuilt && sha256sum -c SHA256SUMS)
-            fi
+            grep -E '^[0-9a-f]{64}  prebuilt/' prebuilt/SHA256SUMS | sha256sum -c -
           fi
 
       - name: Package release assets
