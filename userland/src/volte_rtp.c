@@ -35,6 +35,7 @@
 
 #define LOG(fmt, ...) do { printf("volte_rtp: " fmt "\n", ##__VA_ARGS__); fflush(stdout); } while (0)
 #define VOLTE_ACTIVE_FLAG "/var/tmp/hakios_volte_active"
+#define VOLTE_EARPIECE_FLAG "/var/tmp/hakios_volte_earpiece"
 
 /* ---- RFC 4867 AMR-NB & AMR-WB bit-length tables (speech bits, excluding 4b CMR & 6b TOC) ---- */
 static const uint16_t amrnb_bits[16] = {
@@ -364,6 +365,16 @@ static bool jb_insert(struct jb_slot *jb, const struct jb_slot *item, uint64_t *
 static void rx_write_pcm(CallSession *s, const int16_t *pcm_in, int nsamples,
                          int16_t *prev_sample, int16_t *stereo48) {
     if (nsamples <= 0) return;
+    static int last_earpiece = -1;
+    static uint32_t route_poll = 0;
+    if (last_earpiece < 0 || (++route_poll % 10u) == 0) {
+        int ep = (access(VOLTE_EARPIECE_FLAG, F_OK) == 0) ? 1 : 0;
+        if (ep != last_earpiece) {
+            LOG("audio route -> %s", ep ? "earpiece" : "speaker");
+            last_earpiece = ep;
+        }
+    }
+
     int32_t fpeak = 0;
     for (int i = 0; i < nsamples; i++) {
         int32_t a = pcm_in[i] < 0 ? -pcm_in[i] : pcm_in[i];
@@ -374,6 +385,7 @@ static void rx_write_pcm(CallSession *s, const int16_t *pcm_in, int nsamples,
     int factor = (nsamples == 320) ? 3 : 6;
     int out_frames = nsamples * factor;
     if (out_frames > 960) out_frames = 960;
+    bool earpiece = (last_earpiece == 1);
     for (int i = 0; i < nsamples && i * factor < out_frames; i++) {
         int32_t cur = pcm_in[i];
         int32_t prev = *prev_sample;
@@ -383,7 +395,7 @@ static void rx_write_pcm(CallSession *s, const int16_t *pcm_in, int nsamples,
             if (smp > 32767) smp = 32767;
             if (smp < -32768) smp = -32768;
             int idx = (i * factor + k) * 2;
-            stereo48[idx] = (int16_t)smp;
+            stereo48[idx] = earpiece ? 0 : (int16_t)smp;
             stereo48[idx + 1] = (int16_t)smp;
         }
         *prev_sample = (int16_t)cur;

@@ -67,6 +67,7 @@
 
 #include "hakios.audio.h"
 #define VOLTE_ACTIVE_FLAG "/var/tmp/hakios_volte_active"
+#define VOLTE_EARPIECE_FLAG "/var/tmp/hakios_volte_earpiece"
 
 /* ---- the AudioServerPlugIn interface (macOS: CoreAudio/AudioServerPlugIn.h, AudioHardwareBase.h) ---- */
 
@@ -178,7 +179,9 @@ enum {
 	kAudioServerPlugInIOOperationReadInput = 'read', kAudioServerPlugInIOOperationWriteMix = 'rite',
 
 	kAudioLevelControlClassID = 'levl', kAudioVolumeControlClassID = 'vlme',
+	kAudioBooleanControlClassID = 'togl', kAudioMuteControlClassID = 'mute',
 	kAudioControlPropertyScope = 'cscp', kAudioControlPropertyElement = 'celm',
+	kAudioBooleanControlPropertyValue = 'bcvl',
 	kAudioLevelControlPropertyScalarValue = 'lcsv', kAudioLevelControlPropertyDecibelValue = 'lcdv',
 	kAudioLevelControlPropertyDecibelRange = 'lcdr', kAudioLevelControlPropertyConvertScalarToDecibels = 'lcsd',
 	kAudioLevelControlPropertyConvertDecibelsToScalar = 'lcds',
@@ -195,10 +198,12 @@ enum {
 	OBJECT_SPEAKER, OBJECT_SPEAKER_OUTPUT, OBJECT_SPEAKER_INPUT,
 	OBJECT_HAWKING, OBJECT_HAWKING_INPUT,
 	OBJECT_ACTUATOR, OBJECT_ACTUATOR_OUTPUT,
-	OBJECT_CODEC, OBJECT_CODEC_INPUT,
+	OBJECT_CODEC, OBJECT_CODEC_OUTPUT, OBJECT_CODEC_INPUT,
+	OBJECT_BB_VOICE, OBJECT_BB_VOICE_OUTPUT, OBJECT_BB_VOICE_INPUT,
 	OBJECT_SPEAKER_VOLUME,          /* the speaker output's volume control */
 	OBJECT_CODEC_SOURCE,            /* the codec input's data source control: its microphones */
-	OBJECT_LAST = OBJECT_CODEC_SOURCE
+	OBJECT_CODEC_RECEIVER_MUTE,     /* the codec output's mute control: VirtualAudio toggles this for Receiver vs Speaker */
+	OBJECT_LAST = OBJECT_CODEC_RECEIVER_MUTE
 };
 
 #define VOLUME_RANGE_DB         48.0    /* from the loudest the kernel allows down to the quietest step above 0 */
@@ -219,7 +224,10 @@ static struct device devices[] = {
 	  .output_channels = HAKIOS_AUDIO_CHANNELS, .input_channels = 2 },
 	{ .object = OBJECT_HAWKING, .uid = CFSTR("Hawking"), .input = OBJECT_HAWKING_INPUT, .input_channels = 1 },
 	{ .object = OBJECT_ACTUATOR, .uid = CFSTR("Actuator"), .output = OBJECT_ACTUATOR_OUTPUT, .output_channels = 1 },
-	{ .object = OBJECT_CODEC, .uid = CFSTR("Codec"), .input = OBJECT_CODEC_INPUT, .input_channels = 1 },
+	{ .object = OBJECT_CODEC, .uid = CFSTR("Codec"), .output = OBJECT_CODEC_OUTPUT, .input = OBJECT_CODEC_INPUT,
+	  .output_channels = 1, .input_channels = 1 },
+	{ .object = OBJECT_BB_VOICE, .uid = CFSTR("Baseband Voice"), .output = OBJECT_BB_VOICE_OUTPUT, .input = OBJECT_BB_VOICE_INPUT,
+	  .output_channels = 1, .input_channels = 1 },
 };
 #define DEVICES                 (sizeof(devices) / sizeof(devices[0]))
 
@@ -243,6 +251,7 @@ static Float64 ticks_per_frame;
 static UInt64 written, refused;         /* frames since the speaker's I/O started */
 static Boolean inactive[OBJECT_LAST + 1];       /* streams the HAL has switched off */
 static Float32 volume = 1.0f;           /* the speaker's volume control, 0 to 1 (Darwin sets it once it routes there) */
+static UInt32 receiver_muted = 1;       /* 0 = Built-In Receiver active (earpiece), 1 = muted (speaker) */
 
 static void
 say(const char *format, ...)
@@ -258,6 +267,21 @@ say(const char *format, ...)
 		n = sizeof(line) - 1;
 	}
 	write(2, line, (size_t)n);
+}
+
+static void
+update_earpiece_flag(void)
+{
+	if (receiver_muted == 0) {
+		int fd = open(VOLTE_EARPIECE_FLAG, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+
+		if (fd >= 0) {
+			close(fd);
+		}
+	} else {
+		unlink(VOLTE_EARPIECE_FLAG);
+	}
+	say("hakios: audio: receiver %s\n", receiver_muted ? "muted (speaker)" : "unmuted (earpiece)");
 }
 
 /* The volume control's scale: a straight line of decibels over VOLUME_RANGE_DB. */
@@ -352,6 +376,7 @@ initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef 
 	mach_timebase_info(&timebase);
 	ticks_per_frame = 1e9 * timebase.denom / timebase.numer / HAKIOS_AUDIO_RATE;
 	sink = open(HAKIOS_AUDIO_DEVICE, O_WRONLY);
+	unlink(VOLTE_EARPIECE_FLAG);
 	say("hakios: audio: the speaker is with the HAL (%s: %s)\n", HAKIOS_AUDIO_DEVICE, sink < 0 ? strerror(errno) : "open");
 	return 0;
 }
@@ -389,7 +414,7 @@ struct value {
 	bool empty;
 	bool string;                    /* a CFString: whoever is given it gets a reference of their own */
 	union {
-		UInt32 words[4];
+		UInt32 words[8];
 		Float64 number;
 		Float32 decimal;
 		CFStringRef string;
@@ -483,6 +508,32 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 		}
 		return v;
 	}
+	if (object == OBJECT_CODEC_RECEIVER_MUTE) {
+		switch (selector) {
+		case kAudioObjectPropertyBaseClass:
+			WORD(kAudioBooleanControlClassID);
+			break;
+		case kAudioObjectPropertyClass:
+			WORD(kAudioMuteControlClassID);
+			break;
+		case kAudioObjectPropertyOwner:
+			WORD(OBJECT_CODEC);
+			break;
+		case kAudioObjectPropertyOwnedObjects:
+			v.empty = true;
+			break;
+		case kAudioControlPropertyScope:
+			WORD(kAudioObjectPropertyScopeOutput);
+			break;
+		case kAudioControlPropertyElement:
+			WORD(3);
+			break;
+		case kAudioBooleanControlPropertyValue:
+			WORD(receiver_muted);
+			break;
+		}
+		return v;
+	}
 	if (object != OBJECT_PLUGIN && d == NULL) {
 		return v;
 	}
@@ -554,7 +605,7 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			break;
 		case kAudioDevicePropertyDeviceCanBeDefaultDevice:
 		case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
-			WORD(d->output != 0);
+			WORD(d->output != 0 && d->object != OBJECT_BB_VOICE);
 			break;
 		case kAudioDevicePropertyDeviceIsRunning:
 			WORD(d->running != 0);
@@ -574,6 +625,9 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			if (selector == kAudioObjectPropertyOwnedObjects && d->object == OBJECT_CODEC && scope != kAudioObjectPropertyScopeOutput) {
 				LIST(OBJECT_CODEC_SOURCE);
 			}
+			if (selector == kAudioObjectPropertyOwnedObjects && d->object == OBJECT_CODEC && scope != kAudioObjectPropertyScopeInput) {
+				LIST(OBJECT_CODEC_RECEIVER_MUTE);
+			}
 			v.empty = v.size == 0;
 			break;
 		case kAudioObjectPropertyControlList:
@@ -582,6 +636,7 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			}
 			if (d->object == OBJECT_CODEC) {
 				LIST(OBJECT_CODEC_SOURCE);
+				LIST(OBJECT_CODEC_RECEIVER_MUTE);
 			}
 			v.empty = v.size == 0;
 			break;
@@ -590,7 +645,8 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			v.size = sizeof(Float64);
 			break;
 		case kAudioDevicePropertyAvailableNominalSampleRates:
-			v.u.range.mMinimum = v.u.range.mMaximum = HAKIOS_AUDIO_RATE;
+			v.u.range.mMinimum = d->object == OBJECT_BB_VOICE ? 8000 : HAKIOS_AUDIO_RATE;
+			v.u.range.mMaximum = HAKIOS_AUDIO_RATE;
 			v.size = sizeof(AudioValueRange);
 			break;
 		case kAudioDevicePropertyPreferredChannelsForStereo:
@@ -701,6 +757,8 @@ is_property_settable(AudioServerPlugInDriverRef driver, AudioObjectID object, pi
 		    address->mSelector == kAudioLevelControlPropertyDecibelValue;
 	} else if (object == OBJECT_CODEC_SOURCE) {
 		*settable = address->mSelector == kAudioSelectorControlPropertyCurrentItem;
+	} else if (object == OBJECT_CODEC_RECEIVER_MUTE) {
+		*settable = address->mSelector == kAudioBooleanControlPropertyValue;
 	} else if (object == OBJECT_PLUGIN) {
 		*settable = false;
 	} else if (object == d->object) {
@@ -803,6 +861,23 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 		return size == sizeof(UInt32) ? (*(const UInt32 *)data == MIC_SOURCE ? 0 : kAudioHardwareIllegalOperationError) :
 		       kAudioHardwareBadPropertySizeError;
 	}
+	if (object == OBJECT_CODEC_RECEIVER_MUTE) {
+		AudioObjectPropertyAddress changed = {
+			kAudioBooleanControlPropertyValue, kAudioObjectPropertyScopeGlobal, 0
+		};
+
+		if (size != sizeof(UInt32)) {
+			return kAudioHardwareBadPropertySizeError;
+		}
+		pthread_mutex_lock(&lock);
+		receiver_muted = (*(const UInt32 *)data) != 0 ? 1u : 0u;
+		update_earpiece_flag();
+		pthread_mutex_unlock(&lock);
+		if (host != NULL) {
+			host->PropertiesChanged(host, OBJECT_CODEC_RECEIVER_MUTE, 1, &changed);
+		}
+		return 0;
+	}
 	if (address->mSelector == kAudioStreamPropertyIsActive) {
 		if (size != sizeof(UInt32)) {
 			return kAudioHardwareBadPropertySizeError;
@@ -813,7 +888,15 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 		return 0;
 	}
 	if (address->mSelector == kAudioDevicePropertyNominalSampleRate) {
-		return size == sizeof(Float64) && *(const Float64 *)data == HAKIOS_AUDIO_RATE ? 0 : kAudioDeviceUnsupportedFormatError;
+		if (size != sizeof(Float64)) {
+			return kAudioHardwareBadPropertySizeError;
+		}
+		Float64 rate = *(const Float64 *)data;
+
+		if (object == OBJECT_BB_VOICE) {
+			return rate >= 8000 && rate <= HAKIOS_AUDIO_RATE ? 0 : kAudioDeviceUnsupportedFormatError;
+		}
+		return rate == HAKIOS_AUDIO_RATE ? 0 : kAudioDeviceUnsupportedFormatError;
 	}
 	/* a format: the one we have, or nothing */
 	if (size != sizeof(AudioStreamBasicDescription)) {
@@ -906,9 +989,12 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 	if (d->running++ == 0) {
 		d->anchor = mach_absolute_time();
 		d->periods = 0;
-		if (d->output != 0) {
+		if (d->object == OBJECT_SPEAKER) {
 			written = refused = 0;
 			say("hakios: audio: playing\n");
+		}
+		if (d->object == OBJECT_BB_VOICE) {
+			say("hakios: audio: baseband voice started\n");
 		}
 		if (d->object == OBJECT_CODEC) {
 			codec_open();
@@ -930,7 +1016,9 @@ stop_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unus
 	if (d->running != 0 && --d->running == 0) {
 		if (d->object == OBJECT_CODEC) {
 			codec_close();
-		} else if (d->output != 0) {
+		} else if (d->object == OBJECT_BB_VOICE) {
+			say("hakios: audio: baseband voice stopped\n");
+		} else if (d->object == OBJECT_SPEAKER) {
 			say("hakios: audio: stopped after %llu.%02llu s (%llu frames not taken by %s)\n", written / HAKIOS_AUDIO_RATE,
 			    written % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE, refused, HAKIOS_AUDIO_DEVICE);
 		}
@@ -1030,6 +1118,29 @@ do_io_operation(__unused AudioServerPlugInDriverRef driver, __unused AudioObject
 		memset(buffer, 0, (size_t)frames * 2 * d->input_channels);
 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_ACTUATOR_OUTPUT) {
 		actuator_write(buffer, frames);
+	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_BB_VOICE_OUTPUT) {
+		return 0;
+	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_CODEC_OUTPUT) {
+		if (access(VOLTE_ACTIVE_FLAG, F_OK) == 0) {
+			return 0;
+		}
+		const int16_t *mono = (const int16_t *)buffer;
+		int16_t stereo[512 * 2];
+		UInt32 done = 0;
+
+		while (done < frames && sink >= 0) {
+			UInt32 chunk = frames - done;
+
+			if (chunk > 512) {
+				chunk = 512;
+			}
+			for (UInt32 i = 0; i < chunk; i++) {
+				stereo[i * 2] = 0;
+				stereo[i * 2 + 1] = mono[done + i];
+			}
+			(void)write(sink, stereo, (size_t)chunk * HAKIOS_AUDIO_FRAME);
+			done += chunk;
+		}
 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == d->output) {
 		if (access(VOLTE_ACTIVE_FLAG, F_OK) == 0) {
 			written += frames;
