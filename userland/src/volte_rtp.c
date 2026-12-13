@@ -294,10 +294,10 @@ static ssize_t send_ims_pkt(int fd, uint8_t flags, const uint8_t *payload, size_
 }
 
 #define MAX_PKT_FRAMES   4
-#define JB_SLOTS         32
+#define JB_SLOTS         64
 #define JB_TARGET_FRAMES 3
-#define JB_MAX_BACKLOG   20
-#define JB_MAX_PLC       3
+#define JB_MAX_BACKLOG   45
+#define JB_MAX_PLC       5
 
 enum {
     JB_BUFFERING = 0,
