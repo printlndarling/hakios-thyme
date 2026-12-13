@@ -5780,6 +5780,8 @@ static struct {
 	unsigned secondary_gw;
 	unsigned logical_aid_len;
 	uint8_t logical_aid[32];
+	unsigned slot2_aid_len;
+	uint8_t slot2_aid[32];
 	unsigned ready_slot;
 	unsigned ready_aid_len;
 	uint8_t ready_aid[32];
@@ -5815,6 +5817,7 @@ mhi_uim_card_status(const uint8_t *frame, size_t length)
 	mhi_uim_state.primary_gw = UIM_NO_SESSION;
 	mhi_uim_state.secondary_gw = UIM_NO_SESSION;
 	mhi_uim_state.logical_aid_len = 0;
+	mhi_uim_state.slot2_aid_len = 0;
 	mhi_uim_state.ready_slot = 0;
 	mhi_uim_state.ready_aid_len = 0;
 	mhi_uim_state.card_present = 0;
@@ -5886,9 +5889,12 @@ mhi_uim_card_status(const uint8_t *frame, size_t length)
 					mhi_uim_state.ready_aid_len = aid;
 					memcpy(mhi_uim_state.ready_aid, status + at + 7, aid);
 				}
-				if (slot == 0) {
+				if (slot == 0 && mhi_uim_state.logical_aid_len == 0) {
 					mhi_uim_state.logical_aid_len = aid;
 					memcpy(mhi_uim_state.logical_aid, status + at + 7, aid);
+				} else if (slot == 1 && mhi_uim_state.slot2_aid_len == 0) {
+					mhi_uim_state.slot2_aid_len = aid;
+					memcpy(mhi_uim_state.slot2_aid, status + at + 7, aid);
 				}
 			}
 			at += 7 + aid + 7;
@@ -6517,19 +6523,16 @@ mhi_uim_switch_slot(struct mhi_channel *out, struct mhi_channel *in, unsigned no
 }
 
 /* UIM Change Provisioning Session: TLV 1 the session change (type 0 primary
- * GW, activate 1), TLV 0x10 logical slot 1 and the application's AID -- the
- * reference's request, byte for byte. */
+ * GW / type 2 secondary GW, activate 1), TLV 0x10 logical slot and the
+ * application's AID. */
 static int
-mhi_uim_provision(struct mhi_channel *out, struct mhi_channel *in, unsigned node,
-    unsigned port, unsigned transaction, uint8_t *answer, size_t answer_size)
+mhi_uim_provision_session(struct mhi_channel *out, struct mhi_channel *in,
+    unsigned node, unsigned port, unsigned transaction, uint8_t session_type,
+    uint8_t logical_slot, const uint8_t *aid_buf, unsigned aid,
+    uint8_t *answer, size_t answer_size)
 {
 	uint8_t pr[17 + 32];
-	unsigned aid = mhi_uim_state.logical_aid_len;
 
-	if (!mhi_uim_switch_allowed()) {
-		hakios_tl("pcie2: AMSS: UIM: single-SIM provisioning disabled: preserving the primary GW application\n");
-		return 0;
-	}
 	if (aid == 0 || aid > 32) {
 		return 0;
 	}
@@ -6538,23 +6541,52 @@ mhi_uim_provision(struct mhi_channel *out, struct mhi_channel *in, unsigned node
 	pr[3] = 0x38; pr[4] = 0x00;
 	pr[5] = (uint8_t)(10 + aid); pr[6] = 0x00;
 	pr[7] = 0x01; pr[8] = 0x02; pr[9] = 0x00;
-	pr[10] = 0x00; pr[11] = 0x01;
+	pr[10] = session_type; pr[11] = 0x01;
 	pr[12] = 0x10; pr[13] = (uint8_t)(2 + aid); pr[14] = 0x00;
-	pr[15] = 0x01; pr[16] = (uint8_t)aid;
-	memcpy(pr + 17, mhi_uim_state.logical_aid, aid);
-	hakios_tl("pcie2: AMSS: UIM: THE USIM OF LOGICAL SLOT 1 IS MADE THE PRIMARY GW APPLICATION (%u-byte AID)\n",
-	    aid);
-	if (mhi_qmi_call(out, in, 0x1001, node, port, pr, 17 + aid,
-	    "IPCR UIM change provisioning", answer, answer_size) == 0) {
+	pr[15] = logical_slot; pr[16] = (uint8_t)aid;
+	memcpy(pr + 17, aid_buf, aid);
+	hakios_tl("pcie2: AMSS: UIM: THE USIM OF LOGICAL SLOT %u IS MADE THE %s GW APPLICATION (%u-byte AID)\n",
+	    logical_slot, session_type == 0x00 ? "PRIMARY" : "SECONDARY", aid);
+	return mhi_qmi_call(out, in, 0x1001, node, port, pr, 17 + aid,
+	    "IPCR UIM change provisioning", answer, answer_size) != 0;
+}
+
+static int
+mhi_uim_provision(struct mhi_channel *out, struct mhi_channel *in, unsigned node,
+    unsigned port, unsigned transaction, uint8_t *answer, size_t answer_size)
+{
+	int on = 1;
+	int provisioned = 0;
+
+	PE_parse_boot_argn("pcie2_uiswitch", &on, sizeof(on));
+	if (on == 0) {
+		hakios_tl("pcie2: AMSS: UIM: provisioning disabled by pcie2_uiswitch=0\n");
 		return 0;
 	}
-	/* The card is the primary GW application now: the subscription the
-	 * WDS clients must bind is 1, the primary (run 021620: a Start on it
-	 * passes the CM ACL). */
-	mhi_wds_card_sub = 1;
-	hakios_tl("pcie2: cellular: the provisioning took: the WDS clients bind subscription %u from here on\n",
-	    mhi_wds_card_sub);
-	return 1;
+	if (mhi_uim_state.primary_gw == UIM_NO_SESSION &&
+	    mhi_uim_state.logical_aid_len != 0) {
+		if (mhi_uim_provision_session(out, in, node, port, transaction,
+		    0x00, 1, mhi_uim_state.logical_aid,
+		    mhi_uim_state.logical_aid_len, answer, answer_size)) {
+			provisioned = 1;
+			/* The card is the primary GW application now: the subscription the
+			 * WDS clients must bind is 1, the primary (run 021620: a Start on it
+			 * passes the CM ACL). */
+			mhi_wds_card_sub = 1;
+			hakios_tl("pcie2: cellular: the provisioning took: the WDS clients bind subscription %u from here on\n",
+			    mhi_wds_card_sub);
+		}
+	}
+	if (mhi_uim_state.card_present >= 2 &&
+	    mhi_uim_state.secondary_gw == UIM_NO_SESSION &&
+	    mhi_uim_state.slot2_aid_len != 0) {
+		if (mhi_uim_provision_session(out, in, node, port,
+		    transaction + 1, 0x02, 2, mhi_uim_state.slot2_aid,
+		    mhi_uim_state.slot2_aid_len, answer, answer_size)) {
+			provisioned = 1;
+		}
+	}
+	return provisioned;
 }
 
 /* The card after a slot switch.  Run 123149 read the status two seconds after
@@ -15770,14 +15802,18 @@ mhi_amss_ipcr(void)
 			} else if (mhi_uim_state.logical_aid_len != 0) {
 				hakios_tl("pcie2: AMSS: UIM: the card is already ready in logical slot 1\n");
 			}
-			if (described && mhi_uim_state.primary_gw == 0xffff &&
-			    mhi_uim_state.logical_aid_len != 0) {
+			if (described &&
+			    ((mhi_uim_state.primary_gw == UIM_NO_SESSION &&
+			      mhi_uim_state.logical_aid_len != 0) ||
+			     (mhi_uim_state.card_present >= 2 &&
+			      mhi_uim_state.secondary_gw == UIM_NO_SESSION &&
+			      mhi_uim_state.slot2_aid_len != 0))) {
 				provisioned = mhi_uim_provision(out, in, uim_node,
-				    uim_port, 0x4b, answer, sizeof(answer));
+				    uim_port, 0x4a, answer, sizeof(answer));
 				delay(2000000);
 				described = mhi_uim_ask_status(out, in, uim_node, uim_port,
 				    0x4c, 2, answer, sizeof(answer));
-				if (described && mhi_uim_state.primary_gw != 0xffff) {
+				if (described && mhi_uim_state.primary_gw != UIM_NO_SESSION) {
 					hakios_tl("pcie2: AMSS: UIM: THE PROVISIONING TOOK: primary GW application %u (slot %u)\n",
 					    mhi_uim_state.primary_gw & 0xff,
 					    mhi_uim_state.primary_gw >> 8);
@@ -16158,16 +16194,22 @@ mhi_amss_ipcr(void)
 					    answer, sizeof(answer));
 					if (got_card != 0 &&
 					    mhi_uim_card_status(answer, got_card)) {
-						if (mhi_uim_state.primary_gw != 0xffff) {
+						if (mhi_uim_state.primary_gw != UIM_NO_SESSION &&
+						    (mhi_uim_state.card_present < 2 ||
+						     mhi_uim_state.secondary_gw != UIM_NO_SESSION)) {
 							card_settled = 1;
 							hakios_tl("pcie2: AMSS: UIM: after the EFS sync the subscription stands on primary GW application %u (slot %u)\n",
 							    mhi_uim_state.primary_gw & 0xff,
 							    mhi_uim_state.primary_gw >> 8);
-						} else if (mhi_uim_state.logical_aid_len != 0 &&
+						} else if (((mhi_uim_state.primary_gw == UIM_NO_SESSION &&
+						      mhi_uim_state.logical_aid_len != 0) ||
+						     (mhi_uim_state.card_present >= 2 &&
+						      mhi_uim_state.secondary_gw == UIM_NO_SESSION &&
+						      mhi_uim_state.slot2_aid_len != 0)) &&
 						    late_provisions < 3) {
 							late_provisions++;
 							(void)mhi_uim_provision(out, in,
-							    uim_node, uim_port, 0x90, answer,
+							    uim_node, uim_port, 0x8f, answer,
 							    sizeof(answer));
 							delay(2000000);
 							card[1] = 0x91;
@@ -16177,10 +16219,13 @@ mhi_amss_ipcr(void)
 							    answer, sizeof(answer));
 							if (got_card != 0 &&
 							    mhi_uim_card_status(answer, got_card) &&
-							    mhi_uim_state.primary_gw != 0xffff) {
+							    mhi_uim_state.primary_gw != UIM_NO_SESSION) {
 								unsigned nas_node2, nas_port2;
 
-								card_settled = 1;
+								if (mhi_uim_state.card_present < 2 ||
+								    mhi_uim_state.secondary_gw != UIM_NO_SESSION) {
+									card_settled = 1;
+								}
 								hakios_tl("pcie2: AMSS: UIM: THE LATE PROVISIONING TOOK: primary GW application %u (slot %u)\n",
 								    mhi_uim_state.primary_gw & 0xff,
 								    mhi_uim_state.primary_gw >> 8);
