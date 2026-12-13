@@ -1148,8 +1148,9 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 	if (display) {
 		CFDictionarySetValue(properties, CFSTR("DisplayIntegrated"), kCFBooleanTrue);
 	}
-	if (page == 0xff00 && usage == 0x000a) {
-		CFNumberRef ri = number(20000);
+	if (page == 0xff00 && (usage == 0x0003 || usage == 0x0009 || usage == 0x000a)) {
+		int interval_us = (usage == 0x000a) ? 20000 : 5000;
+		CFNumberRef ri = number(interval_us);
 
 		if (ri != NULL) {
 			CFDictionarySetValue(properties, CFSTR("ReportInterval"), ri);
@@ -1480,7 +1481,7 @@ sensor_thread(void *arg)
 			}
 			last_orient = st.orient_seq;
 		}
-		usleep(10000);
+		usleep(4000);
 	}
 	return NULL;
 }
