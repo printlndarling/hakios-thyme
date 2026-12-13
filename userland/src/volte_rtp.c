@@ -68,48 +68,122 @@ static inline void put_bits(uint8_t *buf, size_t cap, size_t *bitpos, uint32_t v
     }
 }
 
-static size_t rfc4867_unpack(const uint8_t *pay, size_t plen, bool is_wb, bool octet_align,
-                             uint8_t *out, size_t out_cap, uint8_t *out_ft) {
-    if (plen < 2 || out_cap < 64) return 0;
+struct amr_frame {
+    uint8_t storage[64];
+    size_t slen;
+    uint8_t ft;
+    bool is_nodata;
+};
+
+static int rfc4867_unpack_all(const uint8_t *pay, size_t plen, bool is_wb, bool octet_align,
+                              struct amr_frame *frames, int max_frames) {
+    if (plen < 2 || max_frames <= 0) return 0;
     const uint16_t *bits_tbl = is_wb ? amrwb_bits : amrnb_bits;
-    uint8_t ft = 15, q = 1;
+    uint8_t toc_ft[16];
+    uint8_t toc_q[16];
+    int n_toc = 0;
 
     if (octet_align) {
         size_t toc_idx = 1;
-        uint8_t toc0 = pay[1];
-        ft = (toc0 >> 3) & 0x0fu;
-        q = (toc0 >> 2) & 0x01u;
-        while ((pay[toc_idx] & 0x80u) && toc_idx + 1 < plen) toc_idx++;
-        size_t data_off = toc_idx + 1;
-        uint16_t nb = bits_tbl[ft];
-        size_t nbytes = (size_t)(nb + 7u) / 8u;
-        if (ft == 15 || nb == 0 || data_off + nbytes > plen) return 0;
-        out[0] = (uint8_t)((ft << 3) | (q << 2));
-        memcpy(out + 1, pay + data_off, nbytes);
-        if (out_ft) *out_ft = ft;
-        return 1u + nbytes;
+        uint8_t f = 1;
+        while (f && toc_idx < plen) {
+            uint8_t toc = pay[toc_idx++];
+            f = (toc >> 7) & 0x01u;
+            if (n_toc < 16) {
+                toc_ft[n_toc] = (toc >> 3) & 0x0fu;
+                toc_q[n_toc] = (toc >> 2) & 0x01u;
+                n_toc++;
+            }
+        }
+        if (f || n_toc == 0) return 0;
+        size_t data_off = toc_idx;
+        int out_n = 0;
+        for (int i = 0; i < n_toc; i++) {
+            uint8_t ft = toc_ft[i];
+            uint8_t q = toc_q[i];
+            uint16_t nb = bits_tbl[ft];
+            if (ft == 15) {
+                if (out_n < max_frames) {
+                    frames[out_n].slen = 0;
+                    frames[out_n].ft = ft;
+                    frames[out_n].is_nodata = true;
+                    out_n++;
+                }
+                continue;
+            }
+            if (nb == 0) return 0;
+            size_t nbytes = (size_t)(nb + 7u) / 8u;
+            if (data_off + nbytes > plen) return 0;
+            if (out_n < max_frames) {
+                frames[out_n].storage[0] = (uint8_t)((ft << 3) | (q << 2));
+                memcpy(frames[out_n].storage + 1, pay + data_off, nbytes);
+                frames[out_n].slen = 1u + nbytes;
+                frames[out_n].ft = ft;
+                frames[out_n].is_nodata = false;
+                out_n++;
+            }
+            data_off += nbytes;
+        }
+        return out_n;
     } else {
         size_t bp = 4;
-        uint32_t f = get_bits(pay, plen, bp, 1); bp += 1;
-        ft = (uint8_t)get_bits(pay, plen, bp, 4); bp += 4;
-        q  = (uint8_t)get_bits(pay, plen, bp, 1); bp += 1;
+        uint32_t f = 1;
         while (f && bp + 6 <= plen * 8) {
-            f = get_bits(pay, plen, bp, 1);
-            bp += 6;
+            f = get_bits(pay, plen, bp, 1); bp += 1;
+            uint8_t ft = (uint8_t)get_bits(pay, plen, bp, 4); bp += 4;
+            uint8_t q = (uint8_t)get_bits(pay, plen, bp, 1); bp += 1;
+            if (n_toc < 16) {
+                toc_ft[n_toc] = ft;
+                toc_q[n_toc] = q;
+                n_toc++;
+            }
         }
+        if (f || n_toc == 0) return 0;
         size_t speech_bitpos = bp;
-        uint16_t nb = bits_tbl[ft];
-        size_t nbytes = (size_t)(nb + 7u) / 8u;
-        if (ft == 15 || nb == 0 || speech_bitpos + nb > plen * 8) return 0;
-        memset(out, 0, 1u + nbytes);
-        out[0] = (uint8_t)((ft << 3) | (q << 2));
-        for (uint16_t i = 0; i < nb; i++) {
-            uint32_t b = get_bits(pay, plen, speech_bitpos + i, 1);
-            if (b) out[1u + (i >> 3)] |= (uint8_t)(1u << (7 - (i & 7)));
+        int out_n = 0;
+        for (int i = 0; i < n_toc; i++) {
+            uint8_t ft = toc_ft[i];
+            uint8_t q = toc_q[i];
+            uint16_t nb = bits_tbl[ft];
+            if (ft == 15) {
+                if (out_n < max_frames) {
+                    frames[out_n].slen = 0;
+                    frames[out_n].ft = ft;
+                    frames[out_n].is_nodata = true;
+                    out_n++;
+                }
+                continue;
+            }
+            if (nb == 0) return 0;
+            if (speech_bitpos + nb > plen * 8) return 0;
+            size_t nbytes = (size_t)(nb + 7u) / 8u;
+            if (out_n < max_frames) {
+                memset(frames[out_n].storage, 0, 1u + nbytes);
+                frames[out_n].storage[0] = (uint8_t)((ft << 3) | (q << 2));
+                for (uint16_t b_i = 0; b_i < nb; b_i++) {
+                    if (get_bits(pay, plen, speech_bitpos + b_i, 1)) {
+                        frames[out_n].storage[1u + (b_i >> 3)] |= (uint8_t)(1u << (7 - (b_i & 7)));
+                    }
+                }
+                frames[out_n].slen = 1u + nbytes;
+                frames[out_n].ft = ft;
+                frames[out_n].is_nodata = false;
+                out_n++;
+            }
+            speech_bitpos += nb;
         }
-        if (out_ft) *out_ft = ft;
-        return 1u + nbytes;
+        return out_n;
     }
+}
+
+static size_t rfc4867_unpack(const uint8_t *pay, size_t plen, bool is_wb, bool octet_align,
+                             uint8_t *out, size_t out_cap, uint8_t *out_ft) {
+    if (out_cap < 64) return 0;
+    struct amr_frame f;
+    if (rfc4867_unpack_all(pay, plen, is_wb, octet_align, &f, 1) <= 0 || f.is_nodata) return 0;
+    memcpy(out, f.storage, f.slen);
+    if (out_ft) *out_ft = f.ft;
+    return f.slen;
 }
 
 static size_t rfc4867_pack(const uint8_t *storage, size_t slen, bool is_wb, bool octet_align,
@@ -189,10 +263,18 @@ typedef struct {
     uint8_t dtmf_vol;
 
     uint64_t rx_pkts;
+    uint64_t rx_frames;
+    uint64_t rx_multi_pkts;
+    uint64_t rx_sid;
     uint64_t rx_decoded;
     uint64_t rx_bad;
+    uint64_t rx_seq_gaps;
+    uint64_t rx_ooo;
+    uint64_t rx_plc;
+    uint64_t rx_cng;
+    uint64_t rx_jb_drop;
+    uint64_t rx_max_gap_ms;
     uint64_t rx_audio_writes;
-    uint64_t rx_fill;
     int32_t  rx_peak;
     uint32_t rx_last_ssrc;
     uint64_t tx_pkts;
@@ -211,6 +293,125 @@ static ssize_t send_ims_pkt(int fd, uint8_t flags, const uint8_t *payload, size_
     return write(fd, frame, 1u + len);
 }
 
+#define MAX_PKT_FRAMES   4
+#define JB_SLOTS         32
+#define JB_TARGET_FRAMES 3
+#define JB_MAX_BACKLOG   20
+#define JB_MAX_PLC       3
+
+enum {
+    JB_BUFFERING = 0,
+    JB_PLAYING   = 1,
+};
+
+struct jb_slot {
+    bool used;
+    int32_t fidx;
+    uint8_t ft;
+    uint8_t slen;
+    uint8_t storage[64];
+    bool is_nodata;
+    bool is_pcm;
+    int16_t pcm[160];
+    int nsamples;
+};
+
+static int jb_count_used(const struct jb_slot *jb) {
+    int c = 0;
+    for (int i = 0; i < JB_SLOTS; i++) {
+        if (jb[i].used) c++;
+    }
+    return c;
+}
+
+static void jb_clear(struct jb_slot *jb) {
+    for (int i = 0; i < JB_SLOTS; i++) jb[i].used = false;
+}
+
+static struct jb_slot *jb_find(struct jb_slot *jb, int32_t fidx) {
+    for (int i = 0; i < JB_SLOTS; i++) {
+        if (jb[i].used && jb[i].fidx == fidx) return &jb[i];
+    }
+    return NULL;
+}
+
+static bool jb_insert(struct jb_slot *jb, const struct jb_slot *item, uint64_t *drop_cnt) {
+    if (jb_find(jb, item->fidx) != NULL) return true;
+    int free_idx = -1;
+    int oldest_idx = -1;
+    for (int i = 0; i < JB_SLOTS; i++) {
+        if (!jb[i].used) {
+            free_idx = i;
+            break;
+        }
+        if (oldest_idx < 0 || jb[i].fidx < jb[oldest_idx].fidx) oldest_idx = i;
+    }
+    if (free_idx >= 0) {
+        jb[free_idx] = *item;
+        jb[free_idx].used = true;
+        return true;
+    }
+    if (oldest_idx >= 0 && item->fidx > jb[oldest_idx].fidx) {
+        if (drop_cnt) (*drop_cnt)++;
+        jb[oldest_idx] = *item;
+        jb[oldest_idx].used = true;
+        return true;
+    }
+    if (drop_cnt) (*drop_cnt)++;
+    return false;
+}
+
+static void rx_write_pcm(CallSession *s, const int16_t *pcm_in, int nsamples,
+                         int16_t *prev_sample, int16_t *stereo48) {
+    if (nsamples <= 0) return;
+    int32_t fpeak = 0;
+    for (int i = 0; i < nsamples; i++) {
+        int32_t a = pcm_in[i] < 0 ? -pcm_in[i] : pcm_in[i];
+        if (a > fpeak) fpeak = a;
+    }
+    if (fpeak > s->rx_peak) s->rx_peak = fpeak;
+
+    int factor = (nsamples == 320) ? 3 : 6;
+    int out_frames = nsamples * factor;
+    if (out_frames > 960) out_frames = 960;
+    for (int i = 0; i < nsamples && i * factor < out_frames; i++) {
+        int32_t cur = pcm_in[i];
+        int32_t prev = *prev_sample;
+        for (int k = 0; k < factor; k++) {
+            int32_t smp = prev + ((cur - prev) * (k + 1)) / factor;
+            smp >>= 1;
+            if (smp > 32767) smp = 32767;
+            if (smp < -32768) smp = -32768;
+            int idx = (i * factor + k) * 2;
+            stereo48[idx] = (int16_t)smp;
+            stereo48[idx + 1] = (int16_t)smp;
+        }
+        *prev_sample = (int16_t)cur;
+    }
+    if (s->audio_fd >= 0) {
+        ssize_t w = write(s->audio_fd, stereo48, (size_t)out_frames * HAKIOS_AUDIO_FRAME);
+        if (w > 0) s->rx_audio_writes++;
+    }
+}
+
+static void rx_write_fade_zero(CallSession *s, int16_t *prev_sample, int16_t *stereo48) {
+    if (*prev_sample == 0 || s->audio_fd < 0) {
+        *prev_sample = 0;
+        return;
+    }
+    int32_t cur = *prev_sample;
+    memset(stereo48, 0, 960u * HAKIOS_AUDIO_FRAME);
+    for (int i = 0; i < 16 && cur != 0; i++) {
+        cur = (cur * 3) / 4;
+        int32_t smp = cur >> 1;
+        stereo48[i * 2] = (int16_t)smp;
+        stereo48[i * 2 + 1] = (int16_t)smp;
+    }
+    *prev_sample = 0;
+    ssize_t w = write(s->audio_fd, stereo48, 960u * HAKIOS_AUDIO_FRAME);
+    if (w > 0) s->rx_audio_writes++;
+}
+
 static void *rx_thread_fn(void *arg) {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     CallSession *s = (CallSession *)arg;
@@ -218,6 +419,7 @@ static void *rx_thread_fn(void *arg) {
     bool is_pcmu = (s->cfg.codec == 0);
     bool is_pcma = (s->cfg.codec == 1);
     bool oa = (s->cfg.octet_align != 0);
+    int frame_step = is_wb ? 320 : 160;
 
     void *amrnb_dec = NULL;
     void *amrwb_dec = NULL;
@@ -225,157 +427,316 @@ static void *rx_thread_fn(void *arg) {
     else if (!is_pcmu && !is_pcma) amrnb_dec = Decoder_Interface_init();
 
     uint8_t pkt[1500];
-    uint8_t storage[64];
     int16_t pcm_in[320];
     int16_t stereo48[960 * 2];
     int16_t prev_sample = 0;
+
+    struct jb_slot jb[JB_SLOTS];
+    memset(jb, 0, sizeof(jb));
+    int jb_state = JB_BUFFERING;
+    uint64_t buf_start_us = 0;
+    uint64_t next_play_us = 0;
+    int32_t play_idx = 0;
+    uint32_t base_ts = 0;
+    bool have_ssrc = false;
+    bool have_seq = false;
+    uint16_t last_seq = 0;
+    int consec_miss = 0;
+    bool last_was_sid = false;
+    uint64_t last_pkt_us = 0;
     uint64_t last_log_pkts = 0;
-    uint64_t last_write_us = 0;
+    bool io_eof = false;
 
     LOG("RX thread started: codec=%s rate=%u pt=%u oa=%u data_fd=%d audio_fd=%d",
         is_wb ? "AMR-WB" : (is_pcmu ? "PCMU" : (is_pcma ? "PCMA" : "AMR-NB")),
         s->cfg.clock_rate, s->cfg.rx_pt, oa ? 1u : 0u, s->data_fd, s->audio_fd);
 
-    while (s->running) {
-        ssize_t n = read(s->data_fd, pkt, sizeof(pkt));
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                uint64_t t_now = now_us();
-                if (s->rx_pkts > 0 && last_write_us != 0 && s->audio_fd >= 0 &&
-                    (t_now - last_write_us) >= 80000ULL) {
-                    int32_t cur = prev_sample;
-                    memset(stereo48, 0, sizeof(stereo48));
-                    for (int i = 0; i < 16 && cur != 0; i++) {
-                        cur = (cur * 3) / 4;
-                        int32_t smp = cur >> 1;
-                        stereo48[i * 2] = (int16_t)smp;
-                        stereo48[i * 2 + 1] = (int16_t)smp;
+    while (s->running && !io_eof) {
+        /* 1. Drain all available RTP packets into the timestamp-indexed jitter buffer */
+        for (;;) {
+            ssize_t n = read(s->data_fd, pkt, sizeof(pkt));
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                io_eof = true;
+                break;
+            }
+            if (n == 0) {
+                io_eof = true;
+                break; /* EOF when SET_ROUTE(active=0) */
+            }
+            if (n < 13) continue;
+            uint8_t ver = (pkt[0] >> 6) & 0x03u;
+            if (ver != 2) continue;
+            uint8_t cc = pkt[0] & 0x0fu;
+            bool has_ext = (pkt[0] & 0x10u) != 0;
+            bool has_pad = (pkt[0] & 0x20u) != 0;
+            uint8_t pt = pkt[1] & 0x7fu;
+
+            size_t hdr = 12u + (size_t)cc * 4u;
+            if ((size_t)n <= hdr) continue;
+            if (has_ext) {
+                if ((size_t)n < hdr + 4u) continue;
+                uint16_t ext_words = (uint16_t)((pkt[hdr + 2] << 8) | pkt[hdr + 3]);
+                hdr += 4u + (size_t)ext_words * 4u;
+            }
+            size_t end = (size_t)n;
+            if (has_pad && end > hdr) {
+                uint8_t pad = pkt[end - 1];
+                if (pad > 0 && end - hdr >= pad) end -= pad;
+            }
+            if (end <= hdr) continue;
+            if (s->cfg.dtmf_pt && pt == s->cfg.dtmf_pt) continue;
+
+            uint16_t seq = (uint16_t)(((uint16_t)pkt[2] << 8) | pkt[3]);
+            uint32_t ts = ((uint32_t)pkt[4] << 24) | ((uint32_t)pkt[5] << 16) |
+                          ((uint32_t)pkt[6] << 8) | pkt[7];
+            uint32_t ssrc = ((uint32_t)pkt[8] << 24) | ((uint32_t)pkt[9] << 16) |
+                            ((uint32_t)pkt[10] << 8) | pkt[11];
+
+            uint64_t t_pkt = now_us();
+            if (last_pkt_us != 0) {
+                uint64_t gap_ms = (t_pkt - last_pkt_us) / 1000ULL;
+                if (gap_ms > s->rx_max_gap_ms) s->rx_max_gap_ms = gap_ms;
+            }
+            last_pkt_us = t_pkt;
+
+            s->rx_pkts++;
+            if (!have_ssrc || ssrc != s->rx_last_ssrc) {
+                have_ssrc = true;
+                s->rx_last_ssrc = ssrc;
+                have_seq = false;
+                base_ts = ts;
+                jb_clear(jb);
+                jb_state = JB_BUFFERING;
+                buf_start_us = 0;
+                consec_miss = 0;
+                last_was_sid = false;
+            }
+            if (have_seq) {
+                uint16_t ds = (uint16_t)(seq - last_seq);
+                if (ds > 1u && ds < 1000u) s->rx_seq_gaps += (uint64_t)(ds - 1u);
+            }
+            last_seq = seq;
+            have_seq = true;
+
+            int32_t ts_diff = (int32_t)(ts - base_ts);
+            int32_t fidx = (ts_diff >= 0) ? (ts_diff / frame_step)
+                                          : -((-ts_diff + frame_step - 1) / frame_step);
+            if (jb_state == JB_PLAYING && (fidx - play_idx > 64 || play_idx - fidx > 64)) {
+                base_ts = ts;
+                fidx = 0;
+                jb_clear(jb);
+                jb_state = JB_BUFFERING;
+                buf_start_us = 0;
+                consec_miss = 0;
+            }
+
+            const uint8_t *pay = pkt + hdr;
+            size_t plen = end - hdr;
+
+            if (is_pcmu || is_pcma) {
+                int ns = (int)(plen > 160 ? 160 : plen);
+                if (ns <= 0) {
+                    s->rx_bad++;
+                    continue;
+                }
+                s->rx_frames++;
+                if (jb_state == JB_PLAYING && fidx < play_idx) {
+                    s->rx_ooo++;
+                    continue;
+                }
+                struct jb_slot item;
+                memset(&item, 0, sizeof(item));
+                item.fidx = fidx;
+                item.is_pcm = true;
+                item.nsamples = ns;
+                for (int i = 0; i < ns; i++) {
+                    item.pcm[i] = is_pcmu ? ulaw_decode(pay[i]) : alaw_decode(pay[i]);
+                }
+                if (jb_count_used(jb) == 0 && jb_state == JB_BUFFERING) buf_start_us = t_pkt;
+                jb_insert(jb, &item, &s->rx_jb_drop);
+            } else {
+                struct amr_frame frames[MAX_PKT_FRAMES];
+                int nf = rfc4867_unpack_all(pay, plen, is_wb, oa, frames, MAX_PKT_FRAMES);
+                if (nf <= 0 && !oa) {
+                    nf = rfc4867_unpack_all(pay, plen, is_wb, true, frames, MAX_PKT_FRAMES);
+                }
+                if (nf <= 0) {
+                    s->rx_bad++;
+                    continue;
+                }
+                if (nf > 1) s->rx_multi_pkts++;
+                s->rx_frames += (uint64_t)nf;
+                for (int k = 0; k < nf; k++) {
+                    int32_t kfidx = fidx + k;
+                    bool sid = (!is_wb && frames[k].ft == 8) || (is_wb && frames[k].ft == 9);
+                    if (sid) s->rx_sid++;
+                    if (jb_state == JB_PLAYING && kfidx < play_idx) {
+                        s->rx_ooo++;
+                        continue;
                     }
-                    prev_sample = 0;
-                    ssize_t w = write(s->audio_fd, stereo48, 960u * HAKIOS_AUDIO_FRAME);
-                    if (w > 0) {
-                        s->rx_audio_writes++;
-                        s->rx_fill++;
-                        last_write_us = now_us();
+                    struct jb_slot item;
+                    memset(&item, 0, sizeof(item));
+                    item.fidx = kfidx;
+                    item.ft = frames[k].ft;
+                    item.slen = (uint8_t)frames[k].slen;
+                    item.is_nodata = frames[k].is_nodata;
+                    if (!frames[k].is_nodata && frames[k].slen > 0) {
+                        memcpy(item.storage, frames[k].storage, frames[k].slen);
+                    }
+                    if (jb_count_used(jb) == 0 && jb_state == JB_BUFFERING) buf_start_us = t_pkt;
+                    jb_insert(jb, &item, &s->rx_jb_drop);
+                }
+            }
+
+            if (s->rx_pkts == 1 || s->rx_pkts - last_log_pkts >= 200) {
+                last_log_pkts = s->rx_pkts;
+                LOG("RX stats: pkts=%llu frames=%llu multi=%llu sid=%llu bad=%llu gaps=%llu ooo=%llu plc=%llu cng=%llu drop=%llu max_gap=%llums writes=%llu peak=%d",
+                    (unsigned long long)s->rx_pkts, (unsigned long long)s->rx_frames,
+                    (unsigned long long)s->rx_multi_pkts, (unsigned long long)s->rx_sid,
+                    (unsigned long long)s->rx_bad, (unsigned long long)s->rx_seq_gaps,
+                    (unsigned long long)s->rx_ooo, (unsigned long long)s->rx_plc,
+                    (unsigned long long)s->rx_cng, (unsigned long long)s->rx_jb_drop,
+                    (unsigned long long)s->rx_max_gap_ms, (unsigned long long)s->rx_audio_writes,
+                    s->rx_peak);
+            }
+        }
+
+        if (!s->running || io_eof) break;
+
+        /* 2. Jitter buffer state transition & 20 ms paced playout with AMR PLC/CNG */
+        uint64_t t_now = now_us();
+        int cnt = jb_count_used(jb);
+
+        if (jb_state == JB_BUFFERING) {
+            if (cnt >= JB_TARGET_FRAMES || (cnt >= 1 && buf_start_us != 0 && (t_now - buf_start_us) >= 80000ULL)) {
+                int32_t min_fidx = 0;
+                bool first_f = true;
+                for (int i = 0; i < JB_SLOTS; i++) {
+                    if (jb[i].used && (first_f || jb[i].fidx < min_fidx)) {
+                        min_fidx = jb[i].fidx;
+                        first_f = false;
+                    }
+                }
+                play_idx = min_fidx;
+                jb_state = JB_PLAYING;
+                consec_miss = 0;
+                /* Seed 2 frames (40 ms) immediately into /dev/hakios-audio when >= 2 queued */
+                next_play_us = (cnt >= 2) ? (t_now - 20000ULL) : t_now;
+            }
+        }
+
+        if (jb_state == JB_PLAYING) {
+            while (s->running && now_us() >= next_play_us) {
+                cnt = jb_count_used(jb);
+                if (cnt > JB_MAX_BACKLOG) {
+                    int32_t max_fidx = play_idx;
+                    for (int i = 0; i < JB_SLOTS; i++) {
+                        if (jb[i].used && jb[i].fidx > max_fidx) max_fidx = jb[i].fidx;
+                    }
+                    int32_t new_play = max_fidx - JB_TARGET_FRAMES;
+                    if (new_play > play_idx) {
+                        for (int i = 0; i < JB_SLOTS; i++) {
+                            if (jb[i].used && jb[i].fidx < new_play) {
+                                jb[i].used = false;
+                                s->rx_jb_drop++;
+                            }
+                        }
+                        play_idx = new_play;
+                    }
+                }
+
+                struct jb_slot *slot = jb_find(jb, play_idx);
+                if (slot) {
+                    struct jb_slot cur = *slot;
+                    slot->used = false;
+                    consec_miss = 0;
+
+                    int nsamples = 0;
+                    if (cur.is_pcm) {
+                        nsamples = cur.nsamples;
+                        memcpy(pcm_in, cur.pcm, (size_t)nsamples * sizeof(int16_t));
+                        last_was_sid = false;
+                    } else {
+                        uint8_t nodata[2] = { 0x7c, 0x00 };
+                        const uint8_t *dec_in = cur.is_nodata ? nodata : cur.storage;
+                        if (is_wb && amrwb_dec) {
+                            D_IF_decode(amrwb_dec, dec_in, pcm_in, 0);
+                            nsamples = 320;
+                        } else if (!is_wb && amrnb_dec) {
+                            Decoder_Interface_Decode(amrnb_dec, dec_in, pcm_in, 0);
+                            nsamples = 160;
+                        }
+                        last_was_sid = (!is_wb && cur.ft == 8) || (is_wb && cur.ft == 9);
+                    }
+                    if (nsamples > 0) {
+                        s->rx_decoded++;
+                        rx_write_pcm(s, pcm_in, nsamples, &prev_sample, stereo48);
                     }
                 } else {
-                    usleep(4000);
+                    consec_miss++;
+                    int limit = last_was_sid ? 8 : JB_MAX_PLC;
+                    if (!is_pcmu && !is_pcma && consec_miss <= limit) {
+                        uint8_t nodata[2] = { 0x7c, 0x00 };
+                        int bfi = last_was_sid ? 0 : 1;
+                        int nsamples = 0;
+                        if (is_wb && amrwb_dec) {
+                            D_IF_decode(amrwb_dec, nodata, pcm_in, bfi);
+                            nsamples = 320;
+                        } else if (!is_wb && amrnb_dec) {
+                            Decoder_Interface_Decode(amrnb_dec, nodata, pcm_in, bfi);
+                            nsamples = 160;
+                        }
+                        if (bfi) s->rx_plc++;
+                        else s->rx_cng++;
+                        if (nsamples > 0) {
+                            rx_write_pcm(s, pcm_in, nsamples, &prev_sample, stereo48);
+                        }
+                    } else {
+                        rx_write_fade_zero(s, &prev_sample, stereo48);
+                        jb_state = JB_BUFFERING;
+                        buf_start_us = (jb_count_used(jb) > 0) ? now_us() : 0;
+                        consec_miss = 0;
+                        play_idx++;
+                        break;
+                    }
                 }
-                continue;
+
+                play_idx++;
+                next_play_us += 20000ULL;
+                uint64_t after = now_us();
+                if (next_play_us + 80000ULL < after) next_play_us = after;
             }
-            break;
         }
-        if (n == 0) {
-            break; /* EOF when SET_ROUTE(active=0) */
-        }
-        if (n < 13) continue;
-        uint8_t ver = (pkt[0] >> 6) & 0x03u;
-        if (ver != 2) continue;
-        uint8_t cc = pkt[0] & 0x0fu;
-        bool has_ext = (pkt[0] & 0x10u) != 0;
-        bool has_pad = (pkt[0] & 0x20u) != 0;
-        uint8_t pt = pkt[1] & 0x7fu;
 
-        size_t hdr = 12u + (size_t)cc * 4u;
-        if ((size_t)n <= hdr) continue;
-        if (has_ext) {
-            if ((size_t)n < hdr + 4u) continue;
-            uint16_t ext_words = (uint16_t)((pkt[hdr + 2] << 8) | pkt[hdr + 3]);
-            hdr += 4u + (size_t)ext_words * 4u;
-        }
-        size_t end = (size_t)n;
-        if (has_pad && end > hdr) {
-            uint8_t pad = pkt[end - 1];
-            if (pad > 0 && end - hdr >= pad) end -= pad;
-        }
-        if (end <= hdr) continue;
-
-        if (s->cfg.dtmf_pt && pt == s->cfg.dtmf_pt) continue;
-        s->rx_pkts++;
-        s->rx_last_ssrc = ((uint32_t)pkt[8] << 24) | ((uint32_t)pkt[9] << 16) |
-                          ((uint32_t)pkt[10] << 8) | pkt[11];
-
-        const uint8_t *pay = pkt + hdr;
-        size_t plen = end - hdr;
-        int nsamples = 0;
-
-        if (is_pcmu) {
-            nsamples = (int)(plen > 160 ? 160 : plen);
-            for (int i = 0; i < nsamples; i++) pcm_in[i] = ulaw_decode(pay[i]);
-        } else if (is_pcma) {
-            nsamples = (int)(plen > 160 ? 160 : plen);
-            for (int i = 0; i < nsamples; i++) pcm_in[i] = alaw_decode(pay[i]);
+        uint64_t sleep_us = 2000;
+        if (jb_state == JB_PLAYING) {
+            uint64_t now = now_us();
+            if (next_play_us > now) {
+                uint64_t rem = next_play_us - now;
+                sleep_us = (rem < 4000ULL) ? rem : 4000ULL;
+                if (sleep_us < 1000ULL) sleep_us = 1000ULL;
+            } else {
+                sleep_us = 1000ULL;
+            }
         } else {
-            uint8_t ft = 15;
-            size_t slen = rfc4867_unpack(pay, plen, is_wb, oa, storage, sizeof(storage), &ft);
-            if (slen == 0 && !oa) {
-                slen = rfc4867_unpack(pay, plen, is_wb, true, storage, sizeof(storage), &ft);
-            }
-            if (slen == 0) {
-                s->rx_bad++;
-                continue;
-            }
-            if (is_wb && amrwb_dec) {
-                D_IF_decode(amrwb_dec, storage, pcm_in, 0);
-                nsamples = 320;
-            } else if (!is_wb && amrnb_dec) {
-                Decoder_Interface_Decode(amrnb_dec, storage, pcm_in, 0);
-                nsamples = 160;
-            }
+            sleep_us = 2000ULL;
         }
-
-        if (nsamples <= 0) continue;
-        s->rx_decoded++;
-
-        int32_t fpeak = 0;
-        for (int i = 0; i < nsamples; i++) {
-            int32_t a = pcm_in[i] < 0 ? -pcm_in[i] : pcm_in[i];
-            if (a > fpeak) fpeak = a;
-        }
-        if (fpeak > s->rx_peak) s->rx_peak = fpeak;
-
-        int factor = (nsamples == 320) ? 3 : 6;
-        int out_frames = nsamples * factor;
-        if (out_frames > 960) out_frames = 960;
-        for (int i = 0; i < nsamples && i * factor < out_frames; i++) {
-            int32_t cur = pcm_in[i];
-            int32_t prev = prev_sample;
-            for (int k = 0; k < factor; k++) {
-                int32_t smp = prev + ((cur - prev) * (k + 1)) / factor;
-                smp >>= 1;
-                if (smp > 32767) smp = 32767;
-                if (smp < -32768) smp = -32768;
-                int idx = (i * factor + k) * 2;
-                stereo48[idx] = (int16_t)smp;
-                stereo48[idx + 1] = (int16_t)smp;
-            }
-            prev_sample = (int16_t)cur;
-        }
-
-        if (s->audio_fd >= 0) {
-            ssize_t w = write(s->audio_fd, stereo48, (size_t)out_frames * HAKIOS_AUDIO_FRAME);
-            if (w > 0) {
-                s->rx_audio_writes++;
-                last_write_us = now_us();
-            }
-        }
-
-        if (s->rx_pkts == 1 || s->rx_pkts - last_log_pkts >= 200) {
-            last_log_pkts = s->rx_pkts;
-            LOG("RX stats: pkts=%llu decoded=%llu bad=%llu writes=%llu fill=%llu peak=%d frame_peak=%d",
-                (unsigned long long)s->rx_pkts, (unsigned long long)s->rx_decoded,
-                (unsigned long long)s->rx_bad, (unsigned long long)s->rx_audio_writes,
-                (unsigned long long)s->rx_fill, s->rx_peak, fpeak);
-        }
+        usleep((useconds_t)sleep_us);
     }
 
+    rx_write_fade_zero(s, &prev_sample, stereo48);
     if (amrnb_dec) Decoder_Interface_exit(amrnb_dec);
     if (amrwb_dec) D_IF_exit(amrwb_dec);
-    LOG("RX thread exit: pkts=%llu decoded=%llu bad=%llu writes=%llu fill=%llu peak=%d",
-        (unsigned long long)s->rx_pkts, (unsigned long long)s->rx_decoded,
-        (unsigned long long)s->rx_bad, (unsigned long long)s->rx_audio_writes,
-        (unsigned long long)s->rx_fill, s->rx_peak);
+    LOG("RX thread exit: pkts=%llu frames=%llu multi=%llu sid=%llu bad=%llu gaps=%llu ooo=%llu plc=%llu cng=%llu drop=%llu max_gap=%llums writes=%llu peak=%d",
+        (unsigned long long)s->rx_pkts, (unsigned long long)s->rx_frames,
+        (unsigned long long)s->rx_multi_pkts, (unsigned long long)s->rx_sid,
+        (unsigned long long)s->rx_bad, (unsigned long long)s->rx_seq_gaps,
+        (unsigned long long)s->rx_ooo, (unsigned long long)s->rx_plc,
+        (unsigned long long)s->rx_cng, (unsigned long long)s->rx_jb_drop,
+        (unsigned long long)s->rx_max_gap_ms, (unsigned long long)s->rx_audio_writes,
+        s->rx_peak);
     return NULL;
 }
 
@@ -591,10 +952,13 @@ static void call_stop(void) {
     if (g_call.data_fd >= 0) { close(g_call.data_fd); g_call.data_fd = -1; }
     if (g_call.audio_fd >= 0) { close(g_call.audio_fd); g_call.audio_fd = -1; }
     if (g_call.mic_fd >= 0) { close(g_call.mic_fd); g_call.mic_fd = -1; }
-    LOG("call stopped (rx=%llu/%llu writes=%llu fill=%llu peak=%d tx=%llu mic_peak=%d)",
+    LOG("call stopped (rx=%llu/%llu frames=%llu multi=%llu sid=%llu gaps=%llu plc=%llu cng=%llu writes=%llu peak=%d tx=%llu mic_peak=%d)",
         (unsigned long long)g_call.rx_decoded, (unsigned long long)g_call.rx_pkts,
-        (unsigned long long)g_call.rx_audio_writes, (unsigned long long)g_call.rx_fill,
-        g_call.rx_peak, (unsigned long long)g_call.tx_pkts, g_call.tx_mic_peak);
+        (unsigned long long)g_call.rx_frames, (unsigned long long)g_call.rx_multi_pkts,
+        (unsigned long long)g_call.rx_sid, (unsigned long long)g_call.rx_seq_gaps,
+        (unsigned long long)g_call.rx_plc, (unsigned long long)g_call.rx_cng,
+        (unsigned long long)g_call.rx_audio_writes, g_call.rx_peak,
+        (unsigned long long)g_call.tx_pkts, g_call.tx_mic_peak);
 }
 
 static void call_start(const struct hakios_imsrtp_event *ev) {
@@ -690,6 +1054,62 @@ static int run_selftest(void) {
         }
         Encoder_Interface_exit(nb_e); Decoder_Interface_exit(nb_d);
         E_IF_exit(wb_e); D_IF_exit(wb_d);
+    }
+
+    /* Multi-frame (2-frame F=1) RFC 4867 unpack + AMR PLC (bfi=1) test */
+    for (int oa = 0; oa <= 1; oa++) {
+        void *nb_e = Encoder_Interface_init(0), *nb_d = Decoder_Interface_init();
+        void *wb_e = E_IF_init(), *wb_d = D_IF_init();
+        uint8_t s0[64], s1[64], multi[192];
+        for (int i = 0; i < 160; i++) in_nb[i] = (int16_t)(10000.0 * sin(2.0 * M_PI * 440.0 * i / 8000.0));
+        int l0 = Encoder_Interface_Encode(nb_e, MR122, in_nb, s0, 0);
+        int l1 = Encoder_Interface_Encode(nb_e, MR122, in_nb, s1, 0);
+        size_t mlen = 0;
+        if (oa) {
+            multi[0] = 0xf0;
+            multi[1] = (uint8_t)(0x80u | (s0[0] & 0x7cu));
+            multi[2] = (uint8_t)(s1[0] & 0x7cu);
+            memcpy(multi + 3, s0 + 1, (size_t)(l0 - 1));
+            memcpy(multi + 3 + (l0 - 1), s1 + 1, (size_t)(l1 - 1));
+            mlen = (size_t)(3 + (l0 - 1) + (l1 - 1));
+        } else {
+            size_t bp = 0;
+            uint16_t nb = amrnb_bits[(s0[0] >> 3) & 0x0fu];
+            memset(multi, 0, sizeof(multi));
+            put_bits(multi, sizeof(multi), &bp, 15, 4);
+            put_bits(multi, sizeof(multi), &bp, 1, 1);
+            put_bits(multi, sizeof(multi), &bp, (s0[0] >> 3) & 0x0fu, 4);
+            put_bits(multi, sizeof(multi), &bp, (s0[0] >> 2) & 0x01u, 1);
+            put_bits(multi, sizeof(multi), &bp, 0, 1);
+            put_bits(multi, sizeof(multi), &bp, (s1[0] >> 3) & 0x0fu, 4);
+            put_bits(multi, sizeof(multi), &bp, (s1[0] >> 2) & 0x01u, 1);
+            for (uint16_t i = 0; i < nb; i++) put_bits(multi, sizeof(multi), &bp, (s0[1 + (i >> 3)] >> (7 - (i & 7))) & 1u, 1);
+            for (uint16_t i = 0; i < nb; i++) put_bits(multi, sizeof(multi), &bp, (s1[1 + (i >> 3)] >> (7 - (i & 7))) & 1u, 1);
+            mlen = (bp + 7u) / 8u;
+        }
+        struct amr_frame fr[4];
+        int nf = rfc4867_unpack_all(multi, mlen, false, oa != 0, fr, 4);
+        int ok = (nf == 2 && fr[0].slen == (size_t)l0 && fr[1].slen == (size_t)l1 &&
+                  memcmp(fr[0].storage, s0, (size_t)l0) == 0 && memcmp(fr[1].storage, s1, (size_t)l1) == 0);
+        Decoder_Interface_Decode(nb_d, fr[0].storage, out_nb, 0);
+        uint8_t nodata[2] = { 0x7c, 0x00 };
+        Decoder_Interface_Decode(nb_d, nodata, out_nb, 1);
+        int plc_nb_peak = 0;
+        for (int i = 0; i < 160; i++) { int v = abs(out_nb[i]); if (v > plc_nb_peak) plc_nb_peak = v; }
+        for (int i = 0; i < 320; i++) in_wb[i] = (int16_t)(10000.0 * sin(2.0 * M_PI * 440.0 * i / 16000.0));
+        int wl = E_IF_encode(wb_e, 8, in_wb, s0, 0);
+        size_t wpl = rfc4867_pack(s0, (size_t)wl, true, oa != 0, rtp_pay, sizeof(rtp_pay));
+        uint8_t ft = 15;
+        (void)rfc4867_unpack(rtp_pay, wpl, true, oa != 0, st2, sizeof(st2), &ft);
+        D_IF_decode(wb_d, st2, out_wb, 0);
+        D_IF_decode(wb_d, nodata, out_wb, 1);
+        int plc_wb_peak = 0;
+        for (int i = 0; i < 320; i++) { int v = abs(out_wb[i]); if (v > plc_wb_peak) plc_wb_peak = v; }
+        LOG("selftest multi+plc oa=%d nf=%d match=%d plc_nb_peak=%d plc_wb_peak=%d",
+            oa, nf, ok, plc_nb_peak, plc_wb_peak);
+        Encoder_Interface_exit(nb_e); Decoder_Interface_exit(nb_d);
+        E_IF_exit(wb_e); D_IF_exit(wb_d);
+        if (!ok) return 1;
     }
     return 0;
 }
