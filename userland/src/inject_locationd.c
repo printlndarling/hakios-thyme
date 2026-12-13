@@ -35,6 +35,9 @@ static void (*orig_caps_init)(void *block);
 static void (*orig_hasspu_init)(void *block);
 static id (*orig_cm_init)(id, SEL);
 static int cm_swizzled;
+static void (*orig_label_set_font)(id, SEL, id);
+static int font_swizzled;
+static int is_compass_app;
 static pthread_once_t cm_patch_once = PTHREAD_ONCE_INIT;
 
 static void
@@ -168,23 +171,70 @@ my_cm_init(id self, SEL _cmd)
 }
 
 static void
+my_label_set_font(id self, SEL _cmd, id font)
+{
+	if (font != NULL) {
+		double pt = ((double (*)(id, SEL))objc_msgSend)(font,
+		    sel_registerName("pointSize"));
+		id nsname = ((id (*)(id, SEL))objc_msgSend)(font,
+		    sel_registerName("fontName"));
+		const char *name = nsname != NULL
+		    ? ((const char *(*)(id, SEL))objc_msgSend)(nsname,
+		          sel_registerName("UTF8String"))
+		    : NULL;
+		bool is_medium = (name != NULL && strstr(name, "Medium") != NULL);
+		bool replace = (pt >= 36.0) || is_medium ||
+		    (name != NULL && (strstr(name, "Ultralight") != NULL ||
+		        strstr(name, "UltraLight") != NULL ||
+		        strstr(name, "Thin") != NULL ||
+		        strstr(name, "Light") != NULL));
+		if (replace) {
+			Class fcls = objc_getClass("UIFont");
+			if (fcls != NULL) {
+				double w = is_medium ? 0.3 : 0.0;
+				id rep = ((id (*)(id, SEL, double, double))objc_msgSend)(
+				    (id)fcls,
+				    sel_registerName("systemFontOfSize:weight:"),
+				    pt, w);
+				if (rep != NULL) {
+					font = rep;
+				}
+			}
+		}
+	}
+	orig_label_set_font(self, _cmd, font);
+}
+
+static void
 on_image_added(const struct mach_header *mh, intptr_t slide)
 {
 	(void)slide;
-	if (mh == NULL || mh->magic != MH_MAGIC_64 ||
-	    __atomic_load_n(&cm_swizzled, __ATOMIC_ACQUIRE) != 0) {
+	if (mh == NULL || mh->magic != MH_MAGIC_64) {
 		return;
 	}
-	Class cls = objc_getClass("CMMotionManager");
-	if (cls == NULL) {
-		return;
+	if (__atomic_load_n(&cm_swizzled, __ATOMIC_ACQUIRE) == 0) {
+		Class cls = objc_getClass("CMMotionManager");
+		if (cls != NULL &&
+		    __atomic_exchange_n(&cm_swizzled, 1, __ATOMIC_ACQ_REL) == 0) {
+			Method m = class_getInstanceMethod(cls, sel_registerName("init"));
+			if (m != NULL) {
+				orig_cm_init = (id (*)(id, SEL))method_setImplementation(m,
+				    (IMP)my_cm_init);
+			}
+		}
 	}
-	if (__atomic_exchange_n(&cm_swizzled, 1, __ATOMIC_ACQ_REL) != 0) {
-		return;
-	}
-	Method m = class_getInstanceMethod(cls, sel_registerName("init"));
-	if (m != NULL) {
-		orig_cm_init = (id (*)(id, SEL))method_setImplementation(m, (IMP)my_cm_init);
+	if (is_compass_app && __atomic_load_n(&font_swizzled, __ATOMIC_ACQUIRE) == 0) {
+		Class lcls = objc_getClass("UILabel");
+		if (lcls != NULL &&
+		    __atomic_exchange_n(&font_swizzled, 1, __ATOMIC_ACQ_REL) == 0) {
+			Method lm = class_getInstanceMethod(lcls,
+			    sel_registerName("setFont:"));
+			if (lm != NULL) {
+				orig_label_set_font =
+				    (void (*)(id, SEL, id))method_setImplementation(lm,
+				        (IMP)my_label_set_font);
+			}
+		}
 	}
 }
 
@@ -205,7 +255,9 @@ init_compass_ap_mode(void)
 	if (hdr == NULL) {
 		return;
 	}
-	if (!ends_with(_dyld_get_image_name(img_idx), "/locationd")) {
+	const char *exec_name = _dyld_get_image_name(img_idx);
+	if (!ends_with(exec_name, "/locationd")) {
+		is_compass_app = ends_with(exec_name, "/Compass") ? 1 : 0;
 		_dyld_register_func_for_add_image(on_image_added);
 		return;
 	}
