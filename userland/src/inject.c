@@ -1148,7 +1148,7 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 	if (display) {
 		CFDictionarySetValue(properties, CFSTR("DisplayIntegrated"), kCFBooleanTrue);
 	}
-	if (page == 0xff00 && usage == 0x0006) {
+	if (page == 0xff00 && usage == 0x000a) {
 		CFNumberRef ri = number(20000);
 
 		if (ri != NULL) {
@@ -1357,7 +1357,7 @@ sensor_thread(void *arg)
 			say("hakios: sensor: gyroscope HID service %p\n", (void *)gyro_svc);
 		}
 		if ((st.flags & 16u) && mag_svc == NULL) {
-			mag_svc = make_service(client, "HakiOS magnetometer", 0xff00, 0x0006, false);
+			mag_svc = make_service(client, "HakiOS magnetometer", 0xff00, 0x000a, false);
 			say("hakios: sensor: magnetometer HID service %p\n", (void *)mag_svc);
 		}
 		if (accel_svc != NULL && st.accel_seq != last_accel) {
