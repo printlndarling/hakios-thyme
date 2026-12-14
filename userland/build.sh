@@ -237,6 +237,16 @@ if [ -n "${WEATHERJWT:-}" ]; then
 	INJECT="$INJECT
 /redwood/lib/libhakios.weatherjwt.dylib weatherd"
 fi
+# STOREFRONT=1: on-device sapd Mescal signing + storefront/activation/fairplay shims for App Store catalog & Weather
+if [ -n "${STOREFRONT:-}" ]; then
+	store_lib=/redwood/lib/libhakios.store.dylib
+	[ -n "${STORE_FROM_VAR:-}" ] && store_lib=/var/hakios/libhakios.store.dylib
+	INJECT="$INJECT
+$store_lib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackassetd}
+/redwood/lib/libhakios.mescal.dylib appstored itunesstored itunescloudd storekitd storekitagent gamed musicd videosubscriptionsd bookassetd bookdatastored promotedcontentd sportsd watchlistd askpermissiond mediasetupd appconduitd networkserviceproxy AppStore MobileStore Music Books News Podcasts Weather WeatherWidget com.apple.weatherkit.authservice
+/redwood/lib/libhakios.fairplay.dylib fairplayd.H2
+/redwood/lib/libhakios.mad.dylib mobileactivationd"
+fi
 mkdir -p obj
 
 if [ -n "$PREBUILT" ]; then
@@ -449,6 +459,17 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			$DYN -fblocks -dynamiclib -install_name /redwood/lib/libhakios.weatherjwt.dylib -framework Foundation -lobjc \
 				-o obj/libhakios.weatherjwt.dylib src/inject_weatherjwt.m
 		fi
+		# App Store catalog / AMS Mescal signing / mobileactivation / fairplay fast-fail shims (STOREFRONT=1)
+		if [ -n "${STOREFRONT:-}" ]; then
+			$DYN -dynamiclib -install_name /redwood/lib/libhakios.mescal.dylib -framework Foundation -lobjc -fobjc-arc \
+				-o obj/libhakios.mescal.dylib src/inject_mescal.m
+			$DYN -fblocks -dynamiclib -install_name /redwood/lib/libhakios.store.dylib -framework CoreFoundation -lobjc -lc++abi -framework Foundation \
+				-o obj/libhakios.store.dylib src/inject_store.c
+			$DYN -fblocks -dynamiclib -install_name /redwood/lib/libhakios.fairplay.dylib -framework CoreFoundation -framework IOKit -lobjc -Wl,-undefined,dynamic_lookup \
+				-o obj/libhakios.fairplay.dylib src/inject_fairplay.c
+			$DYN -fblocks -dynamiclib -install_name /redwood/lib/libhakios.mad.dylib -framework CoreFoundation -lobjc -Wl,-undefined,dynamic_lookup \
+				-o obj/libhakios.mad.dylib src/inject_mad.c
+		fi
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -framework CoreFoundation -lobjc \
 			-o obj/libhakios.app.dylib src/inject_app.c
@@ -659,6 +680,12 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.sydexc.dylib ] && cp obj/libhakios.sydexc.dylib root/lib/
 	[ -f obj/libhakios.weatherlog.dylib ] && cp obj/libhakios.weatherlog.dylib root/lib/
 	[ -f obj/libhakios.weatherjwt.dylib ] && cp obj/libhakios.weatherjwt.dylib root/lib/
+	if [ -n "${STOREFRONT:-}" ]; then
+		cp obj/libhakios.mescal.dylib obj/libhakios.fairplay.dylib obj/libhakios.mad.dylib root/lib/
+		if [ -z "${STORE_FROM_VAR:-}" ]; then
+			cp obj/libhakios.store.dylib root/lib/
+		fi
+	fi
 	if [ -f obj/HakiosAudio ]; then
 		mkdir -p root/lib/HakiosAudio.driver
 		cp obj/HakiosAudio root/lib/HakiosAudio.driver/
@@ -715,6 +742,17 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	# Metal's compiled shader stages (HakiosMetalCA.m: HM_CACHE_DIR): in /var/db so that var_store keeps them (it
 	# leaves tmp out), open to every user like tmp, since the window server may not be root
 	printf 'd\t1777\t0\t0\t/private/var/db/hakios-metal-cache\n' >> root/etc/var.skel
+	if [ -n "${STOREFRONT:-}" ]; then
+		if [ -n "${STORE_FROM_VAR:-}" ]; then
+			mkdir -p root/var/hakios
+			cp obj/libhakios.store.dylib root/var/hakios/libhakios.store.dylib
+			printf 'd\t755\t0\t0\t/private/var/hakios\n' >> root/etc/var.skel
+			printf 'f\t644\t0\t0\t/private/var/hakios/libhakios.store.dylib\t/var/hakios/libhakios.store.dylib\n' >> root/etc/var.skel
+		fi
+		store_conf=${STORE_CONF:-HAKIOS_MAKE_TYPES=1;HAKIOS_FAKE_MEDIA_TOKEN=1;HAKIOS_NO_APPSSO=1;HAKIOS_FIX_ICONS=1}
+		printf '%s\n' "$store_conf" | tr ';' '\n' > root/var/hakios-store.conf
+		printf 'f\t644\t0\t0\t/private/var/hakios-store.conf\t/var/hakios-store.conf\n' >> root/etc/var.skel
+	fi
 	# the third-party install helper (rc.jobs.apptest5): a list line cannot carry ">> FILE 2>&1",
 	# and the /var/jb graft's links have to be replaced by real files before an app can exec
 	cp bin/hk-appinstall.sh root/bin/hk-appinstall.sh
@@ -763,6 +801,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	if [ -n "${FAIRPLAYSTUB:-}" ] && [ -f obj/fairplaystub ]; then
 		cp obj/fairplaystub root/bin/
 		cp com.hakios.fairplaystub.plist root/LaunchDaemons/
+	fi
+	if [ -n "${STOREFRONT:-}" ]; then
+		install -m 0644 com.hakios.sapd.plist root/LaunchDaemons/
 	fi
 	VOLUME=""
 	[ -n "$FLASHBOOT" ] && [ -f $DARWIN/rootfs.slt ] && VOLUME="--root-volume $DARWIN/rootfs.slt"
@@ -1066,6 +1107,7 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	fi
 	rm -rf sysroot
 	linkcopy $DARWIN/rootfs sysroot                   # hard links or clones: no copies of the 0.5 GB
+	chmod 755 sysroot
 	# launchd must load our choice of jobs, not all 500 that Darwin has
 	rm -rf sysroot/System/Library/LaunchDaemons sysroot/System/Library/NanoLaunchDaemons \
 		sysroot/System/Library/LaunchAngels sysroot/System/Library/xpc/launchd.plist
@@ -1188,6 +1230,19 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	# the plug-in Metal opens when the accelerator names it (boot-arg metal=1; without it nothing names this bundle)
 	rm -rf sysroot/usr/local/redwood
 	[ -d big ] && mkdir -p sysroot/usr/local && cp -a big sysroot/usr/local/redwood
+	rm -rf sysroot/usr/local/sapd sysroot/usr/local/sapd-home
+	if [ -n "${SAPD_DIR:-}" ]; then
+		if [ -x "$SAPD_DIR/sapd-ios" ] && [ -d "$SAPD_DIR/sap-cache/apple-assets-v2" ]; then
+			mkdir -p sysroot/usr/local/sapd-home/Library/Caches/ipatool/sap
+			cp "$SAPD_DIR/sapd-ios" sysroot/usr/local/sapd
+			chmod 755 sysroot/usr/local/sapd
+			cp -a "$SAPD_DIR/sap-cache/apple-assets-v2" sysroot/usr/local/sapd-home/Library/Caches/ipatool/sap/
+			chmod -R a+rX sysroot/usr/local/sapd-home
+			echo "  sapd + SAP cache placed at /usr/local/sapd"
+		else
+			echo "build.sh: SAPD_DIR=$SAPD_DIR missing sapd-ios or sap-cache/apple-assets-v2; sapd left out" >&2
+		fi
+	fi
 	mkdir -p sysroot/System/Library/Extensions
 	[ -d root/lib/HakiosMetal.bundle ] && ln -sfn /redwood/lib/HakiosMetal.bundle sysroot/System/Library/Extensions/HakiosMetal.bundle
 	# the OS cryptex: on a device a separate volume grafted at /System/Cryptexes/OS. It holds the dyld
