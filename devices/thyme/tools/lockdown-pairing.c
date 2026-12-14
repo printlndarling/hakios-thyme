@@ -12,10 +12,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <uuid/uuid.h>
+#include <openssl/x509.h>
 
 #define APPROVAL_PATH "/private/var/tmp/hakios-lockdown-approval.plist"
+#define AUTOPAIR_PATH "/private/var/tmp/hakios-lockdown-autopair"
 #define CERTIFICATE_MAX 8192
 enum { PAIR_HOST_ID, PAIR_BUID, PAIR_ROOT, PAIR_HOST, PAIR_DEVICE, PAIR_PARTS };
+
+static bool
+auto_pair_enabled(void)
+{
+	const char *env = getenv("HAKIOS_LOCKDOWN_AUTO_PAIR");
+	return (env && strcmp(env, "1") == 0) || access(AUTOPAIR_PATH, F_OK) == 0;
+}
 
 static CFDictionaryRef
 read_approval(void)
@@ -149,7 +158,26 @@ matches_device_key(SecCertificateRef certificate, SecKeyRef key)
 }
 
 static bool
-chain_valid(SecCertificateRef leaf, SecCertificateRef root)
+verify_x509_signature(CFDataRef leaf_der, CFDataRef root_der)
+{
+	if (!leaf_der || !root_der) {
+		return false;
+	}
+	const unsigned char *lp = CFDataGetBytePtr(leaf_der);
+	const unsigned char *rp = CFDataGetBytePtr(root_der);
+	X509 *leaf = d2i_X509(NULL, &lp, CFDataGetLength(leaf_der));
+	X509 *root = d2i_X509(NULL, &rp, CFDataGetLength(root_der));
+	EVP_PKEY *root_key = root ? X509_get0_pubkey(root) : NULL;
+	bool ok = leaf && root && root_key &&
+	    X509_verify(root, root_key) == 1 &&
+	    X509_verify(leaf, root_key) == 1;
+	X509_free(leaf);
+	X509_free(root);
+	return ok;
+}
+
+static bool
+chain_valid(SecCertificateRef leaf, SecCertificateRef root, CFDataRef leaf_der, CFDataRef root_der, bool allow_empty_subject)
 {
 	const void *anchors[] = { root };
 	CFArrayRef pin = CFArrayCreate(kCFAllocatorDefault, anchors, 1, &kCFTypeArrayCallBacks);
@@ -162,10 +190,15 @@ chain_valid(SecCertificateRef leaf, SecCertificateRef root)
 	    SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess &&
 	    SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess &&
 	    SecTrustEvaluateWithError(trust, &failure);
-	if (failure) {
-		fprintf(stderr, "Lockdown certificate validation failed (%ld)\n", (long)CFErrorGetCode(failure));
-		CFRelease(failure);
+	/* libimobiledevice generates empty-Subject certs rejected by SecTrust on iOS 16.5. */
+	if (!verified && allow_empty_subject && failure &&
+	    CFErrorGetCode(failure) == errSecInvalidSubjectName) {
+		verified = verify_x509_signature(leaf_der, root_der);
 	}
+	if (!verified && failure) {
+		fprintf(stderr, "Lockdown certificate validation failed (%ld)\n", (long)CFErrorGetCode(failure));
+	}
+	if (failure) CFRelease(failure);
 	if (trust) CFRelease(trust);
 	if (policy) CFRelease(policy);
 	if (pin) CFRelease(pin);
@@ -193,14 +226,22 @@ lockdown_pair_authorized(struct lockdown_pairing *state, CFDictionaryRef request
 	CFTypeRef buid = CFArrayGetValueAtIndex(record, PAIR_BUID);
 	CFDataRef root = CFArrayGetValueAtIndex(record, PAIR_ROOT);
 	CFDataRef host = CFArrayGetValueAtIndex(record, PAIR_HOST);
-	CFTypeRef role = approved ? CFDictionaryGetValue(approved, CFSTR("TLSClientCertificate")) : NULL;
-	bool root_client = role && CFEqual(role, CFSTR("RootCertificate"));
-	bool permitted = approved && (!role || root_client || CFEqual(role, CFSTR("HostCertificate"))) &&
-	    uuid_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) &&
-	    uuid_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID"))) &&
-	    pin_matches(root, CFDictionaryGetValue(approved, CFSTR("RootCertificateSHA256"))) &&
-	    pin_matches(host, CFDictionaryGetValue(approved, CFSTR("HostCertificateSHA256")));
-	if (approved) CFRelease(approved);
+	bool root_client = false;
+	bool permitted = false;
+	if (approved) {
+		CFTypeRef role = CFDictionaryGetValue(approved, CFSTR("TLSClientCertificate"));
+		root_client = role && CFEqual(role, CFSTR("RootCertificate"));
+		permitted = (!role || root_client || CFEqual(role, CFSTR("HostCertificate"))) &&
+		    uuid_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) &&
+		    uuid_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID"))) &&
+		    pin_matches(root, CFDictionaryGetValue(approved, CFSTR("RootCertificateSHA256"))) &&
+		    pin_matches(host, CFDictionaryGetValue(approved, CFSTR("HostCertificateSHA256")));
+		CFRelease(approved);
+	} else if (auto_pair_enabled()) {
+		/* Stock libimobiledevice/i4Tools clients authenticate TLS with RootCertificate. */
+		root_client = true;
+		permitted = true;
+	}
 	if (!permitted) {
 		lockdown_pair_clear(state);
 		return false;
@@ -218,25 +259,40 @@ lockdown_pair_authorized(struct lockdown_pairing *state, CFDictionaryRef request
 	return true;
 }
 
+static bool
+valid_uuid_string(CFTypeRef value)
+{
+	char text[37];
+	uuid_t parsed;
+	return value && CFGetTypeID(value) == CFStringGetTypeID() &&
+	    CFStringGetLength(value) == 36 &&
+	    CFStringGetCString(value, text, sizeof(text), kCFStringEncodingASCII) &&
+	    uuid_parse(text, parsed) == 0 && !uuid_is_null(parsed);
+}
+
 CFStringRef
 lockdown_pair_request(struct lockdown_pairing *state, CFDictionaryRef request, SecKeyRef key, bool validate)
 {
 	CFDictionaryRef approved = read_approval();
-	if (!approved) {
+	bool autopair = !approved && auto_pair_enabled();
+	if (!approved && !autopair) {
 		lockdown_pair_clear(state);
 		return validate ? CFSTR("InvalidHostID") : CFSTR("InvalidRequest");
 	}
 	CFTypeRef record = CFDictionaryGetValue(request, CFSTR("PairRecord"));
 	CFStringRef error = validate ? CFSTR("InvalidHostID") : CFSTR("InvalidPairRecord");
 	if (!key || !record || CFGetTypeID(record) != CFDictionaryGetTypeID()) {
-		CFRelease(approved);
+		if (approved) CFRelease(approved);
 		return error;
 	}
 	CFTypeRef host_id = CFDictionaryGetValue(record, CFSTR("HostID"));
 	CFTypeRef buid = CFDictionaryGetValue(record, CFSTR("SystemBUID"));
-	if (!uuid_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) ||
-	    !uuid_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID")))) {
-		CFRelease(approved);
+	bool ids_ok = approved ?
+	    (uuid_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) &&
+	     uuid_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID")))) :
+	    (valid_uuid_string(host_id) && valid_uuid_string(buid));
+	if (!ids_ok) {
+		if (approved) CFRelease(approved);
 		return CFSTR("InvalidHostID");
 	}
 	SecCertificateRef root = parse_certificate(CFDictionaryGetValue(record, CFSTR("RootCertificate")));
@@ -245,14 +301,17 @@ lockdown_pair_request(struct lockdown_pairing *state, CFDictionaryRef request, S
 	CFDataRef root_der = root ? SecCertificateCopyData(root) : NULL;
 	CFDataRef host_der = host ? SecCertificateCopyData(host) : NULL;
 	CFDataRef device_der = device ? SecCertificateCopyData(device) : NULL;
-	if (pin_matches(root_der, CFDictionaryGetValue(approved, CFSTR("RootCertificateSHA256"))) &&
-	    pin_matches(host_der, CFDictionaryGetValue(approved, CFSTR("HostCertificateSHA256"))) &&
-	    device_der && !CFEqual(host_der, root_der) && !CFEqual(device_der, root_der) &&
+	bool certs_ok = approved ?
+	    (pin_matches(root_der, CFDictionaryGetValue(approved, CFSTR("RootCertificateSHA256"))) &&
+	     pin_matches(host_der, CFDictionaryGetValue(approved, CFSTR("HostCertificateSHA256")))) :
+	    (root_der != NULL && host_der != NULL);
+	if (certs_ok && device_der && !CFEqual(host_der, root_der) && !CFEqual(device_der, root_der) &&
 	    !CFEqual(device_der, host_der) && matches_device_key(device, key)) {
 		const void *parts[] = { host_id, buid, root_der, host_der, device_der };
 		CFArrayRef normalized = CFArrayCreate(kCFAllocatorDefault, parts, PAIR_PARTS, &kCFTypeArrayCallBacks);
 		if (normalized && (!validate || (state->accepted && CFEqual(state->accepted, normalized))) &&
-		    chain_valid(host, root) && chain_valid(device, root)) {
+		    chain_valid(host, root, host_der, root_der, autopair) &&
+		    chain_valid(device, root, device_der, root_der, autopair)) {
 			if (!validate) {
 				lockdown_pair_clear(state);
 				state->accepted = CFRetain(normalized);
@@ -267,6 +326,6 @@ lockdown_pair_request(struct lockdown_pairing *state, CFDictionaryRef request, S
 	if (device) CFRelease(device);
 	if (host) CFRelease(host);
 	if (root) CFRelease(root);
-	CFRelease(approved);
+	if (approved) CFRelease(approved);
 	return error;
 }

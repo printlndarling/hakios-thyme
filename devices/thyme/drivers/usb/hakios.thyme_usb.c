@@ -115,6 +115,12 @@ static int pending_configuration = -1;
 static int bulk_out_packets, bulk_in_packets, bulk_out_bytes, bulk_in_bytes;
 static int reconnect_requested, reconnect_count;
 static int profile, mux_versions, mux_refused, mux_invalid, mux_connections, mux_replies;
+
+static inline bool
+is_usbmux_profile(void)
+{
+	return profile == 2 || profile == 3;
+}
 static LCK_GRP_DECLARE(mux_locks, "thyme-usbmux");
 static LCK_MTX_DECLARE(mux_lock, &mux_locks);
 static bool lockdown_open, lockdown_registered;
@@ -135,6 +141,9 @@ lockdown_dev_open(__unused dev_t dev, __unused int flags, __unused int type, __u
 		if (!lockdown_open && !thyme_usbmux_pending()) {
 			lockdown_open = true;
 			thyme_usbmux_service(true);
+			if (profile == 3 && configured != 0 && reconnect_count == 0) {
+				os_atomic_cmpxchg(&reconnect_requested, 0, 1, release);
+			}
 			error = 0;
 		}
 	}
@@ -278,7 +287,7 @@ USB_STAT(bulk_in_packets, bulk_in_packets, "completed bulk IN transfers");
 USB_STAT(bulk_out_bytes, bulk_out_bytes, "bytes received on bulk OUT");
 USB_STAT(bulk_in_bytes, bulk_in_bytes, "bytes completed on bulk IN");
 USB_STAT(reconnects, reconnect_count, "completed software reattachments");
-USB_STAT(profile, profile, "1 bulk echo, 2 usbmux");
+USB_STAT(profile, profile, "1 bulk echo, 2 usbmux, 3 apple usbmux");
 USB_STAT(mux_versions, mux_versions, "usbmux version replies queued");
 USB_STAT(mux_refused, mux_refused, "usbmux closed port resets queued");
 USB_STAT(mux_invalid, mux_invalid, "invalid or unsupported usbmux frames");
@@ -406,7 +415,7 @@ stop_bulk(void)
 static bool
 configure_bulk(unsigned config)
 {
-	if (profile == 2) {
+	if (is_usbmux_profile()) {
 		reset_mux();
 	}
 	if (!stop_bulk()) {
@@ -503,14 +512,14 @@ complete_bulk(unsigned ep)
 		echo_length = bulk_packet - residual;
 		bulk_out_packets++;
 		bulk_out_bytes += (int)echo_length;
-		return profile == 2 ? pump_usbmux(echo_length) : queue_bulk(BULK_IN, echo_length);
+		return is_usbmux_profile() ? pump_usbmux(echo_length) : queue_bulk(BULK_IN, echo_length);
 	}
 	if (residual != 0) {
 		return false;
 	}
 	bulk_in_packets++;
 	bulk_in_bytes += (int)echo_length;
-	return profile == 2 ? pump_usbmux(0) : queue_bulk(BULK_OUT, bulk_packet);
+	return is_usbmux_profile() ? pump_usbmux(0) : queue_bulk(BULK_OUT, bulk_packet);
 }
 
 static bool
@@ -550,6 +559,15 @@ descriptor(uint16_t value, uint16_t language)
 		memcpy(dma.reply, device, sizeof(device));
 		if (profile == 2) {
 			dma.reply[12] = 3;
+		} else if (profile == 3) {
+			/* Apple Inc. iPhone (05ac:12a8) for native usbmuxd / i4Tools discovery in dev mode. */
+			dma.reply[8] = 0xac;
+			dma.reply[9] = 0x05;
+			dma.reply[10] = 0xa8;
+			dma.reply[11] = 0x12;
+			dma.reply[12] = 0x01;
+			dma.reply[13] = 0x08;
+			dma.reply[16] = 3;
 		}
 		return sizeof(device);
 	case 2:
@@ -562,7 +580,7 @@ descriptor(uint16_t value, uint16_t language)
 			packet = packet == HIGH_SPEED_PACKET ? FULL_SPEED_PACKET : HIGH_SPEED_PACKET;
 		}
 		dma.reply[1] = (uint8_t)(value >> 8);
-		if (profile == 2) {
+		if (is_usbmux_profile()) {
 			dma.reply[15] = 0xfe;
 			dma.reply[16] = 2;
 		}
@@ -580,17 +598,26 @@ descriptor(uint16_t value, uint16_t language)
 			return sizeof(english);
 		}
 		if (index == 0xee) {
+			if (profile == 3) {
+				return 0;
+			}
 			static const uint8_t os[] = {
 				18, 3, 'M', 0, 'S', 0, 'F', 0, 'T', 0, '1', 0, '0', 0, '0', 0, MS_VENDOR_CODE, 0,
 			};
 			memcpy(dma.reply, os, sizeof(os));
 			return sizeof(os);
 		}
-		if (language != 0x0409 || index > 2) {
+		if (language != 0x0409 || index > (profile == 3 ? 3u : 2u)) {
 			return 0;
 		}
-		const char *product = profile == 2 ? "HakiOS thyme usbmux test" : "HakiOS thyme USB test";
-		const char *string = index == 1 ? "HakiOS" : product;
+		const char *string;
+		if (profile == 3) {
+			string = index == 1 ? "Apple Inc." :
+			    index == 2 ? "iPhone" : "0000801500112233445566778899aabbccddeeff";
+		} else {
+			const char *product = profile == 2 ? "HakiOS thyme usbmux test" : "HakiOS thyme USB test";
+			string = index == 1 ? "HakiOS" : product;
+		}
 		unsigned length = (unsigned)strlen(string);
 		dma.reply[0] = (uint8_t)(length * 2 + 2);
 		dma.reply[1] = 3;
@@ -731,7 +758,7 @@ end_transfer(void)
 static bool
 reset_link(void)
 {
-	if (profile == 2) {
+	if (is_usbmux_profile()) {
 		reset_mux();
 	}
 	pending_configuration = -1;
@@ -873,7 +900,7 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 	if (stage != USB_RUNNING) {
 		return;
 	}
-	if (profile == 2 && !lockdown_registered) {
+	if (is_usbmux_profile() && !lockdown_registered) {
 		vnode_t root = vfs_rootvnode();
 		if (root != NULL) {
 			vnode_put(root);
@@ -892,7 +919,7 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 	if (os_atomic_xchg(&reconnect_requested, 0, acquire)) {
 		/* Readers keep their daemon open through a software reattach. */
 		quiesce_controller(USB_RECONNECTING);
-		if (profile == 2) reset_mux();
+		if (is_usbmux_profile()) reset_mux();
 		if (!(hw_status & DSTS_HALTED)) {
 			os_atomic_store(&stage, USB_FAILED, relaxed);
 			return;
@@ -922,7 +949,7 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 			return;
 		}
 	}
-	if (profile == 2 && !poll_mux_reply()) {
+	if (is_usbmux_profile() && !poll_mux_reply()) {
 		hakios_thyme_usb_quiesce();
 		os_atomic_store(&stage, USB_FAILED, relaxed);
 		return;
@@ -993,7 +1020,8 @@ thyme_usb_start(void)
 	const void *handoff;
 	unsigned size;
 	uint32_t enable = 0;
-	if (!PE_parse_boot_argn("usb_gadget", &enable, sizeof(enable)) || (enable != 1 && enable != 2) ||
+	if (!PE_parse_boot_argn("usb_gadget", &enable, sizeof(enable)) ||
+	    (enable != 1 && enable != 2 && enable != 3) ||
 	    SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
 	    SecureDTGetProperty(chosen, "hakios-usb-handoff", &handoff, &size) != kSuccess ||
 	    size != sizeof(uint32_t) || *(const uint32_t *)handoff != 1) {
@@ -1005,6 +1033,7 @@ thyme_usb_start(void)
 		return;
 	}
 	profile = (int)enable;
+	thyme_usbmux_apple_mode(profile == 3);
 	hs_phy = (volatile uint32_t *)(scratch + QSCRATCH_HS_PHY_CTRL);
 	base = ml_io_map(DWC3_PA, 0x1000);
 	dma_pa = kvtophys((vm_offset_t)&dma);

@@ -10,6 +10,7 @@
 #define MUX_VERSION_SIZE 20u
 #define MUX_TCP_HEADER 20u
 #define MUX_FRAME_MAX 512u
+#define MUX_APPLE_FRAME_MAX 16384u
 
 enum { MUX_VERSION = 0, MUX_TCP = 6 };
 enum { TCP_FIN = 1, TCP_SYN = 2, TCP_RST = 4, TCP_PSH = 8, TCP_ACK = 16 };
@@ -37,9 +38,9 @@ static uint32_t closed[THYME_USBMUX_STREAMS];
 static uint32_t next_transaction, next_connection;
 static bool request_read, response_ready;
 static uint32_t offered_services;
-static uint8_t stream[2 * MUX_FRAME_MAX];
+static uint8_t stream[MUX_APPLE_FRAME_MAX + MUX_FRAME_MAX];
 static unsigned used;
-static bool negotiated, online;
+static bool negotiated, online, apple_mode;
 
 static uint16_t
 be16(const uint8_t *bytes)
@@ -102,6 +103,12 @@ thyme_usbmux_reset(void)
 	negotiated = false;
 	offered_services = 0;
 	close_all();
+}
+
+void
+thyme_usbmux_apple_mode(bool enabled)
+{
+	apple_mode = enabled;
 }
 
 void
@@ -219,9 +226,10 @@ send_response_segment(struct mux_connection *connection, uint8_t *reply)
 	unsigned remaining = connection->response_length - connection->response_offset;
 	unsigned size = remaining > MUX_SEGMENT_MAX ? MUX_SEGMENT_MAX : remaining;
 	bool last = size == remaining;
+	/* Apple usbmuxd tears down the connection unless device segments use TH_ACK alone. */
+	uint8_t flags = (!apple_mode && last && !connection->continue_response) ? (TCP_ACK | TCP_PSH) : TCP_ACK;
 	int length = tcp_reply(reply, connection->local_port, connection->peer_port, connection->device_next,
-	    connection->peer_next, last && !connection->continue_response ? TCP_ACK | TCP_PSH : TCP_ACK,
-	    connection->response + connection->response_offset, size);
+	    connection->peer_next, flags, connection->response + connection->response_offset, size);
 	connection->device_next += size;
 	connection->response_offset += size;
 	if (last) {
@@ -377,24 +385,50 @@ tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 	if (size <= sizeof(connection->request) - connection->request_length) {
 		memcpy(connection->request + connection->request_length, tcp + header, size);
 		connection->request_length += size;
-		unsigned framing = connection->tls_stream ? TLS_HEADER : LOCKDOWN_HEADER;
-		if (connection->request_length < framing) {
-			return tcp_reply(reply, dest, source, connection->device_next,
-			    connection->peer_next, TCP_ACK, NULL, 0);
-		}
-		const uint8_t *request = connection->request;
-		uint32_t expected = connection->tls_stream ? be16(request + 3) : be32(request);
-		bool valid = connection->tls_stream ?
-		    request[0] >= 20 && request[0] <= 23 && request[1] == 3 && request[2] <= 3 && expected <= TLS_MAX_PAYLOAD :
-		    expected > 0 && expected <= sizeof(connection->request) - framing;
-		if (valid && connection->request_length <= expected + framing) {
-			if (connection->request_length < expected + framing) {
+		if (connection->tls_stream) {
+			unsigned offset = 0;
+			bool valid = true;
+			while (offset < connection->request_length) {
+				if (connection->request_length - offset < TLS_HEADER) {
+					return tcp_reply(reply, dest, source, connection->device_next,
+					    connection->peer_next, TCP_ACK, NULL, 0);
+				}
+				const uint8_t *rec = connection->request + offset;
+				uint32_t expected = be16(rec + 3);
+				if (rec[0] < 20 || rec[0] > 23 || rec[1] != 3 || rec[2] > 3 ||
+				    expected > TLS_MAX_PAYLOAD ||
+				    expected > sizeof(connection->request) - offset - TLS_HEADER) {
+					valid = false;
+					break;
+				}
+				if (connection->request_length - offset < TLS_HEADER + expected) {
+					return tcp_reply(reply, dest, source, connection->device_next,
+					    connection->peer_next, TCP_ACK, NULL, 0);
+				}
+				offset += TLS_HEADER + expected;
+			}
+			if (valid) {
+				request_daemon(connection, connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
+				connection->new_service = false;
+				return 0;
+			}
+		} else {
+			if (connection->request_length < LOCKDOWN_HEADER) {
 				return tcp_reply(reply, dest, source, connection->device_next,
 				    connection->peer_next, TCP_ACK, NULL, 0);
 			}
-			request_daemon(connection, connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
-			connection->new_service = false;
-			return 0;
+			const uint8_t *request = connection->request;
+			uint32_t expected = be32(request);
+			bool valid = expected > 0 && expected <= sizeof(connection->request) - LOCKDOWN_HEADER;
+			if (valid && connection->request_length <= expected + LOCKDOWN_HEADER) {
+				if (connection->request_length < expected + LOCKDOWN_HEADER) {
+					return tcp_reply(reply, dest, source, connection->device_next,
+					    connection->peer_next, TCP_ACK, NULL, 0);
+				}
+				request_daemon(connection, connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
+				connection->new_service = false;
+				return 0;
+			}
 		}
 	}
 	int response = tcp_reply(reply, dest, source, connection->device_next,
@@ -439,9 +473,10 @@ thyme_usbmux_feed(const uint8_t *input, unsigned length, uint8_t *reply)
 		memcpy(stream + used, input, length);
 		used += length;
 	}
+	unsigned frame_max = apple_mode ? MUX_APPLE_FRAME_MAX : MUX_FRAME_MAX;
 	while (used >= MUX_HEADER_SIZE && !pending) {
 		uint32_t frame_size = be32(stream + 4);
-		if (frame_size < MUX_HEADER_SIZE || frame_size > MUX_FRAME_MAX) {
+		if (frame_size < MUX_HEADER_SIZE || frame_size > frame_max) {
 			used = 0;
 			return -1;
 		}

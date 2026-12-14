@@ -372,6 +372,39 @@ class LinuxBulkMuxTest(unittest.TestCase):
                 patch.dict(bridge["select_transport"].__globals__, {"LibUSB": lambda: "libusb"}):
             self.assertEqual(bridge["select_transport"](), "libusb")
 
+    def test_save_read_delete_pair_record_and_apple_compat(self):
+        with tempfile.TemporaryDirectory() as td:
+            sock = Path(td) / "mux.sock"
+            pairs = Path(td) / "pairs"
+            server = bridge["MuxServer"](str(sock), Transport(), pair_dir=pairs, apple_compat=True)
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                def call(req):
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                        s.connect(str(sock))
+                        body = plistlib.dumps(req)
+                        s.sendall(HEADER.pack(HEADER.size + len(body), 1, 8, 1) + body)
+                        hdr = s.recv(HEADER.size)
+                        length, _, _, _ = HEADER.unpack(hdr)
+                        return plistlib.loads(s.recv(length - HEADER.size))
+
+                devs = call({"MessageType": "ListDevices"})["DeviceList"]
+                self.assertEqual(len(devs), 1)
+                self.assertEqual(devs[0]["Properties"]["ProductID"], 0x12a8)
+                udid = devs[0]["Properties"]["SerialNumber"]
+                self.assertEqual(udid, "0000801500112233445566778899aabbccddeeff")
+                self.assertEqual(call({"MessageType": "ReadPairRecord", "PairRecordID": udid})["Number"], errno.ENOENT)
+                payload = plistlib.dumps({"HostID": "11111111-1111-4111-8111-111111111111"})
+                self.assertEqual(call({"MessageType": "SavePairRecord", "PairRecordID": udid, "PairRecordData": payload})["Number"], 0)
+                self.assertEqual(call({"MessageType": "ReadPairRecord", "PairRecordID": udid})["PairRecordData"], payload)
+                self.assertEqual(call({"MessageType": "DeletePairRecord", "PairRecordID": udid})["Number"], 0)
+                self.assertEqual(call({"MessageType": "ReadPairRecord", "PairRecordID": udid})["Number"], errno.ENOENT)
+            finally:
+                server.shutdown()
+                worker.join()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

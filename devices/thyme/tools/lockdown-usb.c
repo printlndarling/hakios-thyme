@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -103,6 +104,16 @@ read_system_version(CFMutableDictionaryRef info)
 	if (plist) CFRelease(plist);
 }
 
+static void
+dict_set_int64(CFMutableDictionaryRef dict, CFStringRef key, int64_t val)
+{
+	CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &val);
+	if (num) {
+		CFDictionarySetValue(dict, key, num);
+		CFRelease(num);
+	}
+}
+
 static CFDictionaryRef
 identity(void)
 {
@@ -113,8 +124,121 @@ identity(void)
 	CFDictionarySetValue(info, CFSTR("HardwareModel"), CFSTR("thyme"));
 	CFDictionarySetValue(info, CFSTR("HardwarePlatform"), CFSTR("SM8250-AC"));
 	CFDictionarySetValue(info, CFSTR("ProductName"), CFSTR("HakiOS"));
+	CFDictionarySetValue(info, CFSTR("ProductType"), CFSTR("iPhone10,3"));
+	CFDictionarySetValue(info, CFSTR("DeviceClass"), CFSTR("iPhone"));
+	CFDictionarySetValue(info, CFSTR("UniqueDeviceID"), CFSTR("0000801500112233445566778899aabbccddeeff"));
+	CFDictionarySetValue(info, CFSTR("SerialNumber"), CFSTR("F2LTHYME10S0"));
+	CFDictionarySetValue(info, CFSTR("ActivationState"), CFSTR("Activated"));
+	CFDictionarySetValue(info, CFSTR("ActivationStateAcknowledged"), kCFBooleanTrue);
+	CFDictionarySetValue(info, CFSTR("CPUArchitecture"), CFSTR("arm64"));
+	dict_set_int64(info, CFSTR("ChipID"), 0x8015);
+	dict_set_int64(info, CFSTR("BoardId"), 6);
+	CFDictionarySetValue(info, CFSTR("DeviceColor"), CFSTR("1"));
+	CFDictionarySetValue(info, CFSTR("EnclosureColor"), CFSTR("1"));
+	CFDictionarySetValue(info, CFSTR("ModelNumber"), CFSTR("MQAC2"));
+	CFDictionarySetValue(info, CFSTR("RegionInfo"), CFSTR("CH/A"));
+	CFDictionarySetValue(info, CFSTR("ProtocolVersion"), CFSTR("2"));
+	CFDictionarySetValue(info, CFSTR("HostAttached"), kCFBooleanTrue);
+	CFDictionarySetValue(info, CFSTR("BrickState"), kCFBooleanFalse);
+	CFDictionarySetValue(info, CFSTR("PasswordProtected"), kCFBooleanFalse);
+	CFDictionarySetValue(info, CFSTR("ProductionSOC"), kCFBooleanTrue);
+	CFDictionarySetValue(info, CFSTR("TimeZone"), CFSTR("Asia/Shanghai"));
+	CFDictionarySetValue(info, CFSTR("WiFiAddress"), CFSTR("02:54:48:59:4d:45"));
+	CFDictionarySetValue(info, CFSTR("BluetoothAddress"), CFSTR("02:54:48:59:4d:46"));
 	read_system_version(info);
 	return info;
+}
+
+static CFDictionaryRef
+battery_domain(void)
+{
+	CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (!dict) return NULL;
+	dict_set_int64(dict, CFSTR("BatteryCurrentCapacity"), 85);
+	CFDictionarySetValue(dict, CFSTR("BatteryIsCharging"), kCFBooleanTrue);
+	CFDictionarySetValue(dict, CFSTR("ExternalConnected"), kCFBooleanTrue);
+	CFDictionarySetValue(dict, CFSTR("ExternalChargeCapable"), kCFBooleanTrue);
+	CFDictionarySetValue(dict, CFSTR("FullyCharged"), kCFBooleanFalse);
+	CFDictionarySetValue(dict, CFSTR("GasGaugeCapability"), kCFBooleanTrue);
+	return dict;
+}
+
+static CFDictionaryRef
+disk_usage_domain(void)
+{
+	CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (!dict) return NULL;
+	int64_t total_data = 1610612736LL, avail_data = 1073741824LL;
+	struct statvfs st;
+	if (statvfs("/private/var", &st) == 0 && st.f_frsize > 0) {
+		total_data = (int64_t)st.f_blocks * (int64_t)st.f_frsize;
+		avail_data = (int64_t)st.f_bavail * (int64_t)st.f_frsize;
+	}
+	int64_t total_sys = 5368709120LL;
+	dict_set_int64(dict, CFSTR("TotalDiskCapacity"), total_sys + total_data);
+	dict_set_int64(dict, CFSTR("TotalSystemCapacity"), total_sys);
+	dict_set_int64(dict, CFSTR("TotalSystemAvailable"), 0);
+	dict_set_int64(dict, CFSTR("TotalDataCapacity"), total_data);
+	dict_set_int64(dict, CFSTR("TotalDataAvailable"), avail_data);
+	dict_set_int64(dict, CFSTR("AmountDataAvailable"), avail_data);
+	dict_set_int64(dict, CFSTR("AmountDataReserved"), 0);
+	return dict;
+}
+
+static CFDictionaryRef
+itunes_domain(void)
+{
+	CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (!dict) return NULL;
+	CFDictionarySetValue(dict, CFSTR("MinITunesVersion"), CFSTR("12.0"));
+	dict_set_int64(dict, CFSTR("FamilyID"), 10001);
+	return dict;
+}
+
+static void
+cf_str_or_dash(CFTypeRef value, char *buf, size_t size)
+{
+	strlcpy(buf, "-", size);
+	if (value && CFGetTypeID(value) == CFStringGetTypeID()) {
+		CFStringGetCString(value, buf, (CFIndex)size, kCFStringEncodingUTF8);
+	}
+}
+
+static void
+log_cf_miss(const char *kind, CFTypeRef a, CFTypeRef b)
+{
+	static int count;
+	if (count >= 64) return;
+	count++;
+	char sa[96], sb[96];
+	cf_str_or_dash(a, sa, sizeof(sa));
+	cf_str_or_dash(b, sb, sizeof(sb));
+	fprintf(stderr, "lockdown-usb: unhandled %s (%s, %s)\n", kind, sa, sb);
+}
+
+static void
+log_dispatch_trace(CFDictionaryRef request, CFDictionaryRef reply, bool encrypted)
+{
+	static int lines;
+	if (lines >= 128 || access("/private/var/tmp/hakios-lockdown-autopair", F_OK) != 0) {
+		return;
+	}
+	lines++;
+	char req[64], dom[64], key[64], svc[64], err[64];
+	cf_str_or_dash(request ? CFDictionaryGetValue(request, CFSTR("Request")) : NULL, req, sizeof(req));
+	cf_str_or_dash(request ? CFDictionaryGetValue(request, CFSTR("Domain")) : NULL, dom, sizeof(dom));
+	cf_str_or_dash(request ? CFDictionaryGetValue(request, CFSTR("Key")) : NULL, key, sizeof(key));
+	cf_str_or_dash(request ? CFDictionaryGetValue(request, CFSTR("Service")) : NULL, svc, sizeof(svc));
+	cf_str_or_dash(reply ? CFDictionaryGetValue(reply, CFSTR("Error")) : NULL, err, sizeof(err));
+	FILE *f = fopen("/private/var/tmp/lockdown-usb.log", "a");
+	if (f) {
+		fprintf(f, "req=%s dom=%s key=%s svc=%s err=%s enc=%d\n",
+		    req, dom, key, svc, err, encrypted ? 1 : 0);
+		fclose(f);
+	}
 }
 
 /* The address is a discovery hint. Authorization belongs to OpenSSH. */
@@ -258,28 +382,76 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 		CFTypeRef key = CFDictionaryGetValue(request, CFSTR("Key"));
 		CFTypeRef domain = CFDictionaryGetValue(request, CFSTR("Domain"));
 		CFTypeRef value = NULL;
-		CFStringRef address = NULL;
+		CFTypeRef owned = NULL;
 		CFDictionarySetValue(reply, CFSTR("Request"), CFSTR("GetValue"));
 		if (!domain) {
 			if (!key) {
-				value = info;
+				CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, info);
+				if (copy) {
+					CFDictionarySetValue(copy, CFSTR("TrustedHostAttached"),
+					    encrypted ? kCFBooleanTrue : kCFBooleanFalse);
+					double now_s = (double)time(NULL);
+					CFNumberRef t = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &now_s);
+					if (t) {
+						CFDictionarySetValue(copy, CFSTR("TimeIntervalSince1970"), t);
+						CFRelease(t);
+					}
+					owned = copy;
+					value = copy;
+				} else {
+					value = info;
+				}
 			} else if (CFEqual(key, CFSTR("DevicePublicKey"))) {
 				value = public_key;
+			} else if (CFEqual(key, CFSTR("TrustedHostAttached"))) {
+				value = encrypted ? kCFBooleanTrue : kCFBooleanFalse;
+			} else if (CFEqual(key, CFSTR("TimeIntervalSince1970"))) {
+				double now_s = (double)time(NULL);
+				owned = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &now_s);
+				value = owned;
 			} else if (CFGetTypeID(key) == CFStringGetTypeID()) {
 				value = CFDictionaryGetValue(info, key);
 			}
-		} else if (key && CFEqual(domain, CFSTR("com.hakios.debug")) &&
-		    CFEqual(key, CFSTR("SSHAddress"))) {
-			address = debug_address();
-			value = address;
+		} else if (CFGetTypeID(domain) == CFStringGetTypeID()) {
+			if (key && CFEqual(domain, CFSTR("com.hakios.debug")) &&
+			    CFEqual(key, CFSTR("SSHAddress"))) {
+				owned = debug_address();
+				value = owned;
+			} else {
+				CFDictionaryRef dom = NULL;
+				if (CFEqual(domain, CFSTR("com.apple.mobile.battery"))) {
+					dom = battery_domain();
+				} else if (CFEqual(domain, CFSTR("com.apple.disk_usage"))) {
+					dom = disk_usage_domain();
+				} else if (CFEqual(domain, CFSTR("com.apple.mobile.iTunes"))) {
+					dom = itunes_domain();
+				}
+				if (dom) {
+					if (!key) {
+						owned = dom;
+						value = dom;
+					} else if (CFGetTypeID(key) == CFStringGetTypeID()) {
+						CFTypeRef hit = CFDictionaryGetValue(dom, key);
+						if (hit) {
+							CFRetain(hit);
+							owned = hit;
+							value = hit;
+						}
+						CFRelease(dom);
+					} else {
+						CFRelease(dom);
+					}
+				}
+			}
 		}
 		if (value) {
 			CFDictionarySetValue(reply, CFSTR("Value"), value);
 		} else {
+			log_cf_miss("GetValue", domain, key);
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("MissingValue"));
 		}
-		if (address) {
-			CFRelease(address);
+		if (owned) {
+			CFRelease(owned);
 		}
 	} else if (!encrypted && CFEqual(name, CFSTR("StartSession"))) {
 		CFDictionarySetValue(reply, CFSTR("Request"), name);
@@ -304,6 +476,7 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("SessionInactive"));
 		} else if (!port || (port == THYME_SCREENSHOT_PORT && !screenshot_enabled()) ||
 		    (port == THYME_SYSLOG_PORT && !syslog_kmsg_available())) {
+			log_cf_miss("StartService", service, NULL);
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("InvalidService"));
 		} else {
 			CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
@@ -334,6 +507,16 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 			CFDictionarySetValue(reply, CFSTR("Error"), error);
 		} else {
 			CFDictionarySetValue(reply, CFSTR("Result"), CFSTR("Success"));
+		}
+	} else if (CFEqual(name, CFSTR("SetValue"))) {
+		CFTypeRef domain = CFDictionaryGetValue(request, CFSTR("Domain"));
+		CFTypeRef key_name = CFDictionaryGetValue(request, CFSTR("Key"));
+		CFDictionarySetValue(reply, CFSTR("Request"), name);
+		if (!domain && key_name && CFEqual(key_name, CFSTR("UntrustedHostBUID"))) {
+			/* Accepted transiently in USB RAM-boot dev mode. */
+		} else {
+			log_cf_miss("SetValue", domain, key_name);
+			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("InvalidRequest"));
 		}
 	} else if (CFEqual(name, CFSTR("Goodbye"))) {
 		CFDictionarySetValue(reply, CFSTR("Request"), CFSTR("Goodbye"));
@@ -386,6 +569,7 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		*stop = dispatch_diagnostics(request, reply, info);
 	} else {
 		dispatch(request, reply, info, public_key, pairing, key, tls, encrypted, offers);
+		log_dispatch_trace(request, reply, encrypted);
 		CFTypeRef verb = CFDictionaryGetValue(reply, CFSTR("Request"));
 		*stop = encrypted && verb && CFEqual(verb, CFSTR("StopSession")) &&
 		    !CFDictionaryContainsKey(reply, CFSTR("Error"));
@@ -399,7 +583,7 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		}
 	}
 	if (list) CFRelease(list);
-	CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, reply, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+	CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, reply, kCFPropertyListXMLFormat_v1_0, 0, NULL);
 	CFRelease(reply);
 	size_t written = 0;
 	if (data) {
@@ -551,21 +735,23 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 int
 main(void)
 {
-	int fd = open(THYME_LOCKDOWN_NODE, O_RDWR | O_CLOEXEC);
-	if (fd < 0) {
-		perror(THYME_LOCKDOWN_NODE);
-		return 1;
-	}
 	CFDictionaryRef info = identity();
 	if (!info) {
-		close(fd);
 		return 1;
 	}
-	/* The key stays in this process and is regenerated on each launch. */
+	/* The key stays in this process and is regenerated before exposing USB. */
 	SecKeyRef key = create_device_key();
 	CFDataRef public_key = export_public_key(key);
 	if (!public_key) {
 		fputs("Lockdown device public key unavailable\n", stderr);
+	}
+	int fd = open(THYME_LOCKDOWN_NODE, O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		perror(THYME_LOCKDOWN_NODE);
+		if (public_key) CFRelease(public_key);
+		if (key) CFRelease(key);
+		CFRelease(info);
+		return 1;
 	}
 	struct lockdown_pairing pairing = {0};
 	struct daemon_stream streams[THYME_USBMUX_STREAMS] = {0};

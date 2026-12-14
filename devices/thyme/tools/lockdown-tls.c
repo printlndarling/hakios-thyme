@@ -6,6 +6,24 @@
 #include <openssl/err.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void
+log_tls_error(const char *stage, int ssl_err, long detail)
+{
+	static int count;
+	if (count >= 64) return;
+	count++;
+	fprintf(stderr, "lockdown-tls: %s failed (ssl=%d detail=%ld)\n", stage, ssl_err, detail);
+	if (access("/private/var/tmp/hakios-lockdown-autopair", F_OK) == 0) {
+		FILE *f = fopen("/private/var/tmp/lockdown-usb.log", "a");
+		if (f) {
+			fprintf(f, "tls_err stage=%s ssl=%d detail=%ld\n", stage, ssl_err, detail);
+			fclose(f);
+		}
+	}
+}
 
 static X509 *
 decode_certificate(CFDataRef data)
@@ -18,6 +36,7 @@ static int
 verify_client(X509_STORE_CTX *store, void *client)
 {
 	if (X509_verify_cert(store) != 1) {
+		log_tls_error("verify_client", 0, X509_STORE_CTX_get_error(store));
 		return 0;
 	}
 	unsigned char approved[EVP_MAX_MD_SIZE], peer[EVP_MAX_MD_SIZE];
@@ -67,9 +86,20 @@ lockdown_tls_start(struct lockdown_tls *tls, const struct lockdown_certificates 
 	EVP_PKEY *private_key = key_data ? d2i_AutoPrivateKey(NULL, &cursor, CFDataGetLength(key_data)) : NULL;
 	if (key_data) CFRelease(key_data);
 
+	const char *auto_env = getenv("HAKIOS_LOCKDOWN_AUTO_PAIR");
+	bool allow_legacy = (auto_env && strcmp(auto_env, "1") == 0) ||
+	    access("/private/var/tmp/hakios-lockdown-autopair", F_OK) == 0;
+	int min_proto = allow_legacy ? TLS1_VERSION : TLS1_2_VERSION;
 	SSL_CTX *context = SSL_CTX_new(TLS_server_method());
+	if (context) {
+		/* Match libimobiledevice client security level and tolerate RAM-boot clock skew. */
+		SSL_CTX_set_security_level(context, 0);
+		if (allow_legacy) {
+			X509_VERIFY_PARAM_set_flags(SSL_CTX_get0_param(context), X509_V_FLAG_NO_CHECK_TIME);
+		}
+	}
 	bool ready = tls->id && root && device && tls->client && private_key && context &&
-	    SSL_CTX_set_min_proto_version(context, TLS1_2_VERSION) == 1 &&
+	    SSL_CTX_set_min_proto_version(context, min_proto) == 1 &&
 	    SSL_CTX_set_max_proto_version(context, TLS1_2_VERSION) == 1 &&
 	    X509_STORE_add_cert(SSL_CTX_get_cert_store(context), root) == 1 &&
 	    SSL_CTX_use_certificate(context, device) == 1 &&
@@ -113,25 +143,34 @@ lockdown_tls_receive(struct lockdown_tls *tls, const uint8_t *bytes, size_t leng
 	if (!SSL_is_init_finished(connection)) {
 		int result = SSL_do_handshake(connection);
 		if (result != 1) {
-			return SSL_get_error(connection, result) == SSL_ERROR_WANT_READ;
+			int err = SSL_get_error(connection, result);
+			if (err != SSL_ERROR_WANT_READ) {
+				log_tls_error("handshake", err, (long)ERR_peek_last_error());
+			}
+			return err == SSL_ERROR_WANT_READ;
 		}
 		return true;
 	}
-	size_t available = tls->plaintext_capacity - tls->plaintext_length, read_size = 0;
-	if (!available) {
-		return false;
+	for (;;) {
+		size_t available = tls->plaintext_capacity - tls->plaintext_length, read_size = 0;
+		if (!available) {
+			/* More data would exceed the maximum decrypted request. */
+			return SSL_pending(connection) == 0 &&
+			    BIO_ctrl_pending(SSL_get_rbio(connection)) == 0;
+		}
+		int result = SSL_read_ex(connection, tls->plaintext + tls->plaintext_length, available, &read_size);
+		if (result == 1) {
+			tls->plaintext_length += read_size;
+			continue;
+		}
+		int error = SSL_get_error(connection, result);
+		if (error == SSL_ERROR_ZERO_RETURN) {
+			SSL_shutdown(connection);
+		} else if (error != SSL_ERROR_WANT_READ) {
+			log_tls_error("read", error, (long)ERR_peek_last_error());
+		}
+		return error == SSL_ERROR_WANT_READ;
 	}
-	int result = SSL_read_ex(connection, tls->plaintext + tls->plaintext_length, available, &read_size);
-	if (result == 1) {
-		tls->plaintext_length += read_size;
-		/* More data would exceed the maximum decrypted request. */
-		return SSL_pending(connection) == 0;
-	}
-	int error = SSL_get_error(connection, result);
-	if (error == SSL_ERROR_ZERO_RETURN) {
-		SSL_shutdown(connection);
-	}
-	return error == SSL_ERROR_WANT_READ;
 }
 
 size_t

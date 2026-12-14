@@ -50,6 +50,11 @@ PROBE = Path(__file__).with_name("test-usb-bulk.ps1").resolve()
 THYME_VID = 0x1209
 THYME_PID = 0x0001
 THYME_USBMUX_BCD = 0x0103
+APPLE_VID = 0x05ac
+APPLE_IPHONE_PID = 0x12a8
+APPLE_IPHONE_BCD = 0x0801
+APPLE_COMPAT_UDID = "0000801500112233445566778899aabbccddeeff"
+PAIR_ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
 EP_BULK_OUT = 0x01
 EP_BULK_IN = 0x81
 HIGH_SPEED_PACKET = 512
@@ -346,6 +351,13 @@ class LibUSB:
         port = lib.libusb_get_port_number(dev) or lib.libusb_get_device_address(dev)
         return hashlib.sha256(f"libusb:{bus:03d}:{port:03d}".encode()).hexdigest()
 
+    @staticmethod
+    def _matches_descriptor(desc):
+        return ((desc.idVendor == THYME_VID and desc.idProduct == THYME_PID and
+                 desc.bcdDevice == THYME_USBMUX_BCD) or
+                (desc.idVendor == APPLE_VID and desc.idProduct == APPLE_IPHONE_PID and
+                 desc.bcdDevice == APPLE_IPHONE_BCD))
+
     @classmethod
     def _find_location(cls, lib, ctx, expected=None):
         devs = ctypes.POINTER(ctypes.c_void_p)()
@@ -358,8 +370,7 @@ class LibUSB:
                 desc = _LibusbDeviceDescriptor()
                 if lib.libusb_get_device_descriptor(devs[i], ctypes.byref(desc)) != 0:
                     continue
-                if (desc.idVendor == THYME_VID and desc.idProduct == THYME_PID and
-                        desc.bcdDevice == THYME_USBMUX_BCD):
+                if cls._matches_descriptor(desc):
                     loc = cls._location_for(lib, devs[i])
                     if expected is None or loc == expected:
                         matches.append(loc)
@@ -411,8 +422,7 @@ class LibUSB:
                 desc = _LibusbDeviceDescriptor()
                 if self.lib.libusb_get_device_descriptor(devs[i], ctypes.byref(desc)) != 0:
                     continue
-                if (desc.idVendor == THYME_VID and desc.idProduct == THYME_PID and
-                        desc.bcdDevice == THYME_USBMUX_BCD and
+                if (self._matches_descriptor(desc) and
                         self._location_for(self.lib, devs[i]) == location):
                     target = devs[i]
                     found_bus_addr = (
@@ -741,16 +751,25 @@ class WinUSBSession:
             line = self.transport.transact(self.bus, self.command(b"R"))
 
 
-def attached(location):
+def attached(location, apple_compat=False):
     # The plist API calls this field SerialNumber. It is a development
     # locator derived from the actual Windows interface path.
     identifier = (int(location[:8], 16) & 0x7fffffff) or 1
-    props = {
-        "DeviceID": identifier,
-        "ProductID": 1,  # The private test PID checked by the WinUSB probe.
-        "SerialNumber": "thyme-usb-" + location[:20],
-        "ConnectionType": "USB",
-    }
+    if apple_compat:
+        props = {
+            "DeviceID": identifier,
+            "ProductID": APPLE_IPHONE_PID,
+            "SerialNumber": APPLE_COMPAT_UDID,
+            "ConnectionType": "USB",
+            "LocationID": 0x14100000,
+        }
+    else:
+        props = {
+            "DeviceID": identifier,
+            "ProductID": 1,  # The private test PID checked by the WinUSB probe.
+            "SerialNumber": "thyme-usb-" + location[:20],
+            "ConnectionType": "USB",
+        }
     return {"DeviceID": identifier, "MessageType": "Attached", "Properties": props}
 
 
@@ -787,14 +806,78 @@ def read_pair_record(path, locator):
         return None
 
 
+def read_saved_pair_record(pair_dir, locator):
+    if pair_dir is None or not locator or not PAIR_ID_RE.fullmatch(locator):
+        return None
+    path = Path(pair_dir) / f"{locator}.plist"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as source:
+            attributes = os.fstat(source.fileno())
+            if (not stat.S_ISREG(attributes.st_mode) or attributes.st_uid != os.geteuid() or
+                    attributes.st_mode & 0o077 or not 0 < attributes.st_size <= PAIR_RECORD_MAX):
+                return None
+            data = source.read(PAIR_RECORD_MAX + 1)
+        if not 0 < len(data) <= PAIR_RECORD_MAX:
+            return None
+        record = plistlib.loads(data)
+        if not isinstance(record, dict):
+            return None
+        return data, record.get("SystemBUID")
+    except (OSError, ValueError, OverflowError, ExpatError):
+        return None
+
+
+def write_saved_pair_record(pair_dir, locator, data):
+    if pair_dir is None or not locator or not PAIR_ID_RE.fullmatch(locator):
+        return False
+    if not isinstance(data, (bytes, bytearray)) or not 0 < len(data) <= PAIR_RECORD_MAX:
+        return False
+    try:
+        record = plistlib.loads(data)
+    except (ValueError, OverflowError, ExpatError):
+        return False
+    if not isinstance(record, dict):
+        return False
+    directory = Path(pair_dir)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = directory / f"{locator}.plist"
+    tmp = directory / f".{locator}.tmp.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as sink:
+            sink.write(data)
+        os.replace(tmp, target)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def delete_saved_pair_record(pair_dir, locator):
+    if pair_dir is None or not locator or not PAIR_ID_RE.fullmatch(locator):
+        return False
+    target = Path(pair_dir) / f"{locator}.plist"
+    try:
+        os.unlink(target)
+        return True
+    except OSError:
+        return False
+
+
 # The socket adapter is only constructed inside WSL. Native Windows
 # imports this program for direct WinUSB discovery.
 class MuxServer(getattr(socketserver, "ThreadingUnixStreamServer", socketserver.BaseServer)):
     daemon_threads = True
 
-    def __init__(self, address, transport, pair_record=None):
+    def __init__(self, address, transport, pair_record=None, pair_dir=None, apple_compat=False):
         self.transport = transport
         self.pair_record = pair_record
+        self.pair_dir = pair_dir
+        self.apple_compat = apple_compat
         self.location = None
         self.buid = str(uuid.uuid4()).upper()
         super().__init__(address, Client)
@@ -841,23 +924,48 @@ class Client(socketserver.StreamRequestHandler):
         body = plistlib.dumps(reply)
         self.wfile.write(HEADER.pack(HEADER.size + len(body), CLIENT_VERSION, PLIST_PACKET, tag) + body)
 
+    def attached_event(self, location):
+        return attached(location, apple_compat=self.server.apple_compat)
+
     def dispatch(self, request):
         if not isinstance(request, dict):
             return result(BAD_COMMAND)
         command = request.get("MessageType")
+        if command in ("SavePairRecord", "DeletePairRecord"):
+            if self.server.pair_dir is None:
+                return result(BAD_COMMAND)
+            pair_id = request.get("PairRecordID")
+            if not isinstance(pair_id, str) or not PAIR_ID_RE.fullmatch(pair_id):
+                return result(BAD_COMMAND)
+            if command == "SavePairRecord" and not isinstance(request.get("PairRecordData"), (bytes, bytearray)):
+                return result(BAD_COMMAND)
+            location = self.server.location or self.device_location()
+            locator = self.attached_event(location)["Properties"]["SerialNumber"] if location else None
+            if not locator or pair_id != locator:
+                return result(BAD_DEVICE)
+            if command == "SavePairRecord":
+                ok = write_saved_pair_record(self.server.pair_dir, locator, request.get("PairRecordData"))
+                return result(0 if ok else BAD_COMMAND)
+            ok = delete_saved_pair_record(self.server.pair_dir, locator)
+            return result(0 if ok else errno.ENOENT)
         if command in ("ReadBUID", "ReadPairRecord"):
             location = self.server.location
-            locator = attached(location)["Properties"]["SerialNumber"] if location else None
-            if command == "ReadPairRecord" and (not locator or request.get("PairRecordID") != locator):
-                return result(BAD_DEVICE)
+            if not location and self.server.pair_dir is not None:
+                location = self.device_location()
+            locator = self.attached_event(location)["Properties"]["SerialNumber"] if location else None
+            if command == "ReadPairRecord":
+                if not locator or request.get("PairRecordID") != locator:
+                    return result(BAD_DEVICE)
+                pair = read_pair_record(self.server.pair_record, locator)
+                if not pair:
+                    pair = read_saved_pair_record(self.server.pair_dir, locator)
+                return {"PairRecordData": pair[0]} if pair else result(errno.ENOENT)
             pair = read_pair_record(self.server.pair_record, locator) if locator else None
-            if command == "ReadBUID":
-                return {"BUID": pair[1] if pair else self.server.buid}
-            return {"PairRecordData": pair[0]} if pair else result(errno.ENOENT)
+            return {"BUID": pair[1] if pair else self.server.buid}
         if command != "ListDevices":
             return result(BAD_COMMAND)
         location = self.device_location()
-        return {"DeviceList": [attached(location)] if location else []}
+        return {"DeviceList": [self.attached_event(location)] if location else []}
 
     def device_location(self):
         try:
@@ -875,9 +983,9 @@ class Client(socketserver.StreamRequestHandler):
             location = self.device_location()
             if location != previous:
                 if previous:
-                    self.reply({"MessageType": "Detached", "DeviceID": attached(previous)["DeviceID"]}, 0)
+                    self.reply({"MessageType": "Detached", "DeviceID": self.attached_event(previous)["DeviceID"]}, 0)
                 if location:
-                    self.reply(attached(location), 0)
+                    self.reply(self.attached_event(location), 0)
                 previous = location
             if select.select([self.connection], [], [], 0.5)[0]:
                 return  # A Listen connection sends no further commands.
@@ -889,7 +997,7 @@ class Client(socketserver.StreamRequestHandler):
             self.reply(result(BAD_COMMAND), tag)
             return
         expected = self.server.location
-        if not expected or attached(expected)["DeviceID"] != identifier:
+        if not expected or self.attached_event(expected)["DeviceID"] != identifier:
             self.reply(result(BAD_DEVICE), tag)
             return
         connected = False
@@ -1024,6 +1132,9 @@ def ssh_address(transport):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pair-record", type=Path, help="read a private local pair record for the attached device")
+    parser.add_argument("--pair-dir", type=Path, help="directory for SavePairRecord/ReadPairRecord/DeletePairRecord")
+    parser.add_argument("--apple-compat", action="store_true", help="advertise standard Apple iPhone ProductID and UDID serial")
+    parser.add_argument("--serve", type=Path, help="serve usbmuxd at SOCKET_PATH until interrupted")
     parser.add_argument("--ssh-address", action="store_true", help="query the HDB Wi-Fi address directly over WinUSB")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="WSL client command to run with the private socket")
     args = parser.parse_args()
@@ -1031,8 +1142,8 @@ def main():
     if command and command[0] == "--":
         command = command[1:]
     if args.ssh_address:
-        if command or args.pair_record:
-            parser.error("--ssh-address does not take a client command or pair record")
+        if command or args.pair_record or args.serve:
+            parser.error("--ssh-address does not take a client command, socket path, or pair record")
         transport = None
         try:
             transport = select_transport()
@@ -1045,18 +1156,27 @@ def main():
         return 0
     if sys.platform == "win32":
         parser.error("use --ssh-address on native Windows or run the socket bridge within WSL")
-    if not command:
-        parser.error("supply a client command after --")
+    if not command and not args.serve:
+        parser.error("supply a client command after -- or pass --serve SOCKET_PATH")
 
     transport = select_transport()
     with tempfile.TemporaryDirectory(prefix="hakios-usbmux-") as directory:
-        address = str(Path(directory) / "mux.sock")
-        with MuxServer(address, transport, args.pair_record) as server:
+        address = str(args.serve) if args.serve else str(Path(directory) / "mux.sock")
+        pair_dir = args.pair_dir if args.pair_dir is not None else Path(directory) / "pairs"
+        if args.serve and os.path.exists(address):
+            os.unlink(address)
+        with MuxServer(address, transport, args.pair_record, pair_dir=pair_dir, apple_compat=args.apple_compat) as server:
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             try:
-                env = dict(os.environ, USBMUXD_SOCKET_ADDRESS="UNIX:" + address)
-                return subprocess.run(command, env=env).returncode
+                if command:
+                    env = dict(os.environ, USBMUXD_SOCKET_ADDRESS="UNIX:" + address)
+                    return subprocess.run(command, env=env).returncode
+                print(f"usbmux-winusb: serving USBMUXD_SOCKET_ADDRESS=UNIX:{address}", flush=True)
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                return 0
             finally:
                 server.shutdown()
                 worker.join()
