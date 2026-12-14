@@ -64,7 +64,7 @@ Boots directly from RAM over USB by default without modifying Android partitions
 | **Audio & Haptics** | Dual CS35L41 speakers, Bluetooth A2DP playback, AW8697 haptics, mono ADC1 mic recording (`-47.9 dBFS` quiet room), and live VoLTE `Baseband Voice` / `Built-In Receiver` earpiece-vs-speakerphone switching |
 | **Camera & Torch** | Rear S5KHMX & front S5K3T2 switching, PM8150L torch, rear AE deadlock fix, AK7377 AF sweep (zero dropped frames), and atomic `MD_ZOOM` sharpness boost |
 | **Wi-Fi (QCA6390)** | 2.4/5 GHz WPA2, DHCP/TLS, locale (`CN`), 65 s lock/wake, AP deauth & power auto-rejoin |
-| **Sensors (SLPI)** | Tightened `fastrpc_early` with post-delay `SNS_SERVICE` lookup retry brings up `200 Hz` LSM6DSO accel/gyro (`5 ms` HID) + continuous mag AP fusion (1:1 Compass & Level), front/rear ALS, `BMP285` baro & orientation |
+| **Sensors (SLPI)** | Tightened `fastrpc_early` (with one-shot auto-retry on missed FastRPC registry window) & post-delay `SNS_SERVICE` lookup retry bring up `200 Hz` LSM6DSO accel/gyro (`5 ms` HID) + continuous mag AP fusion (1:1 Compass & Level), front/rear ALS, `BMP285` baro & orientation |
 | **CDSP / IR / RTC / WDT** | `CDSP` TZ boot & FastRPC session, `/dev/hakios-ir` (38 kHz NEC), SPMI RTC sync, TRNG, APSS WDT & CPU0 PSCI fallback |
 | **Sileo & TrollStore** | Sileo (11 CN/rootless repos), TrollStore (`ldid` ready), TrollApps (6 CN sources) out of the box |
 | **Live Device Debugging** | LAN SSH, WinUSB & native Linux `libusb-1.0` usbmux, `hdb --usb`, `usb_gadget=3` Apple `05ac:12a8` emulation & i4Tools recognition (live battery/diagnostics, streaming-TLS USB IPA & directory install/uninstall), Lockdown TLS, AFC & live screenshots ([details](devices/thyme/docs/debug.md)) |
@@ -73,13 +73,13 @@ Boots directly from RAM over USB by default without modifying Android partitions
 
 | Subsystem | Current State & Next Steps |
 |---|---|
-| **CPU, Battery & Thermal** | 7 cores active with EPSS scaling (8-core verified); 60 Hz pacing + DVFS tuning holds idle at `~495 mA`, battery `36–37 °C`, SoC `49.0 °C` (`backboardd` ~`19%`). Deep sleep, fast/wireless charge & default `CPU0` release pending |
+| **CPU, Battery & Thermal** | 7 cores active with EPSS scaling (8-core verified); steady external-power charging flag eliminates chime/vibration flapping; 60 Hz pacing + DVFS tuning holds idle at `~495 mA`, battery `36–37 °C`, SoC `49.0 °C` (`backboardd` ~`19%`). Deep sleep, fast/wireless charge & default `CPU0` release pending |
 | **Cellular & Dual-SIM** | SDX55M (`AppleBaseband`/`CommCenter`) dual-SIM LTE attach (`460-02` / `460-15`) and VoLTE IMS/RTP outgoing calls verified on China Mobile (`1008611`) and China Broadnet (`10099`, `volte_rtp` jitter buffer/PLC & earpiece/speakerphone toggle); single-RF DSDS secondary-SIM RF gaps and incoming ring acceptance in progress |
 | **Bluetooth (QCA6390)** | 3 Mbaud H4, scan, headphone pairing & A2DP playback verified; HFP/SCO calls, AVRCP & HID pending |
 | **GPS / Location** | Wi-Fi-assisted positioning & map refresh verified; open-sky 3D satellite fix pending |
 | **Metal** | `hakios-metal` builds with `/var/jb/Applications` scope and Baidu Maps roads/labels verified ([guide](devices/thyme/docs/ram-boot.md#app-only-metal)); system `MTLDevice` stability pending |
-| **Apple Services & Weather** | On-device `sapd` (`STOREFRONT=1`) and retained `WeatherUI` Mica `.heic` assets verified for App Store catalog loading and crash-free stock Weather (live forecasts, AQI & Mica animations); FairPlay-encrypted downloads and Apple ID/iCloud remain unsupported |
-| **Localization & UI** | Simplified Chinese UI & PingFang fonts load by default; Pinyin switching, Control Center sync & notifications/alarms acceptance in progress |
+| **Apple Services & Weather** | On-device `sapd` (`STOREFRONT=1`, CN Simplified Chinese `143465-19,29`), retained `WeatherUI` Mica `.heic` assets, and `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib` shaders (with `Weather` in Metal scope) verified for Chinese App Store catalog loading and crash-free full-scroll stock Weather; FairPlay-encrypted downloads and Apple ID/iCloud remain unsupported |
+| **Localization & UI** | Simplified Chinese UI & all 6 `PingFangSC` weights retained by default (fixing thin-weight tofu boxes in FaceTime & UI controls); Pinyin switching, Control Center sync & notifications/alarms acceptance in progress |
 | **NFC & VPU** | `/dev/hakios-nfc` NCI 2.0 polling & Venus clock/power prep verified; physical tags & HFI decode pending |
 | **Storage & Dual-Boot** | **RAM Edition** verified on device (with archive restore); **Installed Edition** verified in QEMU (UFS boot, HFSX journal replay, F2FS resize/rollback), physical install gated by [`docs/install-safe.md`](docs/install-safe.md) |
 

@@ -82,8 +82,8 @@ Status legend:
 | Camera | 27 MP rear, front switch, AF/AWB and flash | Native preview pacing, front image quality, switch latency, auxiliary lenses, OIS servo, 108 MP, video, slow-mo, HDR and QR |
 | Display / Touch | 89.08 Hz OLED TE, DCS brightness, multi-touch | 60/90 Hz dynamic switch, auto-brightness curve, DT2W |
 | Audio | Stereo L/R `CS35L41` + earpiece, dual mic, USB-C switch probe | USB-C headset routing, automatic BT HFP/A2DP switch |
-| Battery / Charging | Fuel gauge, USB charge, `bq25970` telemetry, thermal cap | Active QC/PD/33W & 30W wireless control, off-mode charge UI |
-| Sensors | `200 Hz` accel/gyro, continuous mag AP-fusion Compass & Level, front+rear ALS, baro, orient, pedo | Step walk-test, ADSP proximity call screen-off, raise-to-wake |
+| Battery / Charging | Fuel gauge, USB charge (steady external-power status prevents chime flapping), `bq25970` telemetry, thermal cap | Active QC/PD/33W & 30W wireless control, off-mode charge UI |
+| Sensors | `200 Hz` accel/gyro, SLPI FastRPC missed-window auto-retry, continuous mag AP-fusion Compass & Level, front+rear ALS, baro, orient, pedo | Step walk-test, ADSP proximity call screen-off, raise-to-wake |
 
 ---
 
@@ -95,9 +95,9 @@ Status legend:
 | Install, Storage & Dual-Boot | 🚧 | RAM boot, large xattr restore and archive export CRC verified on thyme. QEMU verified interrupted exports and two-slot recovery. QEMU booted SpringBoard from native UFS. HFSX replay restored file data, metadata and SQLite WAL after SIGKILL. Offline F2FS shrink and GPT rollback preserved test data. System restore after an interrupted update booted SpringBoard with HFSX intact. Device installation and dual-boot pending. See [install status](../../docs/install-safe.md). |
 | Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; deep-sleep alarm/notifications pending |
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
-| System Interaction | 🚧 | zh-Hans UI, PingFang, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |
+| System Interaction | 🚧 | zh-Hans UI, all 6 `PingFangSC` weights retained (fixing thin-weight tofu boxes such as FaceTime), keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |
 | App Ecosystem | ✅ | `Sileo` (11 CN repos), `TrollStore` (`ldid`), `TrollApps` (6 CN sources), `WebKit` |
-| Apple services | 🚧 | On-device `sapd` (`STOREFRONT=1`) verified App Store catalog loading and stock `Weather.app` live forecasts, AQI and Mica animations (with `WeatherUI.framework/Mica/*.heic`); FairPlay-encrypted downloads, Apple ID, iCloud, Apple Pay, APNs, iMessage and FaceTime remain unsupported. See [upstream review](UPSTREAM.md#apple-services-compatibility-review). |
+| Apple services | 🚧 | On-device `sapd` (`STOREFRONT=1`, CN Simplified Chinese `143465-19,29`) verified App Store catalog loading and crash-free full-scroll stock `Weather.app` (Mica `.heic` + `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib` + Metal scope); FairPlay-encrypted downloads, Apple ID, iCloud, Apple Pay, APNs, iMessage and FaceTime remain unsupported. See [upstream review](UPSTREAM.md#apple-services-compatibility-review). |
 
 ---
 

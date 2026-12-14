@@ -64,7 +64,7 @@
 | **音频与触感** | 双 CS35L41 立体声扬声器、蓝牙 A2DP 播放、AW8697 震动、单声道 ADC1 低噪录音（静室实测 `-47.9 dBFS`），以及 `Baseband Voice` / `Built-In Receiver` 通话听筒与双扬声器免提实时切换 |
 | **相机与闪光灯** | 前后摄出图与切换、PM8150L 闪光灯、后摄 AE 曝光修复、AK7377 自动对焦扫峰（零丢帧）及 `MD_ZOOM` 预览锐度优化 |
 | **Wi-Fi（QCA6390）** | 2.4/5 GHz WPA2、DHCP/TLS、国家码（`CN`）、65 s 锁屏唤醒、AP 踢下线与断电自动重连 |
-| **传感器（SLPI）** | `fastrpc_early` 快速注册与 `SNS_SERVICE` 启动延迟后自动重查防静默，稳定启用 `200 Hz` LSM6DSO 加速度计/陀螺仪（`5 ms` HID）+ 连续磁力计 AP 融合（原生指南针/水平仪 1:1 跟手）、前后光感、气压计与方向传感器 |
+| **传感器（SLPI）** | `fastrpc_early` 快速注册（含 FastRPC 窗口失配单次自动自愈重试）与 `SNS_SERVICE` 启动延迟后自动重查防静默，稳定启用 `200 Hz` LSM6DSO 加速度计/陀螺仪（`5 ms` HID）+ 连续磁力计 AP 融合（原生指南针/水平仪 1:1 跟手）、前后光感、气压计与方向传感器 |
 | **CDSP / 红外 / RTC / WDT** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗与 CPU0 PSCI 回退 |
 | **Sileo 与巨魔商店** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
 | **真机调试与 USB** | LAN SSH、Windows WinUSB 与 Linux 原生 `libusb-1.0` usbmux、`hdb --usb`、`usb_gadget=3` Apple `05ac:12a8` 模拟与爱思助手实机识别（实时电量/诊断、流式 TLS USB IPA 及目录安装卸载）、Lockdown TLS、AFC 与实时截图（[调试说明](devices/thyme/docs/debug.md)） |
@@ -73,13 +73,13 @@
 
 | 模块 | 当前进展与后续项 |
 |---|---|
-| **CPU 与电池温控** | 7 核在线 + EPSS 调频（8 核已实机验证）；默认 60 Hz 调优后待机约 `495 mA`、电池 `36–37 °C`、SoC `49.0 °C`（`backboardd` ~`19%`）。深睡、快充与 `CPU0` 默认放开推进中 |
+| **CPU 与电池温控** | 7 核在线 + EPSS 调频（8 核已实机验证）；外接供电稳态充电标志位消除零电流附近反复震动提示；默认 60 Hz 调优后待机约 `495 mA`、电池 `36–37 °C`、SoC `49.0 °C`（`backboardd` ~`19%`）。深睡、快充与 `CPU0` 默认放开推进中 |
 | **蜂窝网络与双卡** | SDX55M（原生 `AppleBaseband`/`CommCenter`）支持双卡 LTE 附着（`460-02` / `460-15`），中国移动（`1008611`）与中国广电（`10099`）VoLTE IMS/RTP 实机拨通（含 `volte_rtp` 抖动缓冲/AMR PLC 优化与通话听筒/免提切换）；单射频 DSDS 副卡空口中断与来电振铃完善中 |
 | **蓝牙（QCA6390）** | 3 Mbaud H4、扫描、蓝牙耳机配对与 A2DP 播放已实机通过；HFP/SCO 通话、AVRCP 与 HID 键鼠待测 |
 | **GPS 与定位** | Wi-Fi 辅助定位与地图刷新已确认；室外纯卫星 3D 定位验收中 |
 | **Metal 图形栈** | `hakios-metal` 可编译，已纳入 `/var/jb/Applications` 作用域并验证百度地图道路与标注渲染（[说明](devices/thyme/docs/ram-boot.md#app-only-metal)）；系统级 `MTLDevice` 稳定性完善中 |
-| **Apple 服务与原生天气** | 集成设备端 `sapd`（`STOREFRONT=1`）并保留 `WeatherUI` Mica 贴图，实机验证 App Store 目录加载及原生天气（城市/逐小时/AQI/动态背景）零闪退运行；FairPlay 加密应用下载与 Apple ID/iCloud 仍不支持 |
-| **中文界面与日常交互** | 开机默认简体中文与苹方字体；拼音切换、控制中心联动及通知闹钟逐项验收中 |
+| **Apple 服务与原生天气** | 集成设备端 `sapd`（`STOREFRONT=1`，国区简体中文 `143465-19,29`）并保留 `WeatherUI` Mica 贴图及 `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib`（`Weather` 纳入 Metal 作用域），实机验证 App Store 中文目录加载及原生天气（城市/逐小时/AQI/动态背景/全页滑动）零闪退运行；FairPlay 加密应用下载与 Apple ID/iCloud 仍不支持 |
+| **中文界面与日常交互** | 开机默认简体中文，保留 `PingFangSC` 全部 6 种字重（修复 FaceTime 等 `Light`/`Thin`/`Ultralight` 细字重方框问题）；拼音切换、控制中心联动及通知闹钟逐项验收中 |
 | **NFC 与视频 VPU** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬件解码待通 |
 | **双模式存储与安装** | **RAM Edition** 已通过真机验证（含归档恢复）；**Installed Edition** 已在 QEMU 完成 UFS 启动、HFSX 日志重放与 F2FS 缩容/回滚验证，真机安装受 [安全安装规范](docs/install-safe.md) 门禁保护 |
 
