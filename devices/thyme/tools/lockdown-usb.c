@@ -343,7 +343,7 @@ struct service_offer {
 	time_t deadline;
 };
 
-enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SCREENSHOT_OFFER, SYSLOG_OFFER, SERVICE_OFFERS };
+enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SCREENSHOT_OFFER, SYSLOG_OFFER, NP_OFFER, SERVICE_OFFERS };
 
 static unsigned
 service_index(int port)
@@ -353,6 +353,7 @@ service_index(int port)
 	case THYME_INSTALLATION_PORT: return INSTALLATION_OFFER;
 	case THYME_SCREENSHOT_PORT: return SCREENSHOT_OFFER;
 	case THYME_SYSLOG_PORT: return SYSLOG_OFFER;
+	case THYME_NP_PORT: return NP_OFFER;
 	default: return DIAGNOSTICS_OFFER;
 	}
 }
@@ -663,7 +664,8 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 		    service && CFEqual(service, CFSTR("com.apple.afc")) ? THYME_AFC_PORT :
 		    service && CFEqual(service, CFSTR("com.apple.mobile.installation_proxy")) ? THYME_INSTALLATION_PORT :
 		    service && CFEqual(service, CFSTR("com.apple.mobile.screenshotr")) ? THYME_SCREENSHOT_PORT :
-		    service && CFEqual(service, CFSTR("com.apple.syslog_relay")) ? THYME_SYSLOG_PORT : 0;
+		    service && CFEqual(service, CFSTR("com.apple.syslog_relay")) ? THYME_SYSLOG_PORT :
+		    service && CFEqual(service, CFSTR("com.apple.mobile.notification_proxy")) ? THYME_NP_PORT : 0;
 		if (!encrypted) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("SessionInactive"));
 		} else if (!port || (port == THYME_SCREENSHOT_PORT && !screenshot_enabled()) ||
@@ -757,8 +759,18 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 		return 0;
 	}
 	*offered = 0;
+	bool emit_reply = true;
 	if (service_port == THYME_DIAGNOSTICS_PORT) {
 		*stop = dispatch_diagnostics(request, reply, info);
+	} else if (service_port == THYME_NP_PORT) {
+		CFTypeRef cmd = request ? CFDictionaryGetValue(request, CFSTR("Command")) : NULL;
+		if (cmd && CFGetTypeID(cmd) == CFStringGetTypeID() && CFEqual(cmd, CFSTR("Shutdown"))) {
+			CFDictionarySetValue(reply, CFSTR("Command"), CFSTR("ProxyDeath"));
+			*stop = true;
+		} else {
+			*stop = false;
+			emit_reply = false;
+		}
 	} else {
 		dispatch(request, reply, info, public_key, pairing, key, tls, encrypted, offers);
 		log_dispatch_trace(request, reply, encrypted);
@@ -771,10 +783,15 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 			*offered = port == THYME_AFC_PORT ? THYME_LOCKDOWN_OFFER_AFC :
 			    port == THYME_INSTALLATION_PORT ? THYME_LOCKDOWN_OFFER_INSTALLATION :
 			    port == THYME_SCREENSHOT_PORT ? THYME_LOCKDOWN_OFFER_SCREENSHOT :
-			    port == THYME_SYSLOG_PORT ? THYME_LOCKDOWN_OFFER_SYSLOG : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
+			    port == THYME_SYSLOG_PORT ? THYME_LOCKDOWN_OFFER_SYSLOG :
+			    port == THYME_NP_PORT ? THYME_LOCKDOWN_OFFER_NP : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
 		}
 	}
 	if (list) CFRelease(list);
+	if (!emit_reply) {
+		CFRelease(reply);
+		return 0;
+	}
 	CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, reply, kCFPropertyListXMLFormat_v1_0, 0, NULL);
 	CFRelease(reply);
 	size_t written = 0;
@@ -816,7 +833,8 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 	bool log_service = (message->transaction & THYME_LOCKDOWN_SYSLOG) != 0;
 	int port = file_service ? THYME_AFC_PORT : screen_service ? THYME_SCREENSHOT_PORT :
 	    log_service ? THYME_SYSLOG_PORT : message->transaction & THYME_LOCKDOWN_DIAGNOSTICS ? THYME_DIAGNOSTICS_PORT :
-	    message->transaction & THYME_LOCKDOWN_INSTALLATION ? THYME_INSTALLATION_PORT : THYME_LOCKDOWN_PORT;
+	    message->transaction & THYME_LOCKDOWN_INSTALLATION ? THYME_INSTALLATION_PORT :
+	    message->transaction & THYME_LOCKDOWN_NP ? THYME_NP_PORT : THYME_LOCKDOWN_PORT;
 	if ((message->transaction & THYME_LOCKDOWN_NEW_SERVICE) && !open_service(&offers[service_index(port)], pairing, tls, key, afc, port)) {
 		message->transaction |= THYME_LOCKDOWN_ABORT;
 		return 0;
@@ -889,7 +907,11 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 				    reply_capacity, info, public_key, pairing, key, tls, true, port, offers, &stop, &offered);
 			}
 			size_t written = 0;
-			keep = reply && SSL_write_ex(tls->connection, output, reply, &written) && written == reply;
+			if (!reply && port == THYME_NP_PORT && !stop) {
+				keep = true;
+			} else {
+				keep = reply && SSL_write_ex(tls->connection, output, reply, &written) && written == reply;
+			}
 			if (output != message->data) {
 				OPENSSL_cleanse(output, reply);
 				free(output);

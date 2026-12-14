@@ -10,7 +10,7 @@
 #define MUX_VERSION_SIZE 20u
 #define MUX_TCP_HEADER 20u
 #define MUX_FRAME_MAX 512u
-#define MUX_APPLE_FRAME_MAX 16384u
+#define MUX_APPLE_FRAME_MAX 65536u
 
 enum { MUX_VERSION = 0, MUX_TCP = 6 };
 enum { TCP_FIN = 1, TCP_SYN = 2, TCP_RST = 4, TCP_PSH = 8, TCP_ACK = 16 };
@@ -26,9 +26,9 @@ _Static_assert(THYME_LOCKDOWN_MESSAGE_MAX <= 65535u, "receive window is sixteen 
 struct mux_connection {
 	uint16_t peer_port, local_port;
 	uint32_t response_offers, peer_next, device_next, id, transaction;
-	unsigned request_length, response_length, response_offset;
+	unsigned request_length, dispatch_length, response_length, response_offset;
 	bool tls_stream, start_tls, new_service, abort_response, continue_response;
-	uint8_t request[THYME_LOCKDOWN_MESSAGE_MAX];
+	uint8_t request[THYME_LOCKDOWN_MESSAGE_MAX + MUX_APPLE_FRAME_MAX];
 	uint8_t response[THYME_LOCKDOWN_MESSAGE_MAX];
 };
 
@@ -79,7 +79,8 @@ close_stream(struct mux_connection *connection)
 	if (!closed[slot]) closed[slot] = connection->id;
 	connection->peer_port = connection->local_port = 0;
 	connection->response_offers = 0;
-	connection->request_length = connection->response_length = connection->response_offset = 0;
+	connection->request_length = connection->dispatch_length = connection->response_length =
+	    connection->response_offset = 0;
 	connection->tls_stream = connection->start_tls = connection->new_service = connection->abort_response = false;
 	connection->continue_response = false;
 	if (pending == connection) {
@@ -144,12 +145,12 @@ thyme_usbmux_request(struct thyme_lockdown_message *message, unsigned capacity)
 		}
 	}
 	if (!pending || request_read) return 0;
-	if (pending->request_length > capacity) return -1;
+	if (pending->dispatch_length > capacity) return -1;
 	message->transaction = pending->transaction;
 	message->connection = pending->id;
-	memcpy(message->data, pending->request, pending->request_length);
+	memcpy(message->data, pending->request, pending->dispatch_length);
 	request_read = true;
-	return (int)(THYME_LOCKDOWN_HEADER_SIZE + pending->request_length);
+	return (int)(THYME_LOCKDOWN_HEADER_SIZE + pending->dispatch_length);
 }
 
 bool
@@ -157,7 +158,8 @@ thyme_usbmux_submit(const struct thyme_lockdown_message *message, unsigned lengt
 {
 	struct mux_connection *connection = pending;
 	const uint32_t service_offers = THYME_LOCKDOWN_OFFER_DIAGNOSTICS | THYME_LOCKDOWN_OFFER_AFC |
-	    THYME_LOCKDOWN_OFFER_INSTALLATION | THYME_LOCKDOWN_OFFER_SCREENSHOT | THYME_LOCKDOWN_OFFER_SYSLOG;
+	    THYME_LOCKDOWN_OFFER_INSTALLATION | THYME_LOCKDOWN_OFFER_SCREENSHOT |
+	    THYME_LOCKDOWN_OFFER_SYSLOG | THYME_LOCKDOWN_OFFER_NP;
 	const uint32_t controls = THYME_LOCKDOWN_START_TLS | service_offers | THYME_LOCKDOWN_ABORT | THYME_LOCKDOWN_MORE;
 	uint32_t action = message->transaction & controls;
 	if (!connection || !request_read || response_ready || length > sizeof(connection->response) ||
@@ -220,6 +222,37 @@ tcp_reply(uint8_t *reply, uint16_t source, uint16_t dest, uint32_t seq,
 	return (int)length;
 }
 
+static void request_daemon(struct mux_connection *, uint32_t);
+
+static unsigned
+tls_dispatch_length(const struct mux_connection *connection, bool *valid)
+{
+	unsigned offset = 0;
+	*valid = true;
+	while (offset < connection->request_length) {
+		if (connection->request_length - offset < TLS_HEADER) {
+			break;
+		}
+		const uint8_t *rec = connection->request + offset;
+		uint32_t expected = be16(rec + 3);
+		if (rec[0] < 20 || rec[0] > 23 || rec[1] != 3 || rec[2] > 3 ||
+		    expected > TLS_MAX_PAYLOAD ||
+		    expected > THYME_LOCKDOWN_MESSAGE_MAX - TLS_HEADER) {
+			*valid = false;
+			return 0;
+		}
+		unsigned record_len = TLS_HEADER + expected;
+		if (offset > 0 && offset + record_len > THYME_LOCKDOWN_MESSAGE_MAX) {
+			break;
+		}
+		if (connection->request_length - offset < record_len) {
+			break;
+		}
+		offset += record_len;
+	}
+	return offset;
+}
+
 static int
 send_response_segment(struct mux_connection *connection, uint8_t *reply)
 {
@@ -240,6 +273,15 @@ send_response_segment(struct mux_connection *connection, uint8_t *reply)
 			connection->tls_stream = true;
 			connection->start_tls = false;
 		}
+		if (!connection->continue_response && connection->tls_stream &&
+		    connection->request_length > 0 && !pending) {
+			bool valid = true;
+			unsigned ready = tls_dispatch_length(connection, &valid);
+			if (valid && ready > 0) {
+				connection->dispatch_length = ready;
+				request_daemon(connection, 0);
+			}
+		}
 	}
 	return length;
 }
@@ -258,8 +300,29 @@ thyme_usbmux_complete(uint8_t *reply, bool timeout)
 	if (!response_ready) return 0;
 	pending = NULL;
 	request_read = response_ready = false;
-	connection->request_length = 0;
+	if (connection->dispatch_length < connection->request_length) {
+		connection->request_length -= connection->dispatch_length;
+		memmove(connection->request, connection->request + connection->dispatch_length,
+		    connection->request_length);
+	} else {
+		connection->request_length = 0;
+	}
+	connection->dispatch_length = 0;
 	if (!connection->response_length) {
+		if (connection->tls_stream && connection->request_length > 0) {
+			bool valid = true;
+			unsigned ready = tls_dispatch_length(connection, &valid);
+			if (!valid) {
+				int length = tcp_reply(reply, connection->local_port, connection->peer_port,
+				    connection->device_next, connection->peer_next, TCP_RST | TCP_ACK, NULL, 0);
+				close_stream(connection);
+				return length;
+			}
+			if (ready > 0) {
+				connection->dispatch_length = ready;
+				request_daemon(connection, 0);
+			}
+		}
 		return tcp_reply(reply, connection->local_port, connection->peer_port,
 		    connection->device_next, connection->peer_next, TCP_ACK, NULL, 0);
 	}
@@ -284,6 +347,7 @@ offer_for_port(uint16_t port)
 	case THYME_INSTALLATION_PORT: return THYME_LOCKDOWN_OFFER_INSTALLATION;
 	case THYME_SCREENSHOT_PORT: return THYME_LOCKDOWN_OFFER_SCREENSHOT;
 	case THYME_SYSLOG_PORT: return THYME_LOCKDOWN_OFFER_SYSLOG;
+	case THYME_NP_PORT: return THYME_LOCKDOWN_OFFER_NP;
 	default: return 0;
 	}
 }
@@ -297,6 +361,7 @@ type_for_port(uint16_t port)
 	case THYME_INSTALLATION_PORT: return THYME_LOCKDOWN_INSTALLATION;
 	case THYME_SCREENSHOT_PORT: return THYME_LOCKDOWN_SCREENSHOT;
 	case THYME_SYSLOG_PORT: return THYME_LOCKDOWN_SYSLOG;
+	case THYME_NP_PORT: return THYME_LOCKDOWN_NP;
 	default: return 0;
 	}
 }
@@ -329,7 +394,7 @@ open_stream(uint16_t source, uint16_t dest, uint32_t seq, uint8_t *reply)
 static void
 request_daemon(struct mux_connection *connection, uint32_t flags)
 {
-	next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_OFFER_SYSLOG - 1);
+	next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_OFFER_NP - 1);
 	connection->transaction = next_transaction | flags | type_for_port(connection->local_port) |
 	    (connection->tls_stream ? THYME_LOCKDOWN_TLS_RECORD : 0);
 	pending = connection;
@@ -351,9 +416,14 @@ tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 		if (flags & TCP_RST) return 0;
 		return tcp_reply(reply, dest, source, 0, seq + size, TCP_RST | TCP_ACK, NULL, 0);
 	}
-	if ((flags & TCP_RST) && seq == connection->peer_next) {
+	if ((flags & TCP_RST) && (apple_mode || seq == connection->peer_next)) {
 		close_stream(connection);
 		return 0;
+	}
+	if (apple_mode && (flags & TCP_FIN) && size == 0) {
+		uint32_t dev_seq = connection->device_next;
+		close_stream(connection);
+		return tcp_reply(reply, dest, source, dev_seq, seq + 1, TCP_FIN | TCP_ACK, NULL, 0);
 	}
 	if (seq != connection->peer_next || ack != connection->device_next || pending) return -1;
 	if (flags == (TCP_FIN | TCP_ACK) && size == 0) {
@@ -386,31 +456,17 @@ tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 		memcpy(connection->request + connection->request_length, tcp + header, size);
 		connection->request_length += size;
 		if (connection->tls_stream) {
-			unsigned offset = 0;
 			bool valid = true;
-			while (offset < connection->request_length) {
-				if (connection->request_length - offset < TLS_HEADER) {
-					return tcp_reply(reply, dest, source, connection->device_next,
-					    connection->peer_next, TCP_ACK, NULL, 0);
-				}
-				const uint8_t *rec = connection->request + offset;
-				uint32_t expected = be16(rec + 3);
-				if (rec[0] < 20 || rec[0] > 23 || rec[1] != 3 || rec[2] > 3 ||
-				    expected > TLS_MAX_PAYLOAD ||
-				    expected > sizeof(connection->request) - offset - TLS_HEADER) {
-					valid = false;
-					break;
-				}
-				if (connection->request_length - offset < TLS_HEADER + expected) {
-					return tcp_reply(reply, dest, source, connection->device_next,
-					    connection->peer_next, TCP_ACK, NULL, 0);
-				}
-				offset += TLS_HEADER + expected;
-			}
+			unsigned ready = tls_dispatch_length(connection, &valid);
 			if (valid) {
-				request_daemon(connection, connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
-				connection->new_service = false;
-				return 0;
+				if (ready > 0) {
+					connection->dispatch_length = ready;
+					request_daemon(connection, connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
+					connection->new_service = false;
+					return 0;
+				}
+				return tcp_reply(reply, dest, source, connection->device_next,
+				    connection->peer_next, TCP_ACK, NULL, 0);
 			}
 		} else {
 			if (connection->request_length < LOCKDOWN_HEADER) {
@@ -419,12 +475,13 @@ tcp_input(const uint8_t *tcp, unsigned length, uint8_t *reply)
 			}
 			const uint8_t *request = connection->request;
 			uint32_t expected = be32(request);
-			bool valid = expected > 0 && expected <= sizeof(connection->request) - LOCKDOWN_HEADER;
+			bool valid = expected > 0 && expected <= THYME_LOCKDOWN_MESSAGE_MAX - LOCKDOWN_HEADER;
 			if (valid && connection->request_length <= expected + LOCKDOWN_HEADER) {
 				if (connection->request_length < expected + LOCKDOWN_HEADER) {
 					return tcp_reply(reply, dest, source, connection->device_next,
 					    connection->peer_next, TCP_ACK, NULL, 0);
 				}
+				connection->dispatch_length = connection->request_length;
 				request_daemon(connection, connection->new_service ? THYME_LOCKDOWN_NEW_SERVICE : 0);
 				connection->new_service = false;
 				return 0;

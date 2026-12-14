@@ -11,8 +11,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define AFC_FILE_LIMIT (16u * 1024u * 1024u)
-#define AFC_WRITE_BUDGET (32u * 1024u * 1024u)
+#define AFC_FILE_LIMIT (512u * 1024u * 1024u)
+#define AFC_WRITE_BUDGET (768u * 1024u * 1024u)
 #define AFC_METADATA_MAX (16u * 1024u)
 #define AFC_READ_MAX (4u * 1024u * 1024u)
 #define AFC_PATH_MAX 1024u
@@ -395,9 +395,13 @@ afc_ram_reply(struct afc_ram *afc, const uint8_t *request, size_t length, uint8_
 				status = afc_error(errno);
 				break;
 			}
+			uint64_t budget_left = AFC_WRITE_BUDGET > afc->volume->bytes_written ?
+			    AFC_WRITE_BUDGET - afc->volume->bytes_written : 0;
+			uint64_t fs_free = (uint64_t)fs.f_bavail * (uint64_t)fs.f_bsize;
+			uint64_t free_bytes = fs_free < budget_left ? fs_free : budget_left;
 			int n = snprintf((char *)body, available, "Model%cXiaomi Mi 10S%cFSBlockSize%c%u%c"
-			    "FSTotalBytes%c%u%cFSFreeBytes%c%" PRIu64, 0, 0, 0, fs.f_bsize, 0, 0,
-			    AFC_WRITE_BUDGET, 0, 0, AFC_WRITE_BUDGET - afc->volume->bytes_written);
+			    "FSTotalBytes%c%" PRIu64 "%cFSFreeBytes%c%" PRIu64, 0, 0, 0, fs.f_bsize, 0, 0,
+			    (uint64_t)AFC_WRITE_BUDGET, 0, 0, free_bytes);
 			status = n >= 0 && (size_t)n < available ? AFC_OK : AFC_LIMIT;
 			if (status == AFC_OK) written = (size_t)n + 1;
 			reply = AFC_DATA;

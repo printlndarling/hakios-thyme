@@ -467,7 +467,7 @@ pump_usbmux(unsigned received)
 		response = thyme_usbmux_feed(NULL, 0, dma.echo);
 	}
 	bool pending = thyme_usbmux_pending();
-	if (pending) clock_interval_to_deadline(2, NSEC_PER_SEC, &lockdown_deadline);
+	if (pending) clock_interval_to_deadline(profile == 3 ? 60 : 2, NSEC_PER_SEC, &lockdown_deadline);
 	if (pending || thyme_usbmux_has_events()) wakeup(&lockdown_open);
 	lck_mtx_unlock(&mux_lock);
 	if (response > 0) {

@@ -443,6 +443,84 @@ parallel_service_offers(uint8_t *reply)
 	thyme_usbmux_service(false);
 }
 
+static void
+streamed_tls_upload_chunk(uint8_t *reply, unsigned tcp_chunk)
+{
+	const uint8_t plist[] = {0, 0, 0, 1, 'x'};
+	static struct thyme_lockdown_message message;
+	static uint8_t upload[5u * 16413u];
+	static uint8_t packet[65536u];
+	for (unsigned r = 0; r < 5u; r++) {
+		uint8_t *rec = upload + r * 16413u;
+		rec[0] = 23;
+		rec[1] = 3;
+		rec[2] = 3;
+		rec[3] = (uint8_t)(16408u >> 8);
+		rec[4] = (uint8_t)(16408u & 0xffu);
+		for (unsigned i = 5u; i < 16413u; i++) {
+			rec[i] = (uint8_t)(r * 37u + i);
+		}
+	}
+	thyme_usbmux_reset();
+	thyme_usbmux_apple_mode(true);
+	thyme_usbmux_service(true);
+	open_lockdown(reply);
+	assert(data(plist, sizeof(plist), 0, 1, reply) == 0);
+	assert(read_request(&message, sizeof(message.data)) == sizeof(plist));
+	message.transaction |= THYME_LOCKDOWN_START_TLS;
+	assert(thyme_usbmux_submit(&message, sizeof(plist)));
+	assert(thyme_usbmux_complete(reply, false) == 28 + sizeof(plist));
+
+	uint32_t seq = sizeof(plist), ack = sizeof(plist) + 1;
+	unsigned sent = 0, received = 0;
+	while (sent < sizeof(upload)) {
+		unsigned chunk = sizeof(upload) - sent;
+		if (chunk > tcp_chunk) chunk = tcp_chunk;
+		memcpy(packet, syn, sizeof(syn));
+		put32(packet + 4, sizeof(syn) + chunk);
+		put32(packet + 12, seq);
+		put32(packet + 16, ack);
+		packet[21] = 0x18;
+		memcpy(packet + sizeof(syn), upload + sent, chunk);
+		sent += chunk;
+		seq += chunk;
+
+		unsigned frame_len = sizeof(syn) + chunk;
+		int n = 0;
+		for (unsigned off = 0; off < frame_len;) {
+			unsigned usb = frame_len - off;
+			if (usb > 512u) usb = 512u;
+			n = thyme_usbmux_feed(packet + off, usb, reply);
+			off += usb;
+			if (off < frame_len) assert(n == 0);
+		}
+		if (n == 28) {
+			assert(reply[21] == 0x10 && !thyme_usbmux_pending());
+			continue;
+		}
+		assert(n == 0);
+		while (thyme_usbmux_pending()) {
+			int got = read_request(&message, sizeof(message.data));
+			assert(got > 0 && received + (unsigned)got <= sizeof(upload));
+			assert(memcmp(message.data, upload + received, (unsigned)got) == 0);
+			received += (unsigned)got;
+			assert(thyme_usbmux_submit(&message, 0));
+			assert(thyme_usbmux_complete(reply, false) == 28 && reply[21] == 0x10);
+		}
+	}
+	assert(received == sizeof(upload));
+	thyme_usbmux_apple_mode(false);
+	thyme_usbmux_reset();
+	thyme_usbmux_service(false);
+}
+
+static void
+streamed_tls_upload(uint8_t *reply)
+{
+	streamed_tls_upload_chunk(reply, 16356u);
+	streamed_tls_upload_chunk(reply, 49124u);
+}
+
 int
 main(void)
 {
@@ -491,6 +569,7 @@ main(void)
 	concurrent_connections(reply);
 	parallel_service_offers(reply);
 	streamed_tls_response(reply);
-	puts("usbmux v1 replay passed (small and 32 KiB records, stale ACKs, closed ports, TLS upgrade, concurrent connections and streamed replies)");
+	streamed_tls_upload(reply);
+	puts("usbmux v1 replay passed (small and 32 KiB records, stale ACKs, closed ports, TLS upgrade, concurrent connections and streamed transfers)");
 	return 0;
 }

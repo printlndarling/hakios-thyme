@@ -11,7 +11,8 @@
 #define THYME_INSTALLATION_PORT 62082u
 #define THYME_SCREENSHOT_PORT 62083u
 #define THYME_SYSLOG_PORT 62084u
-#define THYME_USBMUX_STREAMS 6u
+#define THYME_NP_PORT 62085u
+#define THYME_USBMUX_STREAMS 16u
 #define THYME_USBMUX_SLOT_MASK 0xffu
 #define THYME_LOCKDOWN_MESSAGE_MAX 32768u
 #define THYME_LOCKDOWN_NODE "/dev/hakios-lockdown"
@@ -33,6 +34,8 @@
 #define THYME_LOCKDOWN_OFFER_SCREENSHOT 0x00020000u
 #define THYME_LOCKDOWN_SYSLOG 0x00010000u
 #define THYME_LOCKDOWN_OFFER_SYSLOG 0x00008000u
+#define THYME_LOCKDOWN_NP 0x00004000u
+#define THYME_LOCKDOWN_OFFER_NP 0x00002000u
 
 /* The native-endian transaction ID precedes a framed plist or, when
  * TLS_RECORD is set, one TLS record. Echo the ID on write. A TLS write
