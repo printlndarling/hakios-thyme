@@ -61,6 +61,19 @@ DATA_FRAMEWORKS = tuple(f'System/Library/{name}.framework/' for name in (
 # WeatherUI's Mica/*.caml animations load these .heic textures via CAMLParser and
 # call CFRetain(NULL) (SIGTRAP) when they are missing (~2.2 MB, 99 files).
 MICA_ASSETS = ('System/Library/PrivateFrameworks/WeatherUI.framework/Mica/',)
+# RenderBox, WeatherMaps, WeatherUI and core CoreImage Metal shader libraries
+# needed by Weather.app (~1.9 MB total); without them RenderBox aborts (SIGABRT).
+METAL_LIB_FRAMEWORKS = (
+    'System/Library/PrivateFrameworks/RenderBox.framework/',
+    'System/Library/PrivateFrameworks/WeatherMaps.framework/',
+    'System/Library/PrivateFrameworks/WeatherUI.framework/',
+)
+COREIMAGE_METALLIBS = (
+    'System/Library/Frameworks/CoreImage.framework/default.metallib',
+    'System/Library/Frameworks/CoreImage.framework/CoreImage.metallib',
+    'System/Library/Frameworks/CoreImage.framework/ci_filters.metallib',
+    'System/Library/Frameworks/CoreImage.framework/ci_stdlib.metallib',
+)
 # never from applications: their sound, video and 3D content
 SKIP_APP_EXT = ('.mov', '.mp4', '.m4a', '.caf', '.wav', '.heic', '.aiff', '.metallib', '.scnz', '.usdz')
 # pictures the user interface is drawn with: small images, and asset catalogs up to this size
@@ -172,6 +185,9 @@ def wanted_file(path, size):
         if path.startswith(DATA_FRAMEWORKS) and path.lower().endswith(('.dat', '.bin')):
             return size <= SMALL
         if path.startswith(MICA_ASSETS) and path.lower().endswith('.heic'):
+            return size <= SMALL
+        if path.lower().endswith('.metallib') and (
+                path.startswith(METAL_LIB_FRAMEWORKS) or path in COREIMAGE_METALLIBS):
             return size <= SMALL
         return size <= SMALL and not path.lower().endswith(SKIP_EXT) and '.mlmodelc/' not in path
     return path.startswith(WHOLE)

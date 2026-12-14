@@ -6078,6 +6078,9 @@ fastrpc_send_async(uint32_t client_id, uint32_t handle, uint32_t sc, uint32_t co
 	return glink_send(&glink.channel[CHANNEL_FASTRPC], &msg, (uint32_t)sizeof(msg)) == 0;
 }
 
+static volatile bool link_wanted, link_runs;
+static volatile bool fastrpc_listener_wanted;
+
 static bool
 fastrpc_call_as(uint32_t client_id, uint32_t tid, uint32_t handle, uint32_t sc, uint32_t context, uint64_t physical,
     uint32_t size, uint32_t wait_ms, const char *what)
@@ -6110,6 +6113,9 @@ fastrpc_call_as(uint32_t client_id, uint32_t tid, uint32_t handle, uint32_t sc, 
 
 	for (unsigned i = 0; i < polls; i++) {
 		if (fastrpc_responses[slot].seen && fastrpc_responses[slot].ctx == context) {
+			break;
+		}
+		if (!link_runs && !fastrpc_listener_wanted) {
 			break;
 		}
 		if (fast_poll) {
@@ -7621,7 +7627,6 @@ fastrpc_serve(uint32_t handle, uint32_t sc, const uint8_t *blob, uint32_t length
 }
 
 /* The reverse tunnel kept open: each nested call the DSP makes is served from fw/sensors. */
-static volatile bool fastrpc_listener_wanted;
 static uint32_t fastrpc_reply_log;       /* the first calls' reply shapes, for the protocol work */
 
 /* What the DSP last said before it died (item 424): the string names the failing process. */
@@ -10762,8 +10767,6 @@ battmgr_stop(void)
 
 /* ---- the link's thread ----------------------------------------------------------------------------- */
 
-static volatile bool link_wanted, link_runs;
-
 static uint32_t diag_packets;
 /* Counted for the teardown summary: the boot log keeps its first 256 KB
  * and its last 1 MB, and the DIAG lines fall between them in a long run. */
@@ -11525,7 +11528,41 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
 		sleep_ms(200);
 	}
-	run_steps();
+	for (unsigned attempt = 0; attempt < 2; attempt++) {
+		run_steps();
+		if (attempt == 0 && step == STEPS && dsp_started) {
+			uint32_t sflags = 0;
+
+			lck_mtx_lock(&sensor_state_lock);
+			sflags = sensor_state.flags;
+			lck_mtx_unlock(&sensor_state_lock);
+			if (sflags == 0 && fastrpc_file_notes_total < 50) {
+				tell("slpi: fastrpc missed registry window (+%llu ms, calls=%u files=%u/%u); restarting SLPI once\n",
+				    (unsigned long long)(fastrpc_registered_us / 1000), fastrpc_apps_std_calls,
+				    fastrpc_file_notes_total - fastrpc_file_fails, fastrpc_file_notes_total);
+				lck_mtx_lock(&dsp_lock);
+				dsp_shutdown("fastrpc missed registry window");
+				lck_mtx_unlock(&dsp_lock);
+				fastrpc_registered_us = 0;
+				fastrpc_apps_std_calls = 0;
+				fastrpc_file_notes_total = 0;
+				fastrpc_file_fails = 0;
+				fastrpc_file_notes_at = 0;
+				fastrpc_listener_count = 0;
+				qrtr_hellos = 0;
+				qrtr_peer = 0;
+				memset(qrtr_servers, 0, sizeof(qrtr_servers));
+				sns_ok_count = 0;
+				sns_client_bad = 0;
+				sns_have_registry = sns_have_suid = sns_have_gyro = sns_have_mag = false;
+				sns_have_als = sns_have_press = sns_have_rear_als = sns_have_pedo = false;
+				sns_have_orient = sns_have_prox = false;
+				sleep_ms(300);
+				continue;
+			}
+		}
+		break;
+	}
 	for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
 		services += qrtr_servers[i].there;
 	}

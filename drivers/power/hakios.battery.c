@@ -236,7 +236,7 @@ battery_poll(void)
 	}
 	state.present = battery_present ? 1 : 0;
 	state.external = battery_charger_present ? 1 : 0;
-	state.status = battery_charging ? 1 : (state.external ? 3 : 2);
+	state.status = state.external ? (battery_soc_percent >= 100 ? 4 : 1) : 2;
 	HakiosBatteryReport(&state, sizeof(state));
 }
 

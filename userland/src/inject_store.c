@@ -158,7 +158,7 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
  * own bag fetch carries 143469-2,29 (its "apps3" media type), which is also the one the working catalog of
  * 16.5 was recorded with, so the suffix is matched to what this store asks with rather than left at 8.
  */
-#define STOREFRONT "143469-2,29"
+#define STOREFRONT "143465-19,29"
 
 static uintptr_t slide;
 static bool watch_only;         /* accountsd: looked at, never changed (see the constructor) */
