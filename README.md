@@ -61,10 +61,10 @@
 | **显示与刷新率** | 1080 × 2340 OLED，60 Hz TE 同步（`fb_hz=60`）、自动锁屏、DCS 亮度调节与最低亮度防黑屏下限 |
 | **GPU（OpenGL）与调频** | Adreno 650 经 Mesa/Freedreno 硬件渲染 + GMU HFI 运行时调频（305–587 MHz） |
 | **触控与实体按键** | FTS521 多点触控、系统手势、电源键与音量键正常 |
-| **音频与触感** | 双 CS35L41 立体声扬声器、蓝牙 A2DP 播放、AW8697 震动与单声道 ADC1 麦克风录音（静室实测 `-47.9 dBFS`） |
+| **音频与触感** | 双 CS35L41 立体声扬声器、蓝牙 A2DP 播放、AW8697 震动、单声道 ADC1 低噪录音（静室实测 `-47.9 dBFS`），以及 `Baseband Voice` / `Built-In Receiver` 通话听筒与双扬声器免提实时切换 |
 | **相机与闪光灯** | 前后摄出图与切换、PM8150L 闪光灯、后摄 AE 曝光修复、AK7377 自动对焦扫峰（零丢帧）及 `MD_ZOOM` 预览锐度优化 |
 | **Wi-Fi（QCA6390）** | 2.4/5 GHz WPA2、DHCP/TLS、国家码（`CN`）、65 s 锁屏唤醒、AP 踢下线与断电自动重连 |
-| **传感器（SLPI）** | `fastrpc_early` 快速注册，稳定启用 LSM6DSO 加速度计/陀螺仪、偏置归零指南针、前后光感、气压计与方向传感器 |
+| **传感器（SLPI）** | `fastrpc_early` 快速注册与 `SNS_SERVICE` 启动延迟后自动重查防静默，稳定启用 `200 Hz` LSM6DSO 加速度计/陀螺仪（`5 ms` HID）+ 连续磁力计 AP 融合（原生指南针/水平仪 1:1 跟手）、前后光感、气压计与方向传感器 |
 | **CDSP / 红外 / RTC / WDT** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗与 CPU0 PSCI 回退 |
 | **Sileo 与巨魔商店** | Sileo（11 个国内源）、TrollStore（预装 `ldid`）、TrollApps（6 个国内源）开箱即用 |
 | **真机调试与 USB** | LAN SSH、Windows WinUSB 与 Linux 原生 `libusb-1.0` usbmux、`hdb --usb`、Lockdown TLS、AFC 与实时截图（[调试说明](devices/thyme/docs/debug.md)） |
@@ -74,7 +74,7 @@
 | 模块 | 当前进展与后续项 |
 |---|---|
 | **CPU 与电池温控** | 7 核在线 + EPSS 调频（8 核已实机验证）；默认 60 Hz 调优后待机约 `495 mA`、电池 `36–37 °C`、SoC `49.0 °C`（`backboardd` ~`19%`）。深睡、快充与 `CPU0` 默认放开推进中 |
-| **蜂窝网络与双卡** | SDX55M（原生 `AppleBaseband`/`CommCenter`）支持 LTE 附着与认卡，已接入 VoLTE IMS/RTP 及原生双卡 (DSDS) / 5G NR 支持；运营商实机通话与切卡验收中 |
+| **蜂窝网络与双卡** | SDX55M（原生 `AppleBaseband`/`CommCenter`）支持双卡 LTE 附着（`460-02` / `460-15`），中国移动（`1008611`）与中国广电（`10099`）VoLTE IMS/RTP 实机拨通（含 `volte_rtp` 抖动缓冲/AMR PLC 优化与通话听筒/免提切换）；单射频 DSDS 副卡空口中断与来电振铃完善中 |
 | **蓝牙（QCA6390）** | 3 Mbaud H4、扫描、蓝牙耳机配对与 A2DP 播放已实机通过；HFP/SCO 通话、AVRCP 与 HID 键鼠待测 |
 | **GPS 与定位** | Wi-Fi 辅助定位与地图刷新已确认；室外纯卫星 3D 定位验收中 |
 | **Metal 图形栈** | `hakios-metal` 可编译，已纳入 `/var/jb/Applications` 作用域并验证百度地图道路与标注渲染（[说明](devices/thyme/docs/ram-boot.md#app-only-metal)）；系统级 `MTLDevice` 稳定性完善中 |

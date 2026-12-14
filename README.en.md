@@ -61,10 +61,10 @@ Boots directly from RAM over USB by default without modifying Android partitions
 | **Display & Refresh** | 1080 × 2340 OLED, 60 Hz TE-synced (`fb_hz=60`), auto-lock, DCS brightness, and minimum-brightness non-blackout floor |
 | **GPU (OpenGL) & DVFS** | Adreno 650 Mesa/Freedreno HW rendering + GMU HFI runtime DVFS (305–587 MHz) |
 | **Touch & Buttons** | FTS521 multi-touch, system gestures, power & volume keys |
-| **Audio & Haptics** | Dual CS35L41 speakers, Bluetooth A2DP playback, AW8697 haptics, and mono ADC1 mic recording (`-47.9 dBFS` quiet room) |
+| **Audio & Haptics** | Dual CS35L41 speakers, Bluetooth A2DP playback, AW8697 haptics, mono ADC1 mic recording (`-47.9 dBFS` quiet room), and live VoLTE `Baseband Voice` / `Built-In Receiver` earpiece-vs-speakerphone switching |
 | **Camera & Torch** | Rear S5KHMX & front S5K3T2 switching, PM8150L torch, rear AE deadlock fix, AK7377 AF sweep (zero dropped frames), and atomic `MD_ZOOM` sharpness boost |
 | **Wi-Fi (QCA6390)** | 2.4/5 GHz WPA2, DHCP/TLS, locale (`CN`), 65 s lock/wake, AP deauth & power auto-rejoin |
-| **Sensors (SLPI)** | Tightened `fastrpc_early` brings up LSM6DSO accel/gyro, bias-zeroed compass, front/rear ALS, `BMP285` baro & orientation |
+| **Sensors (SLPI)** | Tightened `fastrpc_early` with post-delay `SNS_SERVICE` lookup retry brings up `200 Hz` LSM6DSO accel/gyro (`5 ms` HID) + continuous mag AP fusion (1:1 Compass & Level), front/rear ALS, `BMP285` baro & orientation |
 | **CDSP / IR / RTC / WDT** | `CDSP` TZ boot & FastRPC session, `/dev/hakios-ir` (38 kHz NEC), SPMI RTC sync, TRNG, APSS WDT & CPU0 PSCI fallback |
 | **Sileo & TrollStore** | Sileo (11 CN/rootless repos), TrollStore (`ldid` ready), TrollApps (6 CN sources) out of the box |
 | **Live Device Debugging** | LAN SSH, WinUSB & native Linux `libusb-1.0` usbmux, `hdb --usb`, Lockdown TLS, AFC & live screenshots ([details](devices/thyme/docs/debug.md)) |
@@ -74,7 +74,7 @@ Boots directly from RAM over USB by default without modifying Android partitions
 | Subsystem | Current State & Next Steps |
 |---|---|
 | **CPU, Battery & Thermal** | 7 cores active with EPSS scaling (8-core verified); 60 Hz pacing + DVFS tuning holds idle at `~495 mA`, battery `36–37 °C`, SoC `49.0 °C` (`backboardd` ~`19%`). Deep sleep, fast/wireless charge & default `CPU0` release pending |
-| **Cellular & Dual-SIM** | SDX55M (`AppleBaseband`/`CommCenter`) LTE attach and SIM recognition work; VoLTE IMS/RTP and native DSDS / 5G NR support recently added, carrier voice & line-switching acceptance in progress |
+| **Cellular & Dual-SIM** | SDX55M (`AppleBaseband`/`CommCenter`) dual-SIM LTE attach (`460-02` / `460-15`) and VoLTE IMS/RTP outgoing calls verified on China Mobile (`1008611`) and China Broadnet (`10099`, `volte_rtp` jitter buffer/PLC & earpiece/speakerphone toggle); single-RF DSDS secondary-SIM RF gaps and incoming ring acceptance in progress |
 | **Bluetooth (QCA6390)** | 3 Mbaud H4, scan, headphone pairing & A2DP playback verified; HFP/SCO calls, AVRCP & HID pending |
 | **GPS / Location** | Wi-Fi-assisted positioning & map refresh verified; open-sky 3D satellite fix pending |
 | **Metal** | `hakios-metal` builds with `/var/jb/Applications` scope and Baidu Maps roads/labels verified ([guide](devices/thyme/docs/ram-boot.md#app-only-metal)); system `MTLDevice` stability pending |
