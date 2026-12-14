@@ -79,7 +79,7 @@
 | **GPS 与定位** | Wi-Fi 辅助定位与地图刷新已确认；室外纯卫星 3D 定位验收中 |
 | **Metal 图形栈** | `hakios-metal` 可编译，已纳入 `/var/jb/Applications` 作用域并验证百度地图道路与标注渲染（[说明](devices/thyme/docs/ram-boot.md#app-only-metal)）；系统级 `MTLDevice` 稳定性完善中 |
 | **Apple 服务与原生天气** | 集成设备端 `sapd`（`STOREFRONT=1`，国区简体中文 `143465-19,29`）并保留 `WeatherUI` Mica 贴图及 `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib`（`Weather` 纳入 Metal 作用域），实机验证 App Store 中文目录加载及原生天气（城市/逐小时/AQI/动态背景/全页滑动）零闪退运行；FairPlay 加密应用下载与 Apple ID/iCloud 仍不支持 |
-| **中文界面与日常交互** | 开机默认简体中文，保留 `PingFangSC` 全部 6 种字重（修复 FaceTime 等 `Light`/`Thin`/`Ultralight` 细字重方框问题）；拼音切换、控制中心联动及通知闹钟逐项验收中 |
+| **中文界面与日常交互** | 开机默认简体中文，保留 `PingFangSC` 全部 6 种字重（修复 FaceTime 等 `Light`/`Thin`/`Ultralight` 细字重方框问题）及 `System/Library/LinguisticData`（`RequiredAssets_zh-Hans.bundle` + `RequiredAssets_zh.bundle`），实机已验证简体中文拼音输入与候选词正常；控制中心联动及通知闹钟逐项验收中 |
 | **NFC 与视频 VPU** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬件解码待通 |
 | **双模式存储与安装** | **RAM Edition** 已通过真机验证（含归档恢复）；**Installed Edition** 已在 QEMU 完成 UFS 启动、HFSX 日志重放与 F2FS 缩容/回滚验证，真机安装受 [安全安装规范](docs/install-safe.md) 门禁保护 |
 
