@@ -74,6 +74,13 @@ COREIMAGE_METALLIBS = (
     'System/Library/Frameworks/CoreImage.framework/ci_filters.metallib',
     'System/Library/Frameworks/CoreImage.framework/ci_stdlib.metallib',
 )
+# Simplified Chinese Pinyin/CJK input dictionaries and language models (~96 MB);
+# without them /System/Library/TextInput/kbd outputs only raw English letters.
+LINGUISTIC_ZH = (
+    'System/Library/LinguisticData/Info.plist',
+    'System/Library/LinguisticData/RequiredAssets_zh-Hans.bundle/',
+    'System/Library/LinguisticData/RequiredAssets_zh.bundle/',
+)
 # never from applications: their sound, video and 3D content
 SKIP_APP_EXT = ('.mov', '.mp4', '.m4a', '.caf', '.wav', '.heic', '.aiff', '.metallib', '.scnz', '.usdz')
 # pictures the user interface is drawn with: small images, and asset catalogs up to this size
@@ -163,6 +170,8 @@ def wanted_file(path, size):
         return False
     if path.startswith(AUDIO):
         return not path.startswith(SKIP_AUDIO) and '.espresso.' not in path
+    if path == LINGUISTIC_ZH[0] or path.startswith(LINGUISTIC_ZH[1:]):
+        return True
     if path.startswith(SKIP_PREFIX):
         return False
     if path.startswith('System/Library/Fonts/'):
