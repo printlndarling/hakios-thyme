@@ -134,19 +134,74 @@ identity(void)
 	dict_set_int64(info, CFSTR("ChipID"), 0x8015);
 	dict_set_int64(info, CFSTR("BoardId"), 6);
 	CFDictionarySetValue(info, CFSTR("DeviceColor"), CFSTR("1"));
+	CFDictionarySetValue(info, CFSTR("DeviceEnclosureColor"), CFSTR("1"));
+	CFDictionarySetValue(info, CFSTR("DeviceCoverGlassColor"), CFSTR("1"));
+	CFDictionarySetValue(info, CFSTR("DeviceHousingColor"), CFSTR("1"));
+	CFDictionarySetValue(info, CFSTR("DeviceBackingColor"), CFSTR("1"));
 	CFDictionarySetValue(info, CFSTR("EnclosureColor"), CFSTR("1"));
 	CFDictionarySetValue(info, CFSTR("ModelNumber"), CFSTR("MQAC2"));
+	CFDictionarySetValue(info, CFSTR("RegulatoryModelNumber"), CFSTR("A1865"));
 	CFDictionarySetValue(info, CFSTR("RegionInfo"), CFSTR("CH/A"));
 	CFDictionarySetValue(info, CFSTR("ProtocolVersion"), CFSTR("2"));
+	CFDictionarySetValue(info, CFSTR("ActiveWirelessTechnology"), CFSTR("LTE"));
+	CFDictionarySetValue(info, CFSTR("BasebandVersion"), CFSTR("1.00.00"));
+	CFDictionarySetValue(info, CFSTR("InternationalMobileEquipmentIdentity"), CFSTR("350000000000000"));
+	dict_set_int64(info, CFSTR("UniqueChipID"), 0x0011223344556677LL);
 	CFDictionarySetValue(info, CFSTR("HostAttached"), kCFBooleanTrue);
 	CFDictionarySetValue(info, CFSTR("BrickState"), kCFBooleanFalse);
 	CFDictionarySetValue(info, CFSTR("PasswordProtected"), kCFBooleanFalse);
 	CFDictionarySetValue(info, CFSTR("ProductionSOC"), kCFBooleanTrue);
 	CFDictionarySetValue(info, CFSTR("TimeZone"), CFSTR("Asia/Shanghai"));
+	dict_set_int64(info, CFSTR("TimeZoneOffsetFromUTC"), 28800);
 	CFDictionarySetValue(info, CFSTR("WiFiAddress"), CFSTR("02:54:48:59:4d:45"));
 	CFDictionarySetValue(info, CFSTR("BluetoothAddress"), CFSTR("02:54:48:59:4d:46"));
 	read_system_version(info);
 	return info;
+}
+
+static int32_t
+sysctl_int32(const char *name, int32_t fallback)
+{
+	int32_t value = 0;
+	size_t size = sizeof(value);
+	if (sysctlbyname(name, &value, &size, NULL, 0) == 0 && size == sizeof(value)) {
+		return value;
+	}
+	return fallback;
+}
+
+struct battery_stats {
+	int32_t soc, voltage_mv, current_ma, temp_c;
+	int32_t cycles, full_mah, design_mah, raw_current_mah;
+	bool is_charging, external_connected, fully_charged;
+};
+
+static struct battery_stats
+read_battery_stats(void)
+{
+	int32_t soc = sysctl_int32("kern.hakios.battery_soc", 85);
+	if (soc < 0) soc = 0;
+	if (soc > 100) soc = 100;
+	int32_t charger_present = sysctl_int32("kern.hakios.battery_charger_present", 1);
+	int32_t charging = sysctl_int32("kern.hakios.battery_charging", 0);
+	int32_t full_uah = sysctl_int32("kern.hakios.battery_full_uah", 0);
+	int32_t design_uah = sysctl_int32("kern.hakios.battery_design_uah", 0);
+	int32_t design_mah = design_uah > 0 ? design_uah / 1000 : 4780;
+	int32_t full_mah = full_uah > 0 ? full_uah / 1000 : design_mah;
+	bool is_charging = (charging != 0) || (charger_present != 0 && soc < 100);
+	return (struct battery_stats){
+		.soc = soc,
+		.voltage_mv = sysctl_int32("kern.hakios.battery_voltage_mv", 3950),
+		.current_ma = sysctl_int32("kern.hakios.battery_current_ma", 0),
+		.temp_c = sysctl_int32("kern.hakios.battery_temperature_c", 30),
+		.cycles = sysctl_int32("kern.hakios.battery_cycles", 0),
+		.full_mah = full_mah,
+		.design_mah = design_mah,
+		.raw_current_mah = (full_mah * soc) / 100,
+		.is_charging = is_charging,
+		.external_connected = (charger_present != 0) || is_charging,
+		.fully_charged = soc >= 100,
+	};
 }
 
 static CFDictionaryRef
@@ -155,12 +210,36 @@ battery_domain(void)
 	CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
 	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	if (!dict) return NULL;
-	dict_set_int64(dict, CFSTR("BatteryCurrentCapacity"), 85);
-	CFDictionarySetValue(dict, CFSTR("BatteryIsCharging"), kCFBooleanTrue);
-	CFDictionarySetValue(dict, CFSTR("ExternalConnected"), kCFBooleanTrue);
-	CFDictionarySetValue(dict, CFSTR("ExternalChargeCapable"), kCFBooleanTrue);
-	CFDictionarySetValue(dict, CFSTR("FullyCharged"), kCFBooleanFalse);
+	struct battery_stats b = read_battery_stats();
+	dict_set_int64(dict, CFSTR("BatteryCurrentCapacity"), b.soc);
+	CFDictionarySetValue(dict, CFSTR("BatteryIsCharging"), b.is_charging ? kCFBooleanTrue : kCFBooleanFalse);
+	CFDictionarySetValue(dict, CFSTR("ExternalConnected"), b.external_connected ? kCFBooleanTrue : kCFBooleanFalse);
+	CFDictionarySetValue(dict, CFSTR("ExternalChargeCapable"), b.external_connected ? kCFBooleanTrue : kCFBooleanFalse);
+	CFDictionarySetValue(dict, CFSTR("FullyCharged"), b.fully_charged ? kCFBooleanTrue : kCFBooleanFalse);
 	CFDictionarySetValue(dict, CFSTR("GasGaugeCapability"), kCFBooleanTrue);
+	return dict;
+}
+
+static CFDictionaryRef
+false_flags_domain(const CFStringRef *keys, size_t count)
+{
+	CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (!dict) return NULL;
+	for (size_t i = 0; i < count; i++) {
+		CFDictionarySetValue(dict, keys[i], kCFBooleanFalse);
+	}
+	return dict;
+}
+
+static CFDictionaryRef
+international_domain(void)
+{
+	CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (!dict) return NULL;
+	CFDictionarySetValue(dict, CFSTR("Locale"), CFSTR("zh_CN"));
+	CFDictionarySetValue(dict, CFSTR("Language"), CFSTR("zh-Hans-CN"));
 	return dict;
 }
 
@@ -223,7 +302,7 @@ static void
 log_dispatch_trace(CFDictionaryRef request, CFDictionaryRef reply, bool encrypted)
 {
 	static int lines;
-	if (lines >= 128 || access("/private/var/tmp/hakios-lockdown-autopair", F_OK) != 0) {
+	if (lines >= 512 || access("/private/var/tmp/hakios-lockdown-autopair", F_OK) != 0) {
 		return;
 	}
 	lines++;
@@ -318,6 +397,23 @@ open_service(struct service_offer *offer, struct lockdown_pairing *pairing,
 	return ready;
 }
 
+static void
+wrap_diagnostics(CFMutableDictionaryRef reply, CFStringRef section, CFTypeRef payload)
+{
+	if (!payload) {
+		CFDictionarySetValue(reply, CFSTR("Status"), CFSTR("Failure"));
+		return;
+	}
+	CFDictionaryRef wrapped = CFDictionaryCreate(kCFAllocatorDefault,
+	    (const void **)&section, (const void **)&payload, 1,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (wrapped) {
+		CFDictionarySetValue(reply, CFSTR("Status"), CFSTR("Success"));
+		CFDictionarySetValue(reply, CFSTR("Diagnostics"), wrapped);
+		CFRelease(wrapped);
+	}
+}
+
 static bool
 dispatch_diagnostics(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef info)
 {
@@ -326,7 +422,87 @@ dispatch_diagnostics(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDi
 		CFDictionarySetValue(reply, CFSTR("Status"), CFSTR("Success"));
 		return true;
 	}
-	if (!verb || !CFEqual(verb, CFSTR("All"))) {
+	if (!verb || CFGetTypeID(verb) != CFStringGetTypeID()) {
+		CFDictionarySetValue(reply, CFSTR("Status"), CFSTR("UnknownRequest"));
+		return false;
+	}
+	if (access("/private/var/tmp/hakios-lockdown-autopair", F_OK) == 0) {
+		char vbuf[64];
+		cf_str_or_dash(verb, vbuf, sizeof(vbuf));
+		FILE *f = fopen("/private/var/tmp/lockdown-usb.log", "a");
+		if (f) {
+			fprintf(f, "diag=%s\n", vbuf);
+			fclose(f);
+		}
+	}
+	if (CFEqual(verb, CFSTR("GasGauge"))) {
+		CFMutableDictionaryRef gg = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		if (gg) {
+			struct battery_stats b = read_battery_stats();
+			dict_set_int64(gg, CFSTR("CycleCount"), b.cycles);
+			dict_set_int64(gg, CFSTR("DesignCapacity"), b.design_mah);
+			dict_set_int64(gg, CFSTR("FullChargeCapacity"), b.full_mah);
+			CFDictionarySetValue(gg, CFSTR("Status"), CFSTR("Success"));
+			wrap_diagnostics(reply, CFSTR("GasGauge"), gg);
+			CFRelease(gg);
+		}
+		return false;
+	}
+	if (CFEqual(verb, CFSTR("IORegistry"))) {
+		CFMutableDictionaryRef io = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		if (io) {
+			struct battery_stats b = read_battery_stats();
+			dict_set_int64(io, CFSTR("CurrentCapacity"), b.soc);
+			dict_set_int64(io, CFSTR("MaxCapacity"), 100);
+			CFDictionarySetValue(io, CFSTR("IsCharging"), b.is_charging ? kCFBooleanTrue : kCFBooleanFalse);
+			CFDictionarySetValue(io, CFSTR("ExternalConnected"), b.external_connected ? kCFBooleanTrue : kCFBooleanFalse);
+			CFDictionarySetValue(io, CFSTR("ExternalChargeCapable"), b.external_connected ? kCFBooleanTrue : kCFBooleanFalse);
+			CFDictionarySetValue(io, CFSTR("FullyCharged"), b.fully_charged ? kCFBooleanTrue : kCFBooleanFalse);
+			CFDictionarySetValue(io, CFSTR("BatteryInstalled"), kCFBooleanTrue);
+			dict_set_int64(io, CFSTR("Voltage"), b.voltage_mv);
+			dict_set_int64(io, CFSTR("InstantAmperage"), b.current_ma);
+			dict_set_int64(io, CFSTR("Temperature"), b.temp_c * 100);
+			dict_set_int64(io, CFSTR("CycleCount"), b.cycles);
+			dict_set_int64(io, CFSTR("DesignCapacity"), b.design_mah);
+			dict_set_int64(io, CFSTR("NominalChargeCapacity"), b.full_mah);
+			dict_set_int64(io, CFSTR("AppleRawCurrentCapacity"), b.raw_current_mah);
+			dict_set_int64(io, CFSTR("AppleRawMaxCapacity"), b.full_mah);
+			CFDictionarySetValue(io, CFSTR("Serial"), CFSTR("THYMEBATT001"));
+			wrap_diagnostics(reply, CFSTR("IORegistry"), io);
+			CFRelease(io);
+		}
+		return false;
+	}
+	if (CFEqual(verb, CFSTR("MobileGestalt"))) {
+		CFMutableDictionaryRef mg = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		if (mg) {
+			CFTypeRef req_keys = CFDictionaryGetValue(request, CFSTR("MobileGestaltKeys"));
+			if (req_keys && CFGetTypeID(req_keys) == CFArrayGetTypeID()) {
+				struct battery_stats b = read_battery_stats();
+				CFIndex count = CFArrayGetCount(req_keys);
+				for (CFIndex i = 0; i < count; i++) {
+					CFTypeRef k = CFArrayGetValueAtIndex(req_keys, i);
+					if (!k || CFGetTypeID(k) != CFStringGetTypeID()) continue;
+					CFTypeRef val = CFDictionaryGetValue(info, k);
+					if (val) {
+						CFDictionarySetValue(mg, k, val);
+					} else if (CFEqual(k, CFSTR("BatteryIsCharging"))) {
+						CFDictionarySetValue(mg, k, b.is_charging ? kCFBooleanTrue : kCFBooleanFalse);
+					} else if (CFEqual(k, CFSTR("BatteryCurrentCapacity"))) {
+						dict_set_int64(mg, k, b.soc);
+					}
+				}
+			}
+			CFDictionarySetValue(mg, CFSTR("Status"), CFSTR("Success"));
+			wrap_diagnostics(reply, CFSTR("MobileGestalt"), mg);
+			CFRelease(mg);
+		}
+		return false;
+	}
+	if (!CFEqual(verb, CFSTR("All"))) {
 		CFDictionarySetValue(reply, CFSTR("Status"), CFSTR("UnknownRequest"));
 		return false;
 	}
@@ -425,6 +601,22 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 					dom = disk_usage_domain();
 				} else if (CFEqual(domain, CFSTR("com.apple.mobile.iTunes"))) {
 					dom = itunes_domain();
+				} else if (CFEqual(domain, CFSTR("com.apple.mobile.chaperone"))) {
+					static const CFStringRef k[] = { CFSTR("DeviceIsChaperoned") };
+					dom = false_flags_domain(k, 1);
+				} else if (CFEqual(domain, CFSTR("com.apple.international"))) {
+					dom = international_domain();
+				} else if (CFEqual(domain, CFSTR("com.apple.fmip"))) {
+					static const CFStringRef k[] = { CFSTR("IsAssociated") };
+					dom = false_flags_domain(k, 1);
+				} else if (CFEqual(domain, CFSTR("com.apple.mobile.backup"))) {
+					static const CFStringRef k[] = { CFSTR("CloudBackupEnabled") };
+					dom = false_flags_domain(k, 1);
+				} else if (CFEqual(domain, CFSTR("com.apple.mobile.data_sync"))) {
+					static const CFStringRef k[] = {
+						CFSTR("Contacts"), CFSTR("Notes"), CFSTR("Bookmarks"), CFSTR("Calendars")
+					};
+					dom = false_flags_domain(k, 4);
 				}
 				if (dom) {
 					if (!key) {
