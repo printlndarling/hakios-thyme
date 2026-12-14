@@ -504,6 +504,73 @@ sign_and_register_app(NSString *app_path)
 	return run_tool(UICACHE_PATH, ui_argv, NULL);
 }
 
+static void
+chmod_tree_readable(const char *path)
+{
+	struct stat st;
+	if (lstat(path, &st) != 0) return;
+	if (S_ISDIR(st.st_mode)) {
+		chmod(path, 0755);
+		DIR *dir = opendir(path);
+		if (!dir) return;
+		struct dirent *ent;
+		while ((ent = readdir(dir)) != NULL) {
+			if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+			char child[PATH_MAX];
+			if ((size_t)snprintf(child, sizeof(child), "%s/%s", path, ent->d_name) < sizeof(child)) {
+				chmod_tree_readable(child);
+			}
+		}
+		closedir(dir);
+	} else if (S_ISREG(st.st_mode)) {
+		chmod(path, (st.st_mode & 0111) ? 0755 : 0644);
+	}
+}
+
+static NSString *
+stage_app_directory(NSString *staged)
+{
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSString *source = nil;
+	NSString *bundle = nil;
+	NSString *direct_info = [staged stringByAppendingPathComponent:@"Info.plist"];
+	if ([fm fileExistsAtPath:direct_info]) {
+		source = staged;
+		NSString *tail = staged.lastPathComponent;
+		if ([tail hasSuffix:@".app"]) {
+			bundle = tail;
+		} else {
+			NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:direct_info];
+			NSString *exec_name = bounded_string(info[@"CFBundleExecutable"], 240);
+			bundle = exec_name ? [exec_name stringByAppendingString:@".app"] : nil;
+		}
+	} else {
+		NSString *payload = [staged stringByAppendingPathComponent:@"Payload"];
+		for (NSString *entry in [fm contentsOfDirectoryAtPath:payload error:nil]) {
+			if ([entry hasSuffix:@".app"]) {
+				source = [payload stringByAppendingPathComponent:entry];
+				bundle = entry;
+				break;
+			}
+		}
+	}
+	if (!source || !bundle || !safe_relative_path(bundle)) {
+		remove_tree(staged.fileSystemRepresentation);
+		return nil;
+	}
+	NSString *app_dest = [NSString stringWithFormat:@"%s/%@", APPS_INSTALL_ROOT, bundle];
+	remove_tree(app_dest.fileSystemRepresentation);
+	mkdir(APPS_INSTALL_ROOT, 0755);
+	BOOL moved = rename(source.fileSystemRepresentation, app_dest.fileSystemRepresentation) == 0;
+	if (!moved || ![source isEqualToString:staged]) remove_tree(staged.fileSystemRepresentation);
+	if (!moved) {
+		remove_tree(app_dest.fileSystemRepresentation);
+		return nil;
+	}
+	chmod_tree_readable(app_dest.fileSystemRepresentation);
+	return app_dest;
+}
+
 static size_t
 install_reply(NSDictionary *request, uint8_t *output, size_t capacity)
 {
@@ -515,8 +582,14 @@ install_reply(NSDictionary *request, uint8_t *output, size_t capacity)
 	NSString *staged = [NSString stringWithFormat:@"%s/%@", AFC_STAGING_ROOT, rel];
 	const char *cstaged = staged.fileSystemRepresentation;
 
-	NSString *app_path = extract_ipa_payload(cstaged);
-	unlink(cstaged);
+	struct stat st;
+	NSString *app_path = nil;
+	if (lstat(cstaged, &st) == 0 && S_ISDIR(st.st_mode)) {
+		app_path = stage_app_directory(staged);
+	} else {
+		app_path = extract_ipa_payload(cstaged);
+		unlink(cstaged);
+	}
 	if (!app_path) return reply_error(@"PackageExtractionFailed", output, capacity);
 
 	if (!sign_and_register_app(app_path)) {

@@ -12,6 +12,7 @@
 #define THYME_SCREENSHOT_PORT 62083u
 #define THYME_SYSLOG_PORT 62084u
 #define THYME_NP_PORT 62085u
+#define THYME_SBS_PORT 62086u
 #define THYME_USBMUX_STREAMS 16u
 #define THYME_USBMUX_SLOT_MASK 0xffu
 #define THYME_LOCKDOWN_MESSAGE_MAX 32768u
@@ -36,6 +37,8 @@
 #define THYME_LOCKDOWN_OFFER_SYSLOG 0x00008000u
 #define THYME_LOCKDOWN_NP 0x00004000u
 #define THYME_LOCKDOWN_OFFER_NP 0x00002000u
+#define THYME_LOCKDOWN_SBS 0x00001000u
+#define THYME_LOCKDOWN_OFFER_SBS 0x00000800u
 
 /* The native-endian transaction ID precedes a framed plist or, when
  * TLS_RECORD is set, one TLS record. Echo the ID on write. A TLS write
