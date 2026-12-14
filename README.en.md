@@ -67,7 +67,7 @@ Boots directly from RAM over USB by default without modifying Android partitions
 | **Sensors (SLPI)** | Tightened `fastrpc_early` with post-delay `SNS_SERVICE` lookup retry brings up `200 Hz` LSM6DSO accel/gyro (`5 ms` HID) + continuous mag AP fusion (1:1 Compass & Level), front/rear ALS, `BMP285` baro & orientation |
 | **CDSP / IR / RTC / WDT** | `CDSP` TZ boot & FastRPC session, `/dev/hakios-ir` (38 kHz NEC), SPMI RTC sync, TRNG, APSS WDT & CPU0 PSCI fallback |
 | **Sileo & TrollStore** | Sileo (11 CN/rootless repos), TrollStore (`ldid` ready), TrollApps (6 CN sources) out of the box |
-| **Live Device Debugging** | LAN SSH, WinUSB & native Linux `libusb-1.0` usbmux, `hdb --usb`, Lockdown TLS, AFC & live screenshots ([details](devices/thyme/docs/debug.md)) |
+| **Live Device Debugging** | LAN SSH, WinUSB & native Linux `libusb-1.0` usbmux, `hdb --usb`, `usb_gadget=3` Apple `05ac:12a8` emulation & i4Tools recognition (live battery/diagnostics, streaming-TLS USB IPA & directory install/uninstall), Lockdown TLS, AFC & live screenshots ([details](devices/thyme/docs/debug.md)) |
 
 ### 🟡 Working / In Progress
 
@@ -78,6 +78,7 @@ Boots directly from RAM over USB by default without modifying Android partitions
 | **Bluetooth (QCA6390)** | 3 Mbaud H4, scan, headphone pairing & A2DP playback verified; HFP/SCO calls, AVRCP & HID pending |
 | **GPS / Location** | Wi-Fi-assisted positioning & map refresh verified; open-sky 3D satellite fix pending |
 | **Metal** | `hakios-metal` builds with `/var/jb/Applications` scope and Baidu Maps roads/labels verified ([guide](devices/thyme/docs/ram-boot.md#app-only-metal)); system `MTLDevice` stability pending |
+| **Apple Services & Weather** | On-device `sapd` (`STOREFRONT=1`) and retained `WeatherUI` Mica `.heic` assets verified for App Store catalog loading and crash-free stock Weather (live forecasts, AQI & Mica animations); FairPlay-encrypted downloads and Apple ID/iCloud remain unsupported |
 | **Localization & UI** | Simplified Chinese UI & PingFang fonts load by default; Pinyin switching, Control Center sync & notifications/alarms acceptance in progress |
 | **NFC & VPU** | `/dev/hakios-nfc` NCI 2.0 polling & Venus clock/power prep verified; physical tags & HFI decode pending |
 | **Storage & Dual-Boot** | **RAM Edition** verified on device (with archive restore); **Installed Edition** verified in QEMU (UFS boot, HFSX journal replay, F2FS resize/rollback), physical install gated by [`docs/install-safe.md`](docs/install-safe.md) |

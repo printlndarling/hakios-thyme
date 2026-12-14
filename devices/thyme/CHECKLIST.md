@@ -97,7 +97,7 @@ Status legend:
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
 | System Interaction | 🚧 | zh-Hans UI, PingFang, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |
 | App Ecosystem | ✅ | `Sileo` (11 CN repos), `TrollStore` (`ldid`), `TrollApps` (6 CN sources), `WebKit` |
-| Apple services | ⛔ | Apple ID, App Store, FairPlay and stock WeatherKit lack end-to-end thyme verification. See [upstream review](UPSTREAM.md#apple-services-compatibility-review). iCloud, Apple Pay, APNs, iMessage and FaceTime remain unsupported. |
+| Apple services | 🚧 | On-device `sapd` (`STOREFRONT=1`) verified App Store catalog loading and stock `Weather.app` live forecasts, AQI and Mica animations (with `WeatherUI.framework/Mica/*.heic`); FairPlay-encrypted downloads, Apple ID, iCloud, Apple Pay, APNs, iMessage and FaceTime remain unsupported. See [upstream review](UPSTREAM.md#apple-services-compatibility-review). |
 
 ---
 
@@ -137,8 +137,8 @@ remains open until that test passes.
 | EFI USB handoff | 🚧 Hardware | EFI fastboot detach, XNU gadget takeover (`DSTS.DEVCTRLHLT=1`), and timed return to Android verified. |
 | USB Gadget enumeration and endpoints | 🚧 Hardware | Native WinUSB passed 1,536 bulk round trips and interleaved Lockdown/diagnostics/AFC across software reattach; physical cable replug pending. |
 | usbmux, lockdown and trust | 🚧 Hardware | `libimobiledevice` QueryType/GetValue, Pair/ValidatePair, and mutual TLS 1.2 verified with RAM approval; interactive trust alert pending. |
-| Standard iOS device services | 🚧 Hardware | `idevicediagnostics`, 4 MiB AFC transfer, `ideviceinstaller -l` (176 apps), and `idevicescreenshot` verified; app install & USB syslog pending. |
-| Vendor device tools | ❌ Manual | Windows binds `1209:0001` to WinUSB while AMDS expects `VID_05AC`; native discovery for i4Tools/3uTools/iMazing/iTunes pending. |
+| Standard iOS device services | 🚧 Hardware | `diagnostics_relay` (live battery/charging/GasGauge telemetry), `installation_proxy` (USB IPA & unpacked `.app` directory install/uninstall/browse), `notification_proxy`, `springboardservices`, 4 MiB AFC transfer, `ideviceinstaller -l`, and `idevicescreenshot` verified; USB syslog pending. |
+| Vendor device tools | 🚧 Hardware | `usb_gadget=3` Apple `05ac:12a8` emulation verified native Windows i4Tools discovery, live battery/charging/telemetry, and decrypted IPA / `.app` directory installation (FairPlay-encrypted store IPAs unsupported). |
 | USB OTG and external storage | ❌ Hardware | Verify host role detection, safe connect/disconnect and filesystem access with a test drive. |
 | USB keyboard and mouse | ❌ Hardware | Check USB HID enumeration and input in OTG mode. |
 | USB-C audio | ❌ Hardware | Test analog routing and digital USB audio separately. Check playback, microphone and unplug recovery. |
