@@ -333,13 +333,13 @@ bool inlineSamplersOf(const Translation& t, std::vector<std::pair<uint32_t, Samp
         d.magFilter = st.mag_filter == AIR_SAMPLER_BICUBIC ? 2 : st.mag_filter == AIR_SAMPLER_LINEAR ? 1 : 0;
         d.mipFilter = unsigned(st.mip_filter);
         d.normalizedCoordinates = !st.pixel_coord;
-        // AIR keeps MSL's compare_func numbering (none 0, less .. always 1 to 7, never 8 -- CoreAnimation's constexpr
-        // samplers all carry 8): none and never are a sampler that does not compare, which is what an ordinary sample()
-        // reads it as; a real comparison sampler is not served
-        if (st.compare_func != 0 && st.compare_func != 8) {
-            return refuse(why, what + " compares (compare_func " + std::to_string(st.compare_func) + " in MSL's numbering): comparison samplers are not served yet");
+        // AIR keeps MSL's compare_func numbering: none 0, less 1, less_equal 2, greater 3,
+        // greater_equal 4, equal 5, not_equal 6, always 7, never 8.
+        static const uint32_t kCompare[9] = { 0, 1, 3, 4, 6, 2, 5, 7, 0 };
+        if (st.compare_func > 8) {
+            return refuse(why, what + " has compare_func " + std::to_string(st.compare_func) + ", which AIR does not have");
         }
-        d.compareFunction = 0;
+        d.compareFunction = kCompare[st.compare_func];
         d.maxAnisotropy = st.max_anisotropy == 0 ? 1 : st.max_anisotropy;
         d.lodMinClamp = floatOfHalf(st.lod_min);
         d.lodMaxClamp = floatOfHalf(st.lod_max);

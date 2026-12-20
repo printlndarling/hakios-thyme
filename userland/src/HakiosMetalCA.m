@@ -4489,12 +4489,6 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 							    "(lossless, 0, is what every texture here is)", (long)[descriptor compressionType]]);
 	}
 	swizzle = [descriptor swizzle];
-	if (swizzle.red != MTLTextureSwizzleRed || swizzle.green != MTLTextureSwizzleGreen || swizzle.blue != MTLTextureSwizzleBlue ||
-	    swizzle.alpha != MTLTextureSwizzleAlpha) {
-		return hm_refuse_texture([NSString stringWithFormat:@"a swizzle of (%u %u %u %u); only the identity (red 2, green 3, blue 4, "
-							    "alpha 5) is served: the descriptor's own swizzle field carries the format's channel "
-							    "order", swizzle.red, swizzle.green, swizzle.blue, swizzle.alpha]);
-	}
 	/* the mip levels are the core's (texture.hpp: fdl6_layout's rule, which the TP follows): it refuses a count past the
 	 * bottom of the chain with the numbers */
 	if ([descriptor textureType] == MTLTextureType2DMultisample) {
@@ -4533,6 +4527,16 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 		return hm_refuse_texture([NSString stringWithFormat:@"%lux%lu, pixel format %lu, usage %#lx: %s", (unsigned long)[descriptor width],
 							    (unsigned long)[descriptor height], (unsigned long)[descriptor pixelFormat],
 							    (unsigned long)usage, hakios_metal_error()]);
+	}
+	if (swizzle.red != MTLTextureSwizzleRed || swizzle.green != MTLTextureSwizzleGreen ||
+	    swizzle.blue != MTLTextureSwizzleBlue || swizzle.alpha != MTLTextureSwizzleAlpha) {
+		hakios_metal_texture *sw = hakios_metal_texture_new_swizzled(texture, swizzle.red, swizzle.green, swizzle.blue, swizzle.alpha);
+		hakios_metal_texture_free(texture);
+		if (sw == NULL) {
+			return hm_refuse_texture([NSString stringWithFormat:@"a swizzle of (%u %u %u %u): %s",
+									    swizzle.red, swizzle.green, swizzle.blue, swizzle.alpha, hakios_metal_error()]);
+		}
+		texture = sw;
 	}
 	return [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
 }
@@ -5198,6 +5202,12 @@ HM_REFUSES_OUT_LOUD
 	_usage = usage;
 	_askedOptions = [descriptor resourceOptions];
 	_allowGPUOptimizedContents = [descriptor allowGPUOptimizedContents];
+	MTLTextureSwizzleChannels sw = [descriptor swizzle];
+	if (sw.red != MTLTextureSwizzleRed || sw.green != MTLTextureSwizzleGreen ||
+	    sw.blue != MTLTextureSwizzleBlue || sw.alpha != MTLTextureSwizzleAlpha) {
+		_swizzled = YES;
+		_swizzle = sw;
+	}
 	_uniqueIdentifier = hm_next_resource_id();
 	return self;
 }
@@ -6256,7 +6266,7 @@ HM_REFUSES_OUT_LOUD
 - (double)hakiosCreatedAt         { return _createdAt; }
 - (CFTimeInterval)GPUEndTime      { return _committedAt + (double)hakios_metal_cb_gpu_nanoseconds(_cb) / 1e9; }
 - (CFTimeInterval)kernelStartTime { return [self GPUStartTime]; }
-- (CFTimeInterval)kernelEndTime   { return [self GPUEndTime]; }
+- (CFTimeInterval)kernelEndTime   { return [self GPUStartTime]; }
 
 /* --- the encoders --- */
 
