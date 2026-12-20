@@ -8,6 +8,7 @@
  * while preserving intentional low-rate timers (< 48 Hz, e.g. 10 Hz clocks and 24/30 fps video).
  */
 #include <CoreFoundation/CoreFoundation.h>
+#include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <fcntl.h>
@@ -81,9 +82,33 @@ static void hfr_add_anim(id self, SEL sel, id anim, id key) {
     orig_add_anim(self, sel, anim, key);
 }
 
+static id (*orig_eagl_init)(id, SEL, unsigned long, id);
+
+static id hfr_eagl_init(id self, SEL sel, unsigned long api, id props) {
+    static int loaded;
+    if (!loaded) {
+        loaded = 1;
+        dlopen("/redwood/lib/libhakios.gl.dylib", RTLD_NOW | RTLD_LOCAL);
+    }
+    Class cls = objc_getClass("EAGLContext");
+    Method m = cls ? class_getInstanceMethod(cls, sel) : NULL;
+    IMP imp = m ? method_getImplementation(m) : NULL;
+    if (imp != NULL && imp != (IMP)hfr_eagl_init) {
+        return ((id (*)(id, SEL, unsigned long, id))imp)(self, sel, api, props);
+    }
+    return orig_eagl_init ? orig_eagl_init(self, sel, api, props) : nil;
+}
+
 __attribute__((constructor))
 static void hakios_hfr_init(void) {
     setenv("CA_ENABLE_HIGH_FRAME_RATE_RESTRICTION", "0", 1);
+    Class eagl = objc_getClass("EAGLContext");
+    if (eagl != Nil && access("/redwood/lib/libhakios.gl.dylib", R_OK) == 0) {
+        Method m = class_getInstanceMethod(eagl, sel_registerName("initWithAPI:properties:"));
+        if (m != NULL) {
+            orig_eagl_init = (id (*)(id, SEL, unsigned long, id))method_setImplementation(m, (IMP)hfr_eagl_init);
+        }
+    }
     if (hfr_boot_disabled()) return;
     {
         char msg[128];

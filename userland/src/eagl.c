@@ -70,6 +70,7 @@
 #include <objc/runtime.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -251,10 +252,13 @@ struct image {
 };
 
 struct eagl {
-	void *table[SLOTS];             /* [0] is the context itself: what every entry gets as its first argument */
-	id object;                      /* the EAGLContext */
+	id object;                      /* +0:  EAGLContext * (_EAGLContextPrivate) */
+	id sharegroup;                  /* +8:  EAGLSharegroup * */
+	unsigned long api;              /* +16: EAGLRenderingAPI */
+	uint32_t version;               /* +24: version */
+	uint32_t _pad_priv;             /* +28 */
+	void *table[SLOTS];             /* +32: [0] is the context itself: what every entry gets as its first argument */
 	struct hakios_gl *gl;
-	unsigned long api;
 	struct image images[IMAGES];
 	unsigned image_count;
 	unsigned forgotten;             /* entries given back (image_forget()) */
@@ -346,7 +350,9 @@ static int trace_listed;                        /* the draw at hand is one of th
 static int all_shaders;                         /* boot-arg glshaders=1: the text of every shader, not of the first two */
 static struct group_texture *group_of(struct eagl *e, GLuint texture);
 static __thread struct eagl *current;
-static struct eagl *contexts[8];
+static struct eagl *contexts[64];
+static bool is_window_server;
+static ptrdiff_t eagl_priv_offset = -1;
 static uint32_t slot_calls[SLOTS];
 static int check_errors = 1;            /* ask the library for an error after every call (the first frames) */
 static int share_surfaces = 1;          /* boot-arg glcopy=1: 0 */
@@ -414,7 +420,7 @@ eagl_leave(struct eagl *e, unsigned offset)
 {
 	GLenum error;
 
-	if (check_errors && offset != 0x338 && (error = glGetError()) != 0) {
+	if (is_window_server && check_errors && offset != 0x338 && (error = glGetError()) != 0) {
 		if (e->errors++ < 60) {
 			say("hakios-gl: %s: error %#x\n", eagl_slot_name(offset), error);
 		}
@@ -1564,6 +1570,11 @@ my_glBindTexture(void *context, GLenum target, GLuint texture)
 	struct image *image;
 
 	EAGL_ENTER(e, 0x30);
+	if (!is_window_server) {
+		glBindTexture(target, texture);
+		EAGL_LEAVE(e, 0x30);
+		return;
+	}
 	if (eagl_tracing) {
 		eagl_trace("glBindTexture(%#x, %u)\n", target, texture);
 	}
@@ -1589,6 +1600,11 @@ my_glClear(void *context, GLbitfield mask)
 	struct eagl *e = context;
 
 	EAGL_ENTER(e, 0x58);
+	if (!is_window_server) {
+		glClear(mask);
+		EAGL_LEAVE(e, 0x58);
+		return;
+	}
 	drawing(e);
 	e->clears++;
 	if (eagl_tracing) {
@@ -3477,6 +3493,11 @@ my_glDrawArrays(void *context, GLenum mode, GLint first, GLsizei count)
 	bool plain;
 
 	EAGL_ENTER(e, 0x210);
+	if (!is_window_server) {
+		glDrawArrays(mode, first, count);
+		EAGL_LEAVE(e, 0x210);
+		return;
+	}
 	drawing(e);
 	count_spans(e, mode, count);
 	e->draws++;
@@ -3517,6 +3538,11 @@ my_glDrawElements(void *context, GLenum mode, GLsizei count, GLenum type, const 
 	bool plain;
 
 	EAGL_ENTER(e, 0x220);
+	if (!is_window_server) {
+		glDrawElements(mode, count, type, indices);
+		EAGL_LEAVE(e, 0x220);
+		return;
+	}
 	drawing(e);
 	count_spans(e, mode, count);
 	e->draws++;
@@ -3555,6 +3581,11 @@ my_glFinish(void *context)
 	struct eagl *e = context;
 
 	EAGL_ENTER(e, 0x2d0);
+	if (!is_window_server) {
+		glFinish();
+		EAGL_LEAVE(e, 0x2d0);
+		return;
+	}
 	if (eagl_tracing) {
 		eagl_trace("glFinish()\n");
 	}
@@ -3571,6 +3602,11 @@ my_glFlush(void *context)
 	uint64_t began;
 
 	EAGL_ENTER(e, 0x2d8);
+	if (!is_window_server) {
+		glFlush();
+		EAGL_LEAVE(e, 0x2d8);
+		return;
+	}
 	if (eagl_tracing) {
 		eagl_trace("glFlush()\n");
 	}
@@ -3623,6 +3659,11 @@ my_glGetString(void *context, GLenum name)
 	const GLubyte *string;
 
 	EAGL_ENTER(e, 0x3b0);
+	if (!is_window_server) {
+		string = glGetString(name);
+		EAGL_LEAVE(e, 0x3b0);
+		return string;
+	}
 	/* 0x8a1e is no name of OpenGL ES's; Darwin's library answers it (the constructor of CA::OGL::GLESContext asks) */
 	string = name == 0x8a1e ? (const GLubyte *)"" : glGetString(name);
 	if (name == GL_EXTENSIONS && string != NULL && !fetch_offered) {
@@ -3681,6 +3722,11 @@ my_glTexImage2D(void *context, GLenum target, GLint level, GLint internal, GLsiz
 	struct eagl *e = context;
 
 	EAGL_ENTER(e, 0x970);
+	if (!is_window_server) {
+		glTexImage2D(target, level, internal, width, height, border, format, type, pixels);
+		EAGL_LEAVE(e, 0x970);
+		return;
+	}
 	if (level == 0) {
 		note_format(pixels ? "filled" : "empty", (GLenum)internal, format, type, width, height);
 	}
@@ -3716,6 +3762,11 @@ my_glTexSubImage2D(void *context, GLenum target, GLint level, GLint x, GLint y, 
 	struct eagl *e = context;
 
 	EAGL_ENTER(e, 0x9a0);
+	if (!is_window_server) {
+		glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
+		EAGL_LEAVE(e, 0x9a0);
+		return;
+	}
 	if (eagl_tracing) {
 		eagl_trace("glTexSubImage2D(%#x, %d, %d, %d, %d, %d, %#x, %#x, %p)\n", target, level, x, y, width, height, format, type,
 		    pixels);
@@ -3737,6 +3788,11 @@ my_glCopyTexSubImage2D(void *context, GLenum target, GLint level, GLint x0, GLin
 	struct eagl *e = context;
 
 	EAGL_ENTER(e, 0x1c8);
+	if (!is_window_server) {
+		glCopyTexSubImage2D(target, level, x0, y0, x, y, width, height);
+		EAGL_LEAVE(e, 0x1c8);
+		return;
+	}
 	if (eagl_tracing) {
 		eagl_trace("glCopyTexSubImage2D(%#x, %d, %d, %d, %d, %d, %d, %d)\n", target, level, x0, y0, x, y, width, height);
 	}
@@ -3841,6 +3897,11 @@ my_glCompressedTexImage2D(void *context, GLenum target, GLint level, GLenum inte
 	static unsigned told;
 
 	EAGL_ENTER(e, 0xbe8);
+	if (!is_window_server) {
+		glCompressedTexImage2D(target, level, internal, width, height, border, size, data);
+		EAGL_LEAVE(e, 0xbe8);
+		return;
+	}
 	if (level == 0) {
 		note_format("compressed", internal, 0, 0, width, height);
 	}
@@ -3885,6 +3946,11 @@ my_glBindFramebuffer(void *context, GLenum target, GLuint framebuffer)
 	struct eagl *e = context;
 
 	EAGL_ENTER(e, 0x1508);
+	if (!is_window_server) {
+		glBindFramebuffer(target, framebuffer);
+		EAGL_LEAVE(e, 0x1508);
+		return;
+	}
 	if (eagl_tracing) {
 		eagl_trace("glBindFramebuffer(%#x, %u)\n", target, framebuffer);
 	}
@@ -3922,6 +3988,11 @@ my_glFramebufferTexture2D(void *context, GLenum target, GLenum attachment, GLenu
 	struct eagl *e = context;
 
 	EAGL_ENTER(e, 0x1530);
+	if (!is_window_server) {
+		glFramebufferTexture2D(target, attachment, to, texture, level);
+		EAGL_LEAVE(e, 0x1530);
+		return;
+	}
 	clear_now(e);
 	if (attachment == GL_COLOR_ATTACHMENT0 && target != GL_READ_FRAMEBUFFER) {
 		e->colour = texture;
@@ -4077,6 +4148,11 @@ my_glShaderSource(void *context, GLuint shader, GLsizei count, const GLchar *con
 	char *text, *line, *head;
 
 	EAGL_ENTER(e, 0x12a0);
+	if (!is_window_server) {
+		glShaderSource(shader, count, strings, lengths);
+		EAGL_LEAVE(e, 0x12a0);
+		return;
+	}
 	for (GLsizei i = 0; i < count; i++) {
 		size += lengths != NULL && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i]);
 	}
@@ -4129,6 +4205,11 @@ my_glCompileShader(void *context, GLuint shader)
 	char said[1024] = "";
 
 	EAGL_ENTER(e, 0x12a8);
+	if (!is_window_server) {
+		glCompileShader(shader);
+		EAGL_LEAVE(e, 0x12a8);
+		return;
+	}
 	glCompileShader(shader);
 	glGetShaderiv(shader, GL_COMPILE_STATUS, &good);
 	e->shaders++;
@@ -4153,6 +4234,11 @@ my_glLinkProgram(void *context, GLuint program)
 	char said[1024] = "";
 
 	EAGL_ENTER(e, 0x12c0);
+	if (!is_window_server) {
+		glLinkProgram(program);
+		EAGL_LEAVE(e, 0x12c0);
+		return;
+	}
 	glLinkProgram(program);
 	glGetProgramiv(program, GL_LINK_STATUS, &good);
 	e->programs++;
@@ -4182,6 +4268,7 @@ my_glDeleteProgram(void *context, GLuint name)
 #include "eagl_gen.h"
 #undef EAGL_GEN_TABLE
 
+_Static_assert(offsetof(struct eagl, table) == 32, "_EAGLContextPrivate layout");
 _Static_assert(EAGL_TABLE_SIZE <= SLOTS * 8, "the table has grown");
 
 /* ---- EAGLContext ---------------------------------------------------------------------------------- */
@@ -4208,8 +4295,12 @@ my_initWithAPI(id self, SEL selector, unsigned long api, id properties)
 	current = e;
 	e->object = self;
 	e->api = api;
+	e->version = (uint32_t)api;
 	e->table[0] = e;
 	eagl_fill_table(e->table);
+	if (eagl_priv_offset >= 0) {
+		*(void **)((char *)self + eagl_priv_offset) = e;
+	}
 	contexts[place] = e;
 	say("hakios-gl: an OpenGL ES %lu context for CoreAnimation, by %s: %s; %s; shaders %s\n", api, hakios_gl_library(),
 	    (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER),
@@ -4406,6 +4497,9 @@ my_dealloc(id self, SEL selector)
 			current = NULL;
 		}
 		hakios_gl_destroy(e->gl);
+		if (eagl_priv_offset >= 0) {
+			*(void **)((char *)self + eagl_priv_offset) = NULL;
+		}
 		free(e);
 	}
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
@@ -4569,6 +4663,16 @@ install(void)
 	if (class == Nil) {
 		say("hakios-gl: this program has no EAGLContext: nothing to do\n");
 		return;
+	}
+	{
+		const char *prog = getprogname();
+		Ivar priv_ivar = class_getInstanceVariable(class, "_private");
+
+		is_window_server = (prog != NULL && strcmp(prog, "backboardd") == 0);
+		if (priv_ivar != NULL) {
+			eagl_priv_offset = ivar_getOffset(priv_ivar);
+		}
+		say("hakios-gl: %s (window_server=%d, _private=%td)\n", prog ? prog : "?", (int)is_window_server, eagl_priv_offset);
 	}
 	for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
 		SEL selector = sel_registerName(methods[i].name);

@@ -803,27 +803,31 @@ hm_shared_event_listener_stand_in(void)
 {
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
-		Class cls = NSClassFromString(@"MTLSharedEventListener");
-		if (cls == Nil) return;
+		const char *names[] = { "MTLSharedEventListener", "MTLSharedEventListenerInternal" };
 		SEL selInitQ = @selector(initWithDispatchQueue:);
-		Method mQ = class_getInstanceMethod(cls, selInitQ);
-		if (mQ != NULL) {
-			id (*origQ)(id, SEL, dispatch_queue_t) = (id (*)(id, SEL, dispatch_queue_t))method_getImplementation(mQ);
-			method_setImplementation(mQ, imp_implementationWithBlock(^id(id self, dispatch_queue_t q) {
-				id r = origQ(self, selInitQ, q);
-				if (r != nil) return r;
-				return [[HakiosMetalSharedEventListener alloc] initWithDispatchQueue:q];
-			}));
-		}
 		SEL selInit = @selector(init);
-		Method m0 = class_getInstanceMethod(cls, selInit);
-		if (m0 != NULL) {
-			id (*orig0)(id, SEL) = (id (*)(id, SEL))method_getImplementation(m0);
-			method_setImplementation(m0, imp_implementationWithBlock(^id(id self) {
-				id r = orig0(self, selInit);
-				if (r != nil) return r;
-				return [[HakiosMetalSharedEventListener alloc] init];
-			}));
+
+		for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+			Class cls = NSClassFromString([NSString stringWithUTF8String:names[i]]);
+			if (cls == Nil) continue;
+			Method mQ = class_getInstanceMethod(cls, selInitQ);
+			if (mQ != NULL) {
+				id (*origQ)(id, SEL, dispatch_queue_t) = (id (*)(id, SEL, dispatch_queue_t))method_getImplementation(mQ);
+				method_setImplementation(mQ, imp_implementationWithBlock(^id(id self, dispatch_queue_t q) {
+					id r = origQ(self, selInitQ, q);
+					if (r != nil) return r;
+					return [[HakiosMetalSharedEventListener alloc] initWithDispatchQueue:q];
+				}));
+			}
+			Method m0 = class_getInstanceMethod(cls, selInit);
+			if (m0 != NULL) {
+				id (*orig0)(id, SEL) = (id (*)(id, SEL))method_getImplementation(m0);
+				method_setImplementation(m0, imp_implementationWithBlock(^id(id self) {
+					id r = orig0(self, selInit);
+					if (r != nil) return r;
+					return [[HakiosMetalSharedEventListener alloc] init];
+				}));
+			}
 		}
 	});
 }
