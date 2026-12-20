@@ -4565,9 +4565,99 @@ ab_is_ours(const struct ab_gpt *g, const uint8_t *table, int k)
 	return memcmp(head, "ANDROID!", 8) == 0 && *(const uint32_t *)(head + 40) <= 2 && memcmp(head + 48, want, 8) == 0;
 }
 
+/* Qualcomm inactive A/B partition Type GUID: 77036cd4-03d5-42bb-8ed1-37e5a88baa34 */
+static const uint8_t ab_inactive_guid[16] = {
+	0xd4, 0x6c, 0x03, 0x77, 0xd5, 0x03, 0xbb, 0x42,
+	0x8e, 0xd1, 0x37, 0xe5, 0xa8, 0x8b, 0xaa, 0x34
+};
+
+static int
+ab_sync_vbmeta_system(int target_is_a)
+{
+	static const efi_guid blk_guid = EFI_BLOCK_IO_GUID;
+	efi_handle *handles;
+	uint64_t count;
+
+	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &blk_guid, NULL, &count, &handles))) {
+		return 0;
+	}
+	for (uint64_t h = 0; h < count; h++) {
+		struct ab_gpt g, gb;
+		uint8_t *tab = ufs_buffer, *tab2 = ufs_buffer + sizeof(ufs_buffer) / 2;
+
+		memset(&g, 0, sizeof(g));
+		if (EFI_ERROR(BS->handle_protocol(handles[h], &blk_guid, (void **)&g.bio)) || g.bio->media->logical) {
+			continue;
+		}
+		g.bs = g.bio->media->block_size;
+		if (g.bs < 512 || !ab_read_gpt(&g, 1, ab_primary)) {
+			continue;
+		}
+		g.a = g.b = -1;
+		for (uint64_t k = 0; k < g.count; k++) {
+			const uint8_t *e = tab + k * g.esize;
+			if (ab_entry_is(e, "vbmeta_system_a")) {
+				g.a = g.a == -1 ? (int)k : -2;
+			}
+			if (ab_entry_is(e, "vbmeta_system_b")) {
+				g.b = g.b == -1 ? (int)k : -2;
+			}
+		}
+		if (g.a < 0 || g.b < 0) {
+			continue;
+		}
+		memcpy(tab2, tab, g.read);
+		gb = g;
+		if (!ab_read_gpt(&gb, g.alt_lba, ab_backup) || gb.bytes != g.bytes || memcmp(ufs_buffer, tab2, g.bytes) != 0) {
+			print("ab: vbmeta_system backup GPT missing or differs: nothing written\n");
+			return 0;
+		}
+		uint8_t *ea = tab2 + g.a * g.esize;
+		uint8_t *eb = tab2 + g.b * g.esize;
+		uint8_t *et = target_is_a ? ea : eb;
+		uint8_t *es = target_is_a ? eb : ea;
+		if ((es[54] & AB_ACTIVE) == 0 || (et[54] & AB_ACTIVE) != 0) {
+			return 1;
+		}
+		uint8_t tmp_guid[16];
+		memcpy(tmp_guid, ea, 16);
+		memcpy(ea, eb, 16);
+		memcpy(eb, tmp_guid, 16);
+		uint8_t tmp_ab = ea[54];
+		ea[54] = eb[54];
+		eb[54] = tmp_ab;
+
+		uint32_t crc = ufs_crc32(tab2, g.bytes);
+		for (int pass = 0; pass < 2; pass++) {
+			uint8_t *hdr = pass ? ab_primary : ab_backup;
+			uint64_t hlba = pass ? 1 : g.alt_lba;
+			uint64_t elba = *(uint64_t *)(hdr + 72);
+			uint32_t hsize = *(uint32_t *)(hdr + 12);
+			*(uint32_t *)(hdr + 88) = crc;
+			*(uint32_t *)(hdr + 16) = 0;
+			*(uint32_t *)(hdr + 16) = ufs_crc32(hdr, hsize);
+			memset(ufs_buffer, 0, g.bs);
+			memcpy(ufs_buffer, hdr, 512);
+			if (EFI_ERROR(g.bio->write_blocks(g.bio, g.bio->media->media_id, elba, g.read, tab2)) ||
+			    EFI_ERROR(g.bio->write_blocks(g.bio, g.bio->media->media_id, hlba, g.bs, ufs_buffer))) {
+				print("ab: write of vbmeta_system %s GPT failed\n", pass ? "primary" : "backup");
+				return 0;
+			}
+		}
+		if (g.bio->flush_blocks) {
+			g.bio->flush_blocks(g.bio);
+		}
+		print("ab: synced vbmeta_system_a/b (a=%x, b=%x)\n", (uint64_t)ea[54], (uint64_t)eb[54]);
+		return 1;
+	}
+	return 0;
+}
+
 /*
- * Make Android's slot active again: exchange the A/B bytes of boot_a and boot_b in the backup GPT
- * and then the primary one. Guarded so fastboot boot (with Android already active) never swaps.
+ * Make Android's slot active again: exchange Type GUIDs and A/B bytes for active/inactive boot-chain
+ * pairs on sde (never flipping partitions that already hold a non-inactive GUID on the target slot),
+ * preserve the target boot slot's successful bit, and sync vbmeta_system_a/b on sda.
+ * Guarded so fastboot boot (with Android already active) never swaps.
  */
 static int
 ab_switch_back(void)
@@ -4607,8 +4697,17 @@ ab_switch_back(void)
 		print("ab: the backup GPT is missing or differs from the primary one: nothing written\n");
 		return 0;
 	}
-	uint8_t orig_b_guid[16];
-	memcpy(orig_b_guid, tab2 + g.b * g.esize, 16);
+	int target_is_a = (bb & AB_ACTIVE) != 0;
+	uint8_t new_ba, new_bb;
+	if (target_is_a) {
+		new_ba = (uint8_t)((ba & 0x40) | 0x3f);
+		new_bb = (uint8_t)((bb & 0x40) | 0x3a);
+	} else {
+		new_bb = (uint8_t)((bb & 0x40) | 0x3f);
+		new_ba = (uint8_t)((ba & 0x40) | 0x3a);
+	}
+	uint8_t expected_target_guid[16];
+	memcpy(expected_target_guid, tab2 + (target_is_a ? g.b : g.a) * g.esize, 16);
 	int swapped = 0;
 	for (uint64_t i = 0; i < g.count; i++) {
 		uint8_t *ea = tab2 + i * g.esize;
@@ -4617,14 +4716,27 @@ ab_switch_back(void)
 			if (i == j || !ab_pair_match(ea, eb)) {
 				continue;
 			}
-			uint8_t tmp_guid[16];
-			memcpy(tmp_guid, ea, 16);
-			memcpy(ea, eb, 16);
-			memcpy(eb, tmp_guid, 16);
-			uint8_t tmp_ab = ea[54];
-			ea[54] = eb[54];
-			eb[54] = tmp_ab;
-			swapped++;
+			uint8_t *et = target_is_a ? ea : eb;
+			uint8_t *es = target_is_a ? eb : ea;
+			int is_boot = (i == (uint64_t)g.a && j == (uint64_t)g.b);
+			int swapped_guid = 0;
+			if (memcmp(et, ab_inactive_guid, 16) == 0 && memcmp(es, ab_inactive_guid, 16) != 0) {
+				uint8_t tmp_guid[16];
+				memcpy(tmp_guid, ea, 16);
+				memcpy(ea, eb, 16);
+				memcpy(eb, tmp_guid, 16);
+				swapped_guid = 1;
+			}
+			if (is_boot) {
+				ea[54] = new_ba;
+				eb[54] = new_bb;
+				swapped++;
+			} else if (swapped_guid) {
+				uint8_t tmp_ab = ea[54];
+				ea[54] = eb[54];
+				eb[54] = tmp_ab;
+				swapped++;
+			}
 			break;
 		}
 	}
@@ -4650,14 +4762,16 @@ ab_switch_back(void)
 	}
 	struct ab_gpt chk = g;
 	uint8_t hb[512];
-	if (!ab_read_gpt(&chk, 1, hb) || ufs_buffer[g.a * g.esize + 54] != bb || ufs_buffer[g.b * g.esize + 54] != ba ||
-	    memcmp(ufs_buffer + g.a * g.esize, orig_b_guid, 16) != 0 ||
-	    !ab_read_gpt(&chk, g.alt_lba, hb) || ufs_buffer[g.a * g.esize + 54] != bb || ufs_buffer[g.b * g.esize + 54] != ba ||
-	    memcmp(ufs_buffer + g.a * g.esize, orig_b_guid, 16) != 0) {
+	int target_idx = target_is_a ? g.a : g.b;
+	if (!ab_read_gpt(&chk, 1, hb) || ufs_buffer[g.a * g.esize + 54] != new_ba || ufs_buffer[g.b * g.esize + 54] != new_bb ||
+	    memcmp(ufs_buffer + target_idx * g.esize, expected_target_guid, 16) != 0 ||
+	    !ab_read_gpt(&chk, g.alt_lba, hb) || ufs_buffer[g.a * g.esize + 54] != new_ba || ufs_buffer[g.b * g.esize + 54] != new_bb ||
+	    memcmp(ufs_buffer + target_idx * g.esize, expected_target_guid, 16) != 0) {
 		print("ab: read back does not match: the phone may need `fastboot --set-active=a`\n");
 		return 0;
 	}
-	print("ab: swapped %d A/B pairs (Type GUID + attr): boot_a %x, boot_b %x\n", (uint64_t)swapped, (uint64_t)bb, (uint64_t)ba);
+	print("ab: swapped %d A/B pairs (Type GUID + attr): boot_a %x, boot_b %x\n", (uint64_t)swapped, (uint64_t)new_ba, (uint64_t)new_bb);
+	ab_sync_vbmeta_system(target_is_a);
 	return 1;
 }
 
