@@ -4653,6 +4653,51 @@ ab_sync_vbmeta_system(int target_is_a)
 	return 0;
 }
 
+struct efi_mem_cardinfo {
+	uint64_t revision;
+	void *get_card_info;
+	efi_status (EFIAPI *get_boot_lu)(struct efi_mem_cardinfo *self, uint32_t *boot_lu);
+	efi_status (EFIAPI *set_boot_lu)(struct efi_mem_cardinfo *self, uint32_t boot_lu);
+};
+
+static int
+ab_set_boot_lu(uint32_t want_lu)
+{
+	static const efi_guid cardinfo_guid = {
+		0x85c1f7d2, 0xbce6, 0x4f31, { 0x8f, 0x4d, 0xd3, 0x7e, 0x03, 0xd0, 0x5e, 0xaa }
+	};
+	efi_handle *handles;
+	uint64_t count;
+
+	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &cardinfo_guid, NULL, &count, &handles))) {
+		print("ab: MemCardInfoProtocol not found\n");
+		return 0;
+	}
+	for (uint64_t i = 0; i < count; i++) {
+		struct efi_mem_cardinfo *ci = NULL;
+		uint32_t cur = 0, chk = 0;
+
+		if (EFI_ERROR(BS->handle_protocol(handles[i], &cardinfo_guid, (void **)&ci)) || ci == NULL) {
+			continue;
+		}
+		if (ci->revision <= 0x00010002ULL || ci->get_boot_lu == NULL || ci->set_boot_lu == NULL) {
+			continue;
+		}
+		if (!EFI_ERROR(ci->get_boot_lu(ci, &cur)) && cur == want_lu) {
+			print("ab: UFS BootLU already %d\n", (uint64_t)cur);
+			return 1;
+		}
+		if (EFI_ERROR(ci->set_boot_lu(ci, want_lu))) {
+			continue;
+		}
+		ci->get_boot_lu(ci, &chk);
+		print("ab: UFS BootLU %d -> %d (readback %d)\n", (uint64_t)cur, (uint64_t)want_lu, (uint64_t)chk);
+		return chk == want_lu;
+	}
+	print("ab: failed to set UFS BootLU=%d\n", (uint64_t)want_lu);
+	return 0;
+}
+
 /*
  * Make Android's slot active again: exchange Type GUIDs and A/B bytes for active/inactive boot-chain
  * pairs on sde (never flipping partitions that already hold a non-inactive GUID on the target slot),
@@ -4772,6 +4817,7 @@ ab_switch_back(void)
 	}
 	print("ab: swapped %d A/B pairs (Type GUID + attr): boot_a %x, boot_b %x\n", (uint64_t)swapped, (uint64_t)new_ba, (uint64_t)new_bb);
 	ab_sync_vbmeta_system(target_is_a);
+	ab_set_boot_lu(target_is_a ? 1 : 2);
 	return 1;
 }
 
