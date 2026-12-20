@@ -4821,6 +4821,65 @@ ab_switch_back(void)
 	return 1;
 }
 
+/*
+ * One-shot auto-boot flag at offset 0x100000 (1 MiB) of the 4 MiB "misc" partition
+ * (well past Android's BCB at 0x0..0x8000). Immediately cleared on read so any crash
+ * or force-reboot safely returns to the normal 10s Android-default OpenCore menu.
+ */
+static int
+ab_consume_auto_boot(void)
+{
+	static const efi_guid part_guid = EFI_PARTITION_INFO_GUID;
+	static const efi_guid blk_guid = EFI_BLOCK_IO_GUID;
+	static const char16 want[] = { 'm', 'i', 's', 'c', 0 };
+	static uint8_t buf[4096] __attribute__((aligned(4096)));
+	efi_handle *handles;
+	uint64_t count;
+
+	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &part_guid, NULL, &count, &handles))) {
+		return 0;
+	}
+	for (uint64_t i = 0; i < count; i++) {
+		efi_partition_info *info;
+		efi_block_io *bio;
+		int match = 1;
+
+		if (EFI_ERROR(BS->handle_protocol(handles[i], &part_guid, (void **)&info)) || info->type != 2) {
+			continue;
+		}
+		for (unsigned k = 0; k < sizeof(want) / sizeof(want[0]); k++) {
+			if (info->name[k] != want[k]) {
+				match = 0;
+				break;
+			}
+		}
+		if (!match || EFI_ERROR(BS->handle_protocol(handles[i], &blk_guid, (void **)&bio)) || bio == NULL) {
+			continue;
+		}
+		uint64_t bs = bio->media->block_size;
+		if (bs < 512 || bs > sizeof(buf) || (0x100000ULL % bs) != 0) {
+			break;
+		}
+		uint64_t lba = 0x100000ULL / bs;
+		if (EFI_ERROR(bio->read_blocks(bio, bio->media->media_id, lba, bs, buf))) {
+			break;
+		}
+		if (memcmp(buf, "HAKIOS_AUTO_ONCE", 16) == 0) {
+			memset(buf, 0, bs);
+			bio->write_blocks(bio, bio->media->media_id, lba, bs, buf);
+			if (bio->flush_blocks) {
+				bio->flush_blocks(bio);
+			}
+			print("ab: consumed one-shot HAKIOS_AUTO_ONCE flag from misc\n");
+			BS->free_pool(handles);
+			return 1;
+		}
+		break;
+	}
+	BS->free_pool(handles);
+	return 0;
+}
+
 #include "boot_menu.h"
 #endif
 
@@ -5498,7 +5557,7 @@ efi_main(efi_handle image, efi_system_table *st)
 	/* One-shot mode: run the kernel that came with the image, then reset. */
 	if (have_payload) {
 #ifdef LOADER_THYME
-		int choice = boot_menu_run(BOOT_MENU_ANDROID, 10);
+		int choice = ab_consume_auto_boot() ? BOOT_MENU_HAKIOS : boot_menu_run(BOOT_MENU_ANDROID, 10);
 		print("boot_menu: one-shot selected=%d\n", (uint64_t)choice);
 		if (choice == BOOT_MENU_HAKIOS) {
 			boot_menu_splash("Booting HakiOS 16.5...", "Mounting darwin UFS + HFSX /private/var");
