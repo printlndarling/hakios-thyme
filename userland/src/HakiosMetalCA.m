@@ -1196,10 +1196,16 @@ HM_REFUSES_OUT_LOUD
 
 @interface HakiosMetalSamplerState : _MTLSamplerState {
 	hakios_metal_sampler *_hakiosSampler;
+	hakios_metal_device *_hakiosGpu;
+	struct hakios_metal_sampler_desc _hakiosDesc;
+	MTLSamplerDescriptor *_hakiosDescriptor;
+	HakiosMetalDevice *_hakiosDevice;
 	uint64_t _hakiosUniqueIdentifier;   /* -[_MTLSamplerState uniqueIdentifier] is a nil-stub, and gpuResourceID is built on it */
 }
 - (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device sampler:(hakios_metal_sampler *)sampler
 			  descriptor:(MTLSamplerDescriptor *)descriptor;
+- (void)hakiosSetGpu:(hakios_metal_device *)gpu desc:(const struct hakios_metal_sampler_desc *)desc;
+- (instancetype)hakiosSamplerWithLodMin:(float)lo max:(float)hi;
 - (hakios_metal_sampler *)hakiosSampler;
 @end
 
@@ -4930,7 +4936,9 @@ hm_refuse_sampler(NSString *why)
 							    desc.t_address, desc.r_address, desc.border_color, desc.compare_function,
 							    desc.max_anisotropy, hakios_metal_error()]);
 	}
-	return [[HakiosMetalSamplerState alloc] initWithHakiosDevice:self sampler:sampler descriptor:descriptor];
+	HakiosMetalSamplerState *state = [[HakiosMetalSamplerState alloc] initWithHakiosDevice:self sampler:sampler descriptor:descriptor];
+	[state hakiosSetGpu:_gpu desc:&desc];
+	return state;
 }
 
 /* Both halves of a depth/stencil state are served (hakios-metal's DepthState and StencilState): the faces are read into
@@ -5847,8 +5855,34 @@ HM_REFUSES_OUT_LOUD
 		return nil;
 	}
 	_hakiosSampler = sampler;
+	_hakiosDevice = [device retain];
+	_hakiosDescriptor = [descriptor copy];
 	_hakiosUniqueIdentifier = hm_next_resource_id();
 	return self;
+}
+
+- (void)hakiosSetGpu:(hakios_metal_device *)gpu desc:(const struct hakios_metal_sampler_desc *)desc
+{
+	_hakiosGpu = gpu;
+	if (desc != NULL) _hakiosDesc = *desc;
+}
+
+- (instancetype)hakiosSamplerWithLodMin:(float)lo max:(float)hi
+{
+	float effLo = lo > _hakiosDesc.lod_min_clamp ? lo : _hakiosDesc.lod_min_clamp;
+	float effHi = hi < _hakiosDesc.lod_max_clamp ? hi : _hakiosDesc.lod_max_clamp;
+	if (_hakiosGpu == NULL || _hakiosDescriptor == nil || _hakiosDevice == nil ||
+	    (effLo == _hakiosDesc.lod_min_clamp && effHi == _hakiosDesc.lod_max_clamp)) {
+		return self;
+	}
+	struct hakios_metal_sampler_desc d = _hakiosDesc;
+	d.lod_min_clamp = effLo;
+	d.lod_max_clamp = effHi;
+	hakios_metal_sampler *s = hakios_metal_sampler_new(_hakiosGpu, &d);
+	if (s == NULL) return self;
+	HakiosMetalSamplerState *copy = [[HakiosMetalSamplerState alloc] initWithHakiosDevice:_hakiosDevice sampler:s descriptor:_hakiosDescriptor];
+	[copy hakiosSetGpu:_hakiosGpu desc:&d];
+	return [copy autorelease];
 }
 
 - (void)dealloc
@@ -5856,6 +5890,8 @@ HM_REFUSES_OUT_LOUD
 	if (_hakiosSampler != NULL) {
 		hakios_metal_sampler_free(_hakiosSampler);   /* a dispatch copied its four words; nothing in flight points at it */
 	}
+	[_hakiosDescriptor release];
+	[_hakiosDevice release];
 	[super dealloc];
 }
 
@@ -8207,10 +8243,8 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
  * one-level texture has). Anything narrower is said once, not silently dropped. */
 - (void)setSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
-	if (!(lodMinClamp == 0.0f && lodMaxClamp >= 1000.0f)) {
-		HM_ONCE("a sampler was bound with LOD clamps %g..%g at index %lu; this plug-in binds the sampler as it was made and "
-			"does NOT apply per-binding clamps yet (the textures here have one level, which the clamps could only hide)\n",
-			(double)lodMinClamp, (double)lodMaxClamp, (unsigned long)index);
+	if ([sampler isKindOfClass:[HakiosMetalSamplerState class]]) {
+		sampler = [(HakiosMetalSamplerState *)sampler hakiosSamplerWithLodMin:lodMinClamp max:lodMaxClamp];
 	}
 	[self setSamplerState:sampler atIndex:index];
 }
@@ -8887,13 +8921,17 @@ hm_spec_off(void)
 
 - (void)setVertexSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
-	(void)lodMinClamp; (void)lodMaxClamp;
+	if ([sampler isKindOfClass:[HakiosMetalSamplerState class]]) {
+		sampler = [(HakiosMetalSamplerState *)sampler hakiosSamplerWithLodMin:lodMinClamp max:lodMaxClamp];
+	}
 	[self setVertexSamplerState:sampler atIndex:index];
 }
 
 - (void)setFragmentSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
-	(void)lodMinClamp; (void)lodMaxClamp;
+	if ([sampler isKindOfClass:[HakiosMetalSamplerState class]]) {
+		sampler = [(HakiosMetalSamplerState *)sampler hakiosSamplerWithLodMin:lodMinClamp max:lodMaxClamp];
+	}
 	[self setFragmentSamplerState:sampler atIndex:index];
 }
 
@@ -8972,16 +9010,15 @@ hm_spec_off(void)
 		hm_print("refused: triangle fill mode %lu (1 lines); VPC/PC_POLYGON_MODE are fixed at triangles in step one; the next draw is failed\n",
 			 (unsigned long)fillMode);
 		snprintf(_refused, sizeof(_refused), "triangle fill mode %lu is not served", (unsigned long)fillMode);
+	} else {
+		_refused[0] = '\0';
 	}
 }
 
-/* Clip is Metal's default and what GRAS_CL_CNTL has (near and far clip enabled); clamping is a bit nothing sets yet */
+/* Clip is Metal's default (near and far clip enabled); Clamp disables near/far clipping and enables Z_CLAMP_ENABLE */
 - (void)setDepthClipMode:(MTLDepthClipMode)mode
 {
-	if (mode != MTLDepthClipModeClip) {
-		HM_ONCE("depth clip mode %lu (clamp) was set; step one clips, and without a depth attachment the difference is not visible\n",
-			(unsigned long)mode);
-	}
+	_pass.depth_clamp = (mode == MTLDepthClipModeClamp) ? 1 : 0;
 }
 
 /* The depth test each later draw runs (nil: Metal's default, no test). A foreign object fails the next draw by name;
