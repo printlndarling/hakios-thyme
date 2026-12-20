@@ -1034,6 +1034,8 @@ fi
 if [ -n "$flashboot_available" ]; then
 	rm -rf flashboot flashboot.os
 	mkdir -p flashboot/sbin flashboot/redwood flashboot/dev flashboot/flash flashboot/Cryptexes/OS flashboot/Cryptexes/App
+	BB_HASH=726564776F6F64$(printf '%082d' 0)
+	mkdir -p "flashboot/$BB_HASH/usr/local/standalone/firmware/Baseband"
 	cp obj/stage0 flashboot/sbin/launchd
 	# the OS cryptex, and the shared cache in it, only where this image will carry it:
 	# with CRYPTEXES=flash the cryptexes are read from the phone's flash and this tree is
@@ -1064,14 +1066,20 @@ if [ -n "$flashboot_available" ]; then
 	# /private/preboot/jb once the Darwin volume is the root -- the volume where a rootless jailbreak keeps its
 	# Procursus on an iPhone as well; init grafts it onto /var/jb (src/init.c, mount_writable)
 	if [ -d ../jb/root/var/jb ]; then
-		cp -a ../jb/root/var/jb flashboot/jb
+		if [ -z "${NO_JB:-}" ]; then
+			cp -a ../jb/root/var/jb flashboot/jb
+		fi
 		mkdir -p flashboot/jb-rw        # where init mounts the prefix's writable copy (src/init.c)
 		# and what Sileo runs from /bin, for init to put over the Darwin volume's /bin (see the system image below)
 		mkdir -p flashboot/jb-bin
 		for c in $SILEO_BIN; do
 			ln -s /var/jb/usr/bin/$c flashboot/jb-bin/$c
 		done
-		echo "  the package manager's prefix: $(du -sh flashboot/jb | cut -f1) as /jb of the boot volume"
+		if [ -z "${NO_JB:-}" ]; then
+			echo "  the package manager's prefix: $(du -sh flashboot/jb | cut -f1) as /jb of the boot volume"
+		else
+			echo "  NO_JB=1: keeping jb-rw and jb-bin mount points only"
+		fi
 	fi
 	# apfs_lib decodes compressed firmware from Boot for the early kernel
 	# readers. Keep the on-disk representation compressed in the payload.
@@ -1205,7 +1213,7 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	# the package manager's prefix, when tools/mk-jb.sh has fetched one: the Procursus bootstrap with
 	# Sileo in it, as /jb. It cannot live at /var/jb in the image -- /private/var is a memory
 	# filesystem made afresh at every boot -- so init copies it there (src/init.c, copy_tree).
-	if [ -d ../jb/root/var/jb ]; then
+	if [ -z "${NO_JB:-}" ] && [ -d ../jb/root/var/jb ]; then
 		rm -rf sysroot/jb
 		cp -a ../jb/root/var/jb sysroot/jb
 		# the applications of the prefix are system applications here: LaunchServices builds its

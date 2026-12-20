@@ -4421,6 +4421,10 @@ starts_with(const char *s, const char *prefix)
 	return 1;
 }
 
+#ifdef LOADER_THYME
+#include "boot_menu.h"
+#endif
+
 /*
  * One command from the host. While a kernel runs on another core (running_live) only what does
  * not disturb it: questions, the screen, the log so far, and "oem stop".
@@ -4434,7 +4438,8 @@ fb_command(char *cmd)
 	{
 		if (busy && (starts_with(cmd, "oem ramdisk") || starts_with(cmd, "download:") || starts_with(cmd, "oem run") ||
 		    starts_with(cmd, "oem selftest") || starts_with(cmd, "oem hang") || starts_with(cmd, "oem recording") ||
-		    starts_with(cmd, "oem sound") || starts_with(cmd, "oem clearscreen") || starts_with(cmd, "oem memmap"))) {
+		    starts_with(cmd, "oem sound") || starts_with(cmd, "oem clearscreen") || starts_with(cmd, "oem memmap") ||
+		    starts_with(cmd, "oem menu"))) {
 			fb_reply("FAIL", "a kernel is running (oem stop ends it)");
 		} else if (starts_with(cmd, "oem stop")) {
 			/* the kernel looks at this once a second and comes back as it does when its time is up */
@@ -4675,6 +4680,34 @@ fb_command(char *cmd)
 				compose_logs(NULL, 0);
 			}
 			fb_reply("OKAY", "");
+#ifdef LOADER_THYME
+		} else if (starts_with(cmd, "oem menu-preview")) {
+			boot_menu_render(BOOT_MENU_ANDROID, 10, 10, 0, 0, 0);
+			fb_reply("OKAY", "");
+		} else if (starts_with(cmd, "oem menu")) {
+			const char *arg = cmd + 8;
+			while (*arg == ' ') {
+				arg++;
+			}
+			int secs = (*arg >= '0' && *arg <= '9') ? (int)parse_number(arg, 10) : 5;
+			fb_reply("OKAY", "");
+			int choice = boot_menu_run(BOOT_MENU_ANDROID, secs);
+			print("boot_menu: selected=%d\n", (uint64_t)choice);
+			if (choice == BOOT_MENU_HAKIOS) {
+				boot_menu_splash("Booting HakiOS 16.5...", "Mounting darwin UFS + HFSX /private/var");
+				screen_quiet = 1;
+				set_result("running", 0, 0);
+				log_len = 0;
+				print("== XNULOADER run (menu) ==\n");
+				if (!run_kernel(0, 0, 0, 1)) {
+					screen_quiet = 0;
+					set_result("not-started", 0, 0);
+					compose_logs(NULL, 0);
+				}
+			} else if (choice == BOOT_MENU_ANDROID || choice == BOOT_MENU_REBOOT) {
+				reboot();
+			}
+#endif
 		} else if (starts_with(cmd, "reboot") || starts_with(cmd, "oem reboot")) {
 			fb_reply("OKAY", "");
 			BS->stall(200000);
@@ -5062,7 +5095,20 @@ efi_main(efi_handle image, efi_system_table *st)
 
 	/* One-shot mode: run the kernel that came with the image, then reset. */
 	if (have_payload) {
+#ifdef LOADER_THYME
+		int choice = boot_menu_run(BOOT_MENU_ANDROID, 10);
+		print("boot_menu: one-shot selected=%d\n", (uint64_t)choice);
+		if (choice == BOOT_MENU_HAKIOS) {
+			boot_menu_splash("Booting HakiOS 16.5...", "Mounting darwin UFS + HFSX /private/var");
+			screen_quiet = 1;
+			run_kernel(0, 0, 0, 0);
+		} else if (choice == BOOT_MENU_USB && usb_start()) {
+			flush_log();
+			usb_command_loop();
+		}
+#else
 		run_kernel(0, 0, 0, 0);
+#endif
 	}
 	reboot();
 	return 0;

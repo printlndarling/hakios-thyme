@@ -52,7 +52,10 @@ prepare_privsep(void)
 	if (run_pw(check, true)) {
 		return true;
 	}
-	if (statfs("/var/jb/etc", &fs) != 0 || strcmp(fs.f_fstypename, "ramfs") != 0) {
+	if (statfs("/var/jb/etc", &fs) != 0 ||
+	    (strcmp(fs.f_fstypename, "ramfs") != 0 &&
+	     strcmp(fs.f_fstypename, "hfs") != 0 &&
+	     strcmp(fs.f_fstypename, "bindfs") != 0)) {
 		return false;
 	}
 	return run_pw(rename, false) && run_pw(check, true);

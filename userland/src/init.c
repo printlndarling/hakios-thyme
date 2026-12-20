@@ -203,6 +203,13 @@ flash_root(const char *dev)
 		/* the audio DSP's firmware and the speakers' configuration, from the RAM image as in a RAM boot */
 		check(synthetic_dir("/flash/fw") && bind_dir("/fw", "/flash/fw"), "the firmware on /fw (adsp=1, sound=N)");
 	}
+	if (stat(in_image("/lib/HakiosMetal.bundle"), &fw_st) == 0) {
+		synthetic_dir("/flash/System/Library/Extensions/HakiosMetal.bundle");
+		bind_dir(in_image("/lib/HakiosMetal.bundle"), "/flash/System/Library/Extensions/HakiosMetal.bundle");
+	}
+	if (stat("/flash/usr/local", &fw_st) != 0) {
+		synthetic_dir("/flash/usr/local");
+	}
 	if (stat("/jb-bin", &fw_st) == 0) {
 		/*
 		 * The package manager's prefix is in the boot volume (/jb), and Sileo runs mv, cp, rm, mkdir
@@ -1085,6 +1092,23 @@ mount_writable(void)
 		seed_carried_metallibs();
 	}
 
+	if (ok && stat("/private/var/hakios/fw/modem", &st) == 0 && stat("/fw", &st) == 0) {
+		check(bind_dir("/private/var/hakios/fw", "/fw"), "persistent /var/hakios/fw on /fw");
+	}
+	if (ok && stat("/private/var/hakios/usr_local/sapd", &st) == 0 && stat("/usr/local", &st) == 0) {
+		check(bind_dir("/private/var/hakios/usr_local", "/usr/local"), "persistent /var/hakios/usr_local on /usr/local");
+	}
+	{
+		static const char bb_mount[] =
+		    "/private/preboot/726564776F6F640000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+		    "/usr/local/standalone/firmware/Baseband";
+		if (ok && stat("/private/var/hakios/usr_local/standalone/firmware/Baseband/Mav17", &st) == 0 &&
+		    stat(bb_mount, &st) == 0) {
+			check(bind_dir("/private/var/hakios/usr_local/standalone/firmware/Baseband", bb_mount),
+			    "persistent Mav17 baseband firmware on /private/preboot");
+		}
+	}
+
 	/*
 	 * and the package manager's prefix, when the image was built with one (tools/mk-jb.sh): /jb of
 	 * the system image in RAM, or, with the Darwin volume on the flash as the root, /private/preboot/jb
@@ -1196,6 +1220,40 @@ mount_writable(void)
 		printf("  /var/jb from %s, in %s: %d directories, %d files and links%s\n", jb, to, dirs, entries,
 		    users ? ", users resolvable" : "");
 		check(grafted, "graft the package manager's prefix onto the data volume");
+	} else if (ok && stat("/private/var/hakios/jb/usr/bin", &st) == 0) {
+		int linked;
+		if (lstat("/private/var/jb", &st) == 0) {
+			if ((st.st_mode & S_IFMT) == S_IFDIR) {
+				empty_tree("/private/var/jb", 0);
+				rmdir("/private/var/jb");
+			} else {
+				unlink("/private/var/jb");
+			}
+		}
+		linked = symlink("/private/var/hakios/jb", "/private/var/jb") == 0;
+		if (!linked) {
+			printf("  symlink /private/var/jb -> /private/var/hakios/jb: %s\n", strerror(errno));
+		}
+		if (stat("/private/var/hakios/jb/Applications", &st) == 0 &&
+		    stat("/private/preboot/jb-rw", &st) == 0) {
+			bind_dir("/private/var/hakios/jb/Applications", "/private/preboot/jb-rw");
+		}
+		if (linked && stat("/private/var/jb/etc/pwd.db", &st) != 0 &&
+		    stat("/private/var/jb/usr/sbin/pwd_mkdb", &st) == 0) {
+			char *argv[] = { "/var/jb/usr/sbin/pwd_mkdb", "-p", "/var/jb/etc/master.passwd", NULL };
+			char *envp[] = { "PATH=/var/jb/usr/sbin:/var/jb/usr/bin:/usr/bin:/bin", NULL };
+			int status = 0;
+			pid_t pid = fork();
+
+			if (pid == 0) {
+				execve(argv[0], argv, envp);
+				_exit(127);
+			}
+			if (pid > 0) {
+				wait4(pid, &status, 0, NULL);
+			}
+		}
+		check(linked, "link persistent /private/var/hakios/jb onto /private/var/jb");
 	}
 }
 

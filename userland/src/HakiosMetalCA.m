@@ -2155,6 +2155,7 @@ hm_boot_arg_set(const char *what)
 			application = application &&
 			    (strncmp(at, "/var/containers/Bundle/Application/", 35) == 0 ||
 			     strncmp(at, "/var/jb/Applications/", 21) == 0 ||
+			     strncmp(at, "/var/hakios/jb/Applications/", 28) == 0 ||
 			     strcmp(at, "/Applications/Weather.app/Weather") == 0);
 			if (!application && !window_server) {
 				HM_ONCE("%s (%s) is outside the Metal app scope\n",
