@@ -22,7 +22,7 @@
 - **零风险 RAM 启动，原机数据无损**：无需重分区或擦除 Android，支持 Windows / Linux / macOS 跨平台一键 USB 启动，并可选电脑端 `/private/var` 状态归档与恢复。
 - **开箱即用的越狱与中文生态**：开机默认简体中文界面与苹方字体，预置 **Sileo（11 个国内源）**、**TrollStore 巨魔商店（预装 `ldid`）** 与 **TrollApps（6 个国内源）**。
 - **完善的真机调试链路**：支持固定密钥 LAN SSH、Windows WinUSB 与 Linux 原生 `libusb-1.0` usbmux 传输、`hdb --usb`、Lockdown TLS、AFC 文件传输及实时全分辨率截图。
-- **持续演进的蜂窝与双系统方案**：SDX55M 基带支持 LTE 附着、VoLTE IMS/RTP 及原生双卡 (DSDS) / 5G NR 适配推进中；UFS 持久化双系统安装已在 QEMU 完成端到端验证。
+- **持续演进的蜂窝与免线双系统**：SDX55M 基带支持 LTE 附着、VoLTE IMS/RTP 及原生双卡 (DSDS) / 5G NR 适配推进中；真机已通过 UFS `darwin` 分区持久化、10 秒 OpenCore 引导菜单与 `boot_b` 免线双启动（自动切回 Android `_a`）。
 
 ---
 
@@ -41,7 +41,7 @@
   自构建 XNU 内核 (xnu-8796.121.2 + devices/thyme 硬件驱动)
      │
      ├──► RAM Edition（默认）     : USB 加载镜像至内存，零 UFS 写入，重启即回 Android
-     └──► Installed Edition（规划）: 独立 darwin 分区持久化，免电脑与 Android 双系统共存
+     └──► Installed Edition（已通）: 独立 darwin 分区持久化 + boot_b 免线双启动（OpenCore 菜单自动回 Android）
      │
      ▼
   init ──► launchd ──► backboardd ──► SpringBoard (iOS 16.5 用户态 + Sileo / TrollStore)
@@ -62,7 +62,7 @@
 | **GPU（OpenGL）与调频** | Adreno 650 经 Mesa/Freedreno 硬件渲染 + GMU HFI 运行时调频（305–587 MHz） |
 | **触控与实体按键** | FTS521 多点触控、系统手势、电源键与音量键正常 |
 | **音频与触感** | 双 CS35L41 立体声扬声器、蓝牙 A2DP 播放、AW8697 震动、单声道 ADC1 低噪录音（静室实测 `-47.9 dBFS`），以及 `Baseband Voice` / `Built-In Receiver` 通话听筒与双扬声器免提实时切换 |
-| **相机与闪光灯** | 前后摄出图与切换、PM8150L 闪光灯、后摄 AE 曝光修复、AK7377 自动对焦扫峰（零丢帧）及 `MD_ZOOM` 预览锐度优化 |
+| **相机与闪光灯** | 前后摄出图与切换、PM8150L 闪光灯、后摄 AE 曝光修复、AK7377 自动对焦扫峰（零丢帧）、`MD_ZOOM` 预览锐度优化及 `mediaserverd` `BWMultiFilterThumbnailNode` 崩溃修复（`metal_apps=2` 下零闪退） |
 | **Wi-Fi（QCA6390）** | 2.4/5 GHz WPA2、DHCP/TLS、国家码（`CN`）、65 s 锁屏唤醒、AP 踢下线与断电自动重连 |
 | **传感器（SLPI）** | `fastrpc_early` 快速注册（含 FastRPC 窗口失配单次自动自愈重试）与 `SNS_SERVICE` 启动延迟后自动重查防静默，稳定启用 `200 Hz` LSM6DSO 加速度计/陀螺仪（`5 ms` HID）+ 连续磁力计 AP 融合（原生指南针/水平仪 1:1 跟手）、前后光感、气压计与方向传感器 |
 | **CDSP / 红外 / RTC / WDT** | `CDSP` TZ 启动与 FastRPC 会话、`/dev/hakios-ir`（38 kHz NEC）、SPMI RTC 校时、TRNG、APSS 看门狗与 CPU0 PSCI 回退 |
@@ -77,11 +77,11 @@
 | **蜂窝网络与双卡** | SDX55M（原生 `AppleBaseband`/`CommCenter`）支持双卡 LTE 附着（`460-02` / `460-15`），中国移动（`1008611`）与中国广电（`10099`）VoLTE IMS/RTP 实机拨通（含 `volte_rtp` 抖动缓冲/AMR PLC 优化与通话听筒/免提切换）；单射频 DSDS 副卡空口中断与来电振铃完善中 |
 | **蓝牙（QCA6390）** | 3 Mbaud H4、扫描、蓝牙耳机配对与 A2DP 播放已实机通过；HFP/SCO 通话、AVRCP 与 HID 键鼠待测 |
 | **GPS 与定位** | Wi-Fi 辅助定位与地图刷新已确认；室外纯卫星 3D 定位验收中 |
-| **Metal 图形栈** | `hakios-metal` 可编译，已纳入 `/var/jb/Applications` 作用域并验证百度地图道路与标注渲染（[说明](devices/thyme/docs/ram-boot.md#app-only-metal)）；系统级 `MTLDevice` 稳定性完善中 |
+| **Metal 图形栈** | `hakios-metal` 可编译，已纳入 `/var/jb/Applications` 与持久化 `/var/hakios/jb/Applications` 作用域并验证百度地图道路与标注渲染（[说明](devices/thyme/docs/ram-boot.md#app-only-metal)）；系统级 `MTLDevice` 稳定性完善中 |
 | **Apple 服务与原生天气** | 集成设备端 `sapd`（`STOREFRONT=1`，国区简体中文 `143465-19,29`）并保留 `WeatherUI` Mica 贴图及 `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib`（`Weather` 纳入 Metal 作用域），实机验证 App Store 中文目录加载及原生天气（城市/逐小时/AQI/动态背景/全页滑动）零闪退运行；FairPlay 加密应用下载与 Apple ID/iCloud 仍不支持 |
 | **中文界面与日常交互** | 开机默认简体中文，保留 `PingFangSC` 全部 6 种字重（修复 FaceTime 等 `Light`/`Thin`/`Ultralight` 细字重方框问题）及 `System/Library/LinguisticData`（`RequiredAssets_zh-Hans.bundle` + `RequiredAssets_zh.bundle`），实机已验证简体中文拼音输入与候选词正常；控制中心联动及通知闹钟逐项验收中 |
 | **NFC 与视频 VPU** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与 VPU 硬件解码待通 |
-| **双模式存储与安装** | **RAM Edition** 已通过真机验证（含归档恢复）；**Installed Edition** 已在 QEMU 完成 UFS 启动、HFSX 日志重放与 F2FS 缩容/回滚验证，真机安装受 [安全安装规范](docs/install-safe.md) 门禁保护 |
+| **双模式存储与安装** | **RAM Edition** 已通过真机验证（含归档恢复）；**Installed Edition** 已通过真机验证（`darwin` UFS APFS `/` + HFSX `24 GiB` `/private/var`、持久化 `/var/jb -> /private/var/hakios/jb`、`boot-hakios.sh` + `boot_b` 免线双启动及 10 秒 OpenCore 菜单 `ab_switch_back()`/`bBootLunEn` 自动回 Android `_a`） |
 
 ---
 
@@ -92,7 +92,7 @@
 | 模式 | 运行方式 | 原 Android 数据 | 适用场景 | 当前状态 |
 |---|---|---|---|---|
 | **RAM 临时启动版**（RAM Edition） | 电脑 USB Fastboot 加载至内存，重启即回 Android | **完全零修改**，支持可选 `/private/var` 归档恢复（`var_store=1`） | 日常体验、开发调试、自动化测试 | ✅ 真机已通 |
-| **UFS 持久化安装版**（Installed Edition） | 安装至独立 `darwin` 分区，免电脑独立双系统启动 | 与 Android 隔离共存，含备份/卸载/回滚机制（[规范](docs/install-safe.md)） | 独立日常使用、完整数据持久化 | 🟡 QEMU 已通，真机待测 |
+| **UFS 持久化安装版**（Installed Edition） | 安装至独立 `darwin` 分区，免电脑独立双系统启动 | 与 Android 隔离共存，含备份/卸载/回滚机制（[规范](docs/install-safe.md)） | 独立日常使用、完整数据持久化 | ✅ 真机实测通过（UFS 持久化 + boot_b 免线双启动 + OpenCore 菜单自动回 Android） |
 
 ---
 

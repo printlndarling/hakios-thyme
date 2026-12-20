@@ -22,7 +22,7 @@ Boots directly from RAM over USB by default without modifying Android partitions
 - **Zero-Risk RAM Boot**: Runs in memory without touching phone storage or Android data, with one-command USB launchers for Windows, Linux, and macOS plus optional `/private/var` archive save/restore.
 - **Out-of-the-Box Rootless Ecosystem**: Boots directly into Simplified Chinese with PingFang fonts, **Sileo (11 CN/rootless repos)**, **TrollStore (`ldid` ready)**, and **TrollApps (6 CN sources)**.
 - **Native Real-Device Debugging**: Verified LAN SSH, Windows WinUSB and native Linux `libusb-1.0` usbmux transport, `hdb --usb`, Lockdown TLS, AFC transfers, and live full-res screenshots.
-- **Active Cellular & Dual-Boot Evolution**: SDX55M baseband supports LTE attach, VoLTE IMS/RTP, and native Dual-SIM (DSDS) / 5G NR bring-up; persistent UFS dual-boot is verified end-to-end in QEMU.
+- **Active Cellular & Cable-Free Dual-Boot**: SDX55M baseband supports LTE attach, VoLTE IMS/RTP, and native Dual-SIM (DSDS) / 5G NR bring-up; real-device UFS persistence (`darwin`), 10s OpenCore Boot Menu, and Stage 5 `boot_b` cable-free dual-boot with automatic return to Android `_a` are verified.
 
 ---
 
@@ -41,7 +41,7 @@ Boots directly from RAM over USB by default without modifying Android partitions
   Self-Built XNU Kernel (xnu-8796.121.2 + devices/thyme Drivers)
      │
      ├──► RAM Edition (Default)       : USB RAM boot, zero UFS writes, clean reboot to Android
-     └──► Installed Edition (Planned) : Isolated `darwin` partition, standalone dual-boot with Android
+     └──► Installed Edition (Verified)  : Isolated `darwin` partition + `boot_b` cable-free dual-boot (OpenCore menu auto-returns to Android)
      │
      ▼
   init ──► launchd ──► backboardd ──► SpringBoard (iOS 16.5 Userland + Sileo / TrollStore)
@@ -62,7 +62,7 @@ Boots directly from RAM over USB by default without modifying Android partitions
 | **GPU (OpenGL) & DVFS** | Adreno 650 Mesa/Freedreno HW rendering + GMU HFI runtime DVFS (305–587 MHz) |
 | **Touch & Buttons** | FTS521 multi-touch, system gestures, power & volume keys |
 | **Audio & Haptics** | Dual CS35L41 speakers, Bluetooth A2DP playback, AW8697 haptics, mono ADC1 mic recording (`-47.9 dBFS` quiet room), and live VoLTE `Baseband Voice` / `Built-In Receiver` earpiece-vs-speakerphone switching |
-| **Camera & Torch** | Rear S5KHMX & front S5K3T2 switching, PM8150L torch, rear AE deadlock fix, AK7377 AF sweep (zero dropped frames), and atomic `MD_ZOOM` sharpness boost |
+| **Camera & Torch** | Rear S5KHMX & front S5K3T2 switching, PM8150L torch, rear AE deadlock fix, AK7377 AF sweep (zero dropped frames), atomic `MD_ZOOM` sharpness boost, and `mediaserverd` `BWMultiFilterThumbnailNode` crash fix (0 crashes under `metal_apps=2`) |
 | **Wi-Fi (QCA6390)** | 2.4/5 GHz WPA2, DHCP/TLS, locale (`CN`), 65 s lock/wake, AP deauth & power auto-rejoin |
 | **Sensors (SLPI)** | Tightened `fastrpc_early` (with one-shot auto-retry on missed FastRPC registry window) & post-delay `SNS_SERVICE` lookup retry bring up `200 Hz` LSM6DSO accel/gyro (`5 ms` HID) + continuous mag AP fusion (1:1 Compass & Level), front/rear ALS, `BMP285` baro & orientation |
 | **CDSP / IR / RTC / WDT** | `CDSP` TZ boot & FastRPC session, `/dev/hakios-ir` (38 kHz NEC), SPMI RTC sync, TRNG, APSS WDT & CPU0 PSCI fallback |
@@ -77,11 +77,11 @@ Boots directly from RAM over USB by default without modifying Android partitions
 | **Cellular & Dual-SIM** | SDX55M (`AppleBaseband`/`CommCenter`) dual-SIM LTE attach (`460-02` / `460-15`) and VoLTE IMS/RTP outgoing calls verified on China Mobile (`1008611`) and China Broadnet (`10099`, `volte_rtp` jitter buffer/PLC & earpiece/speakerphone toggle); single-RF DSDS secondary-SIM RF gaps and incoming ring acceptance in progress |
 | **Bluetooth (QCA6390)** | 3 Mbaud H4, scan, headphone pairing & A2DP playback verified; HFP/SCO calls, AVRCP & HID pending |
 | **GPS / Location** | Wi-Fi-assisted positioning & map refresh verified; open-sky 3D satellite fix pending |
-| **Metal** | `hakios-metal` builds with `/var/jb/Applications` scope and Baidu Maps roads/labels verified ([guide](devices/thyme/docs/ram-boot.md#app-only-metal)); system `MTLDevice` stability pending |
+| **Metal** | `hakios-metal` builds with `/var/jb/Applications` and persistent `/var/hakios/jb/Applications` scope and Baidu Maps roads/labels verified ([guide](devices/thyme/docs/ram-boot.md#app-only-metal)); system `MTLDevice` stability pending |
 | **Apple Services & Weather** | On-device `sapd` (`STOREFRONT=1`, CN Simplified Chinese `143465-19,29`), retained `WeatherUI` Mica `.heic` assets, and `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib` shaders (with `Weather` in Metal scope) verified for Chinese App Store catalog loading and crash-free full-scroll stock Weather; FairPlay-encrypted downloads and Apple ID/iCloud remain unsupported |
 | **Localization & UI** | Simplified Chinese UI, all 6 `PingFangSC` weights (fixing thin-weight tofu boxes in FaceTime & UI controls), and `System/Library/LinguisticData` (`RequiredAssets_zh-Hans.bundle` + `RequiredAssets_zh.bundle`) retained by default with Simplified Chinese Pinyin candidate input verified on device; keyboard switching edge cases, Control Center sync & notifications/alarms acceptance in progress |
 | **NFC & VPU** | `/dev/hakios-nfc` NCI 2.0 polling & Venus clock/power prep verified; physical tags & HFI decode pending |
-| **Storage & Dual-Boot** | **RAM Edition** verified on device (with archive restore); **Installed Edition** verified in QEMU (UFS boot, HFSX journal replay, F2FS resize/rollback), physical install gated by [`docs/install-safe.md`](docs/install-safe.md) |
+| **Storage & Dual-Boot** | **RAM Edition** verified on device (with archive restore); **Installed Edition** verified on device (`darwin` UFS APFS `/` + HFSX `24 GiB` `/private/var`, persistent `/var/jb -> /private/var/hakios/jb`, `boot-hakios.sh` + Stage 5 `boot_b` cable-free dual-boot, and 10s OpenCore Boot Menu auto-return to Android `_a` via `ab_switch_back()` + `bBootLunEn`) |
 
 ---
 
@@ -92,7 +92,7 @@ Both official modes share one unified codebase (kernel, drivers, frameworks, `in
 | Mode | Mechanism | Stock Android Impact | Primary Use | Status |
 |---|---|---|---|---|
 | **RAM Edition** | USB Fastboot RAM boot; reboots cleanly to Android | **Zero partition writes**; optional host-archived `/private/var` save/restore (`var_store=1`) | Daily evaluation, development, debugging, CI | ✅ Verified on device |
-| **Installed Edition** | Persistent install into isolated `darwin` UFS partition | Coexists with Android via dual-boot, backup & rollback ([plan](docs/install-safe.md)) | Standalone boot without a PC | 🟡 Verified in QEMU |
+| **Installed Edition** | Persistent install into isolated `darwin` UFS partition | Coexists with Android via dual-boot, backup & rollback ([plan](docs/install-safe.md)) | Standalone boot without a PC | ✅ Verified on device (UFS persistence + `boot_b` dual-boot + OpenCore auto-return) |
 
 ---
 
