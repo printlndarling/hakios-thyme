@@ -7316,7 +7316,11 @@ hm_completed(hakios_metal_cb *cb, void *context)
 	@autoreleasepool {
 		[self hakiosCompletedNow];
 	}
-	[self release];
+	/* Release off CommandQueue::waiter()'s thread: if this drops the last reference to the command
+	 * buffer and its queue, CommandQueue::~CommandQueue() joins the waiter thread (EDEADLK -> SIGABRT). */
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+		[self release];
+	});
 }
 
 - (void)hakiosTurnAtCommit:(id)texture
