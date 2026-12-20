@@ -4510,6 +4510,23 @@ static BOOL (*orig_setCurrentContext)(id, SEL, id);
 static BOOL
 my_setCurrentContext(id self, SEL selector, id ctx)
 {
+	static SEL sel_current;
+	if (!sel_current) {
+		sel_current = sel_registerName("currentContext");
+	}
+	id prev = ((id (*)(id, SEL))objc_msgSend)(self, sel_current);
+
+	if (ctx != nil && ctx == prev) {
+		struct eagl *e = context_of(ctx);
+		if (e != NULL) {
+			if (!hakios_gl_make_current(e->gl)) {
+				return NO;
+			}
+			current = e;
+			return YES;
+		}
+	}
+
 	BOOL ok = orig_setCurrentContext ? orig_setCurrentContext(self, selector, ctx) : NO;
 
 	if (ctx == nil) {
@@ -4521,6 +4538,11 @@ my_setCurrentContext(id self, SEL selector, id ctx)
 	}
 	struct eagl *e = context_of(ctx);
 	if (e != NULL) {
+		/* Apple's orig_setCurrentContext stores ctx in TLS and later releases it on unset/switch,
+		 * but skips retaining ctx when its internal path returns NO (!ok). Balance that retain here. */
+		if (!ok && ((id (*)(id, SEL))objc_msgSend)(self, sel_current) == ctx) {
+			CFRetain((CFTypeRef)ctx);
+		}
 		if (!hakios_gl_make_current(e->gl)) {
 			return NO;
 		}
