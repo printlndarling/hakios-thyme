@@ -337,6 +337,32 @@ gnr_render(id self, SEL selector, void *sample_buffer, id input)
 	}
 }
 
+/*
+ * Live filter thumbnail strip (BWMultiFilterThumbnailNode): prepareForCurrentConfigurationToBecomeLive
+ * dereferences [_filter filterDescriptor] + 8, which is NULL when mediaserverd has no MTLDevice
+ * (metal_apps=2), crashing mediaserverd with SIGSEGV on every Camera.app launch. Bypass both
+ * prepare (calling [super prepareForCurrentConfigurationToBecomeLive]) and render so the main
+ * preview and photo capture run cleanly.
+ */
+static void
+filter_thumb_prepare(id self, SEL selector)
+{
+	struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+	static bool said;
+
+	if (!said) {
+		said = true;
+		say("hakios: mediaserverd: BWMultiFilterThumbnailNode bypassed (no Metal device for filterDescriptor)\n");
+	}
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, selector);
+}
+
+static void
+filter_thumb_render(id self, SEL selector, void *sample_buffer, id input)
+{
+	(void)self, (void)selector, (void)sample_buffer, (void)input;
+}
+
 static bool
 is_node(id node, const char *name)
 {
@@ -502,6 +528,10 @@ static struct replacement {
 	{ "FigCaptureStillImageSettings", "qualityPrioritization", 0x1a1f533dcUL,
 	  (IMP)quality_prioritization, &original_quality_prioritization, true, false },
 	{ "BWGNRNode", "renderSampleBuffer:forInput:", 0x1a1ec83b8UL, (IMP)gnr_render, NULL, true, false },
+	{ "BWMultiFilterThumbnailNode", "prepareForCurrentConfigurationToBecomeLive", 0x1a1ef7248UL,
+	  (IMP)filter_thumb_prepare, NULL, true, false },
+	{ "BWMultiFilterThumbnailNode", "renderSampleBuffer:forInput:", 0x1a203d680UL,
+	  (IMP)filter_thumb_render, NULL, true, false },
 	{ "BWNodeOutput", "emitSampleBuffer:", 0x1a1ea37e0UL, (IMP)emit_sample_buffer, &original_emit_sample_buffer, true, false },
 };
 
