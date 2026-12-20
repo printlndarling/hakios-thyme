@@ -763,6 +763,71 @@ static BOOL hm_gmem_on(void);                         /* metal_gmem=1: tiled ren
 }
 @end
 
+@interface HakiosMetalSharedEventListener : NSObject {
+	dispatch_queue_t _dispatchQueue;
+}
+- (instancetype)initWithDispatchQueue:(dispatch_queue_t)dispatchQueue;
+- (dispatch_queue_t)dispatchQueue;
+@end
+
+@implementation HakiosMetalSharedEventListener
+- (instancetype)init
+{
+	dispatch_queue_t q = dispatch_queue_create("hakios.metal.sharedEventListener", DISPATCH_QUEUE_SERIAL);
+	self = [self initWithDispatchQueue:q];
+	if (q != nil) dispatch_release(q);
+	return self;
+}
+- (instancetype)initWithDispatchQueue:(dispatch_queue_t)dispatchQueue
+{
+	self = [super init];
+	if (self == nil) return nil;
+	if (dispatchQueue != nil) {
+		dispatch_retain(dispatchQueue);
+		_dispatchQueue = dispatchQueue;
+	} else {
+		_dispatchQueue = dispatch_queue_create("hakios.metal.sharedEventListener", DISPATCH_QUEUE_SERIAL);
+	}
+	return self;
+}
+- (dispatch_queue_t)dispatchQueue { return _dispatchQueue; }
+- (void)dealloc
+{
+	if (_dispatchQueue != nil) dispatch_release(_dispatchQueue);
+	[super dealloc];
+}
+@end
+
+static void
+hm_shared_event_listener_stand_in(void)
+{
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		Class cls = NSClassFromString(@"MTLSharedEventListener");
+		if (cls == Nil) return;
+		SEL selInitQ = @selector(initWithDispatchQueue:);
+		Method mQ = class_getInstanceMethod(cls, selInitQ);
+		if (mQ != NULL) {
+			id (*origQ)(id, SEL, dispatch_queue_t) = (id (*)(id, SEL, dispatch_queue_t))method_getImplementation(mQ);
+			method_setImplementation(mQ, imp_implementationWithBlock(^id(id self, dispatch_queue_t q) {
+				id r = origQ(self, selInitQ, q);
+				if (r != nil) return r;
+				return [[HakiosMetalSharedEventListener alloc] initWithDispatchQueue:q];
+			}));
+		}
+		SEL selInit = @selector(init);
+		Method m0 = class_getInstanceMethod(cls, selInit);
+		if (m0 != NULL) {
+			id (*orig0)(id, SEL) = (id (*)(id, SEL))method_getImplementation(m0);
+			method_setImplementation(m0, imp_implementationWithBlock(^id(id self) {
+				id r = orig0(self, selInit);
+				if (r != nil) return r;
+				return [[HakiosMetalSharedEventListener alloc] init];
+			}));
+		}
+	});
+}
+
 /* A texture layout (-newTextureLayoutWithDescriptor:isHeapOrBufferBacked:): how this device wants a texture's bytes in
  * memory a client fills ahead of the texture. ImageIO's ASTCTwiddler asks for one to stage an asset catalogue's ASTC
  * image ("twiddled" into the GPU's order on an Apple GPU), and the bytes reach Metal again through
@@ -2335,6 +2400,7 @@ hm_boot_arg_set(const char *what)
 		hm_print("no metal2vulkan device (%s): hakios-metal's instead\n", problem);
 	}
 	hm_library_stand_ins();
+	hm_shared_event_listener_stand_in();
 	ca_prof_start();
 	/* (hakios) the window server's compiled stages kept on disk (hakios-metal: compileStage's cache), so that a
 	 * CoreAnimation shader compiled once is not compiled again by the next window server; and no listings.
