@@ -4505,6 +4505,31 @@ my_dealloc(id self, SEL selector)
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
 }
 
+static BOOL (*orig_setCurrentContext)(id, SEL, id);
+
+static BOOL
+my_setCurrentContext(id self, SEL selector, id ctx)
+{
+	BOOL ok = orig_setCurrentContext ? orig_setCurrentContext(self, selector, ctx) : NO;
+
+	if (ctx == nil) {
+		if (current != NULL) {
+			hakios_gl_make_current(NULL);
+			current = NULL;
+		}
+		return YES;
+	}
+	struct eagl *e = context_of(ctx);
+	if (e != NULL) {
+		if (!hakios_gl_make_current(e->gl)) {
+			return NO;
+		}
+		current = e;
+		return YES;
+	}
+	return ok;
+}
+
 /* Does the display's driver wait for the GPU before it shows a surface (iokit/Kernel/MiniIOMobileFramebuffer.cpp)? */
 static bool
 display_waits(void)
@@ -4690,6 +4715,14 @@ install(void)
 			method_setImplementation(method, methods[i].ours);
 		}
 		replaced++;
+	}
+	{
+		SEL sel = sel_registerName("setCurrentContext:");
+		Method cm = class_getClassMethod(class, sel);
+		if (cm != NULL) {
+			orig_setCurrentContext = (BOOL (*)(id, SEL, id))method_setImplementation(cm, (IMP)my_setCurrentContext);
+			say("hakios-gl: +[EAGLContext setCurrentContext:] replaced\n");
+		}
 	}
 	say("hakios-gl: %u of %zu methods of EAGLContext are ours; OpenGL ES by %s\n", replaced,
 	    sizeof(methods) / sizeof(methods[0]), hakios_gl_library());
