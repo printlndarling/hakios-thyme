@@ -132,8 +132,12 @@ typedef GLDEBUGPROC GLDEBUGPROCKHR;
 #define GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE 0x8cd0
 #define GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME 0x8cd1
 #define GL_COLOR_ATTACHMENT0            0x8ce0
+#define GL_RGBA8                        0x8058
 #define GL_FRAMEBUFFER_COMPLETE         0x8cd5
 #define GL_FRAMEBUFFER                  0x8d40
+#define GL_RENDERBUFFER                 0x8d41
+#define GL_FRAMEBUFFER_BINDING          0x8ca6
+#define GL_RENDERBUFFER_BINDING         0x8ca7
 #define GL_SYNC_GPU_COMMANDS_COMPLETE   0x9117
 #define GL_SYNC_FLUSH_COMMANDS_BIT      0x00000001
 
@@ -329,6 +333,12 @@ struct eagl {
 	const char *sources[256];       /* the text of the shaders being made, by name (modulo this) */
 	bool fragment[256];             /* ... and which of the two kinds each is */
 	unsigned plain_said;
+	GLuint present_rbo;
+	GLuint present_fbo;
+	id present_drawable;            /* retained CAEAGLLayer (or nil) */
+	IOSurfaceRef present_surf[2];   /* double-buffered BGRA IOSurfaces for CALayer.contents */
+	unsigned present_idx;
+	GLsizei present_w, present_h;
 };
 
 static unsigned trace_first, trace_last;        /* the frames whose calls are written down */
@@ -4479,6 +4489,174 @@ my_attachImage(id self, SEL selector, unsigned long target, IOSurfaceRef surface
 }
 
 static void
+eagl_release_drawable(struct eagl *e)
+{
+	for (unsigned i = 0; i < 2; i++) {
+		if (e->present_surf[i] != NULL) {
+			CFRelease(e->present_surf[i]);
+			e->present_surf[i] = NULL;
+		}
+	}
+	if (e->present_drawable != nil) {
+		CFRelease((CFTypeRef)e->present_drawable);
+		e->present_drawable = nil;
+	}
+	e->present_rbo = 0;
+	e->present_w = 0;
+	e->present_h = 0;
+	e->present_idx = 0;
+}
+
+static IOSurfaceRef
+eagl_create_present_surface(GLsizei w, GLsizei h)
+{
+	int32_t iw = (int32_t)w;
+	int32_t ih = (int32_t)h;
+	int32_t bpe = 4;
+	int32_t bpr = (int32_t)(((size_t)w * 4u + 63u) & ~63u);
+	int32_t alloc_size = bpr * ih;
+	uint32_t fmt = 'BGRA';
+	CFNumberRef nw = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &iw);
+	CFNumberRef nh = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &ih);
+	CFNumberRef nbpe = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpe);
+	CFNumberRef nbpr = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpr);
+	CFNumberRef nsz = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &alloc_size);
+	CFNumberRef nfmt = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &fmt);
+	const void *keys[6] = {
+		kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement,
+		kIOSurfaceBytesPerRow, kIOSurfaceAllocSize, kIOSurfacePixelFormat
+	};
+	const void *vals[6] = { nw, nh, nbpe, nbpr, nsz, nfmt };
+	CFDictionaryRef dict = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 6,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	IOSurfaceRef surf = dict ? IOSurfaceCreate(dict) : NULL;
+	if (dict) CFRelease(dict);
+	if (nw) CFRelease(nw);
+	if (nh) CFRelease(nh);
+	if (nbpe) CFRelease(nbpe);
+	if (nbpr) CFRelease(nbpr);
+	if (nsz) CFRelease(nsz);
+	if (nfmt) CFRelease(nfmt);
+	return surf;
+}
+
+static BOOL
+my_renderbufferStorage(id self, SEL selector, unsigned long target, id drawable)
+{
+	struct eagl *e = context_of(self);
+	GLint rbo = 0;
+
+	(void)selector;
+	if (e == NULL || target != GL_RENDERBUFFER) {
+		return NO;
+	}
+	eagl_enter(e, 0);
+	glGetIntegerv(GL_RENDERBUFFER_BINDING, &rbo);
+	eagl_release_drawable(e);
+	if (drawable == nil) {
+		if (rbo != 0) {
+			glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 0, 0);
+		}
+		eagl_leave(e, 0);
+		return YES;
+	}
+	typedef struct { double x, y, w, h; } eagl_rect_t;
+	eagl_rect_t bounds = ((eagl_rect_t (*)(id, SEL))objc_msgSend)(
+	    drawable, sel_registerName("bounds"));
+	double scale = ((double (*)(id, SEL))objc_msgSend)(drawable, sel_registerName("contentsScale"));
+	if (scale <= 0.0) {
+		scale = 1.0;
+	}
+	GLsizei w = (GLsizei)(bounds.w * scale + 0.5);
+	GLsizei h = (GLsizei)(bounds.h * scale + 0.5);
+	if (w < 1) w = 1;
+	if (h < 1) h = 1;
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+	IOSurfaceRef s0 = eagl_create_present_surface(w, h);
+	IOSurfaceRef s1 = eagl_create_present_surface(w, h);
+	if (s0 == NULL || s1 == NULL) {
+		if (s0) CFRelease(s0);
+		if (s1) CFRelease(s1);
+		eagl_leave(e, 0);
+		return NO;
+	}
+	e->present_rbo = (GLuint)rbo;
+	e->present_drawable = (id)CFRetain((CFTypeRef)drawable);
+	e->present_surf[0] = s0;
+	e->present_surf[1] = s1;
+	e->present_w = w;
+	e->present_h = h;
+	e->present_idx = 0;
+	eagl_leave(e, 0);
+	return YES;
+}
+
+static BOOL
+my_presentRenderbuffer(id self, SEL selector, unsigned long target)
+{
+	struct eagl *e = context_of(self);
+	GLint prev_fb = 0, prev_pack = 4;
+	GLenum fb_target, fb_binding;
+	IOSurfaceRef surf;
+
+	(void)selector;
+	(void)target;
+	if (e == NULL || e->present_drawable == nil || e->present_rbo == 0 || e->present_w <= 0 || e->present_h <= 0) {
+		return NO;
+	}
+	surf = e->present_surf[e->present_idx];
+	e->present_idx ^= 1;
+	if (surf == NULL) {
+		return NO;
+	}
+	eagl_enter(e, 0);
+	fb_target = (e->api >= 3) ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER;
+	fb_binding = (e->api >= 3) ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING;
+	glGetIntegerv(fb_binding, &prev_fb);
+	glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack);
+	if (e->present_fbo == 0) {
+		glGenFramebuffers(1, &e->present_fbo);
+	}
+	glBindFramebuffer(fb_target, e->present_fbo);
+	glFramebufferRenderbuffer(fb_target, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, e->present_rbo);
+	size_t row_bytes = (size_t)e->present_w * 4u;
+	uint8_t *tmp = malloc(row_bytes * (size_t)e->present_h);
+	if (tmp != NULL) {
+		glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		glReadPixels(0, 0, e->present_w, e->present_h, GL_BGRA, GL_UNSIGNED_BYTE, tmp);
+		IOSurfaceLock(surf, 0, NULL);
+		uint8_t *dst = (uint8_t *)IOSurfaceGetBaseAddress(surf);
+		size_t bpr = IOSurfaceGetBytesPerRow(surf);
+		if (dst != NULL && bpr >= row_bytes) {
+			for (GLsizei y = 0; y < e->present_h; y++) {
+				memcpy(dst + (size_t)(e->present_h - 1 - y) * bpr, tmp + (size_t)y * row_bytes, row_bytes);
+			}
+		}
+		IOSurfaceUnlock(surf, 0, NULL);
+		free(tmp);
+	}
+	glPixelStorei(GL_PACK_ALIGNMENT, prev_pack);
+	glBindFramebuffer(fb_target, (GLuint)prev_fb);
+	((void (*)(id, SEL, id))objc_msgSend)(e->present_drawable, sel_registerName("setContents:"), (id)surf);
+	eagl_leave(e, 0);
+	return YES;
+}
+
+static BOOL
+my_presentRenderbufferAtTime(id self, SEL selector, unsigned long target, double time)
+{
+	(void)time;
+	return my_presentRenderbuffer(self, selector, target);
+}
+
+static BOOL
+my_presentRenderbufferAfterMinDuration(id self, SEL selector, unsigned long target, double duration)
+{
+	(void)duration;
+	return my_presentRenderbuffer(self, selector, target);
+}
+
+static void
 my_dealloc(id self, SEL selector)
 {
 	struct objc_super super = { self, class_getSuperclass(objc_getClass("EAGLContext")) };
@@ -4496,6 +4674,7 @@ my_dealloc(id self, SEL selector)
 			hakios_gl_make_current(NULL);
 			current = NULL;
 		}
+		eagl_release_drawable(e);
 		hakios_gl_destroy(e->gl);
 		if (eagl_priv_offset >= 0) {
 			*(void **)((char *)self + eagl_priv_offset) = NULL;
@@ -4586,6 +4765,10 @@ install(void)
 		{ "getMacroContextPrivate", (IMP)my_getMacroContextPrivate },
 		{ "texImageIOSurface:target:internalFormat:width:height:format:type:plane:invert:", (IMP)my_texImageIOSurface },
 		{ "attachImage:toCoreSurface:invertedRender:", (IMP)my_attachImage },
+		{ "renderbufferStorage:fromDrawable:", (IMP)my_renderbufferStorage },
+		{ "presentRenderbuffer:", (IMP)my_presentRenderbuffer },
+		{ "presentRenderbuffer:atTime:", (IMP)my_presentRenderbufferAtTime },
+		{ "presentRenderbuffer:afterMinimumDuration:", (IMP)my_presentRenderbufferAfterMinDuration },
 		{ "dealloc", (IMP)my_dealloc },
 	};
 	Class class = objc_getClass("EAGLContext");
