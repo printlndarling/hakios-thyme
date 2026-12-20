@@ -4422,6 +4422,194 @@ starts_with(const char *s, const char *prefix)
 }
 
 #ifdef LOADER_THYME
+#define AB_ACTIVE 0x04                          /* in the A/B byte (attribute bits 48..55): the slot is active */
+
+struct ab_gpt {
+	efi_block_io *bio;
+	uint64_t bs, entries_lba, alt_lba, count, esize, bytes, read;
+	int a, b;                               /* entry indices of boot_a, boot_b */
+};
+
+static int
+ab_entry_is(const uint8_t *e, const char *want)
+{
+	for (int i = 0; i < 36; i++) {
+		uint16_t c = (uint16_t)(e[56 + 2 * i] | (e[57 + 2 * i] << 8));
+		if (c != (uint8_t)want[i]) {
+			return 0;
+		}
+		if (c == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* read and check one GPT (header at `lba`) into ufs_buffer; returns 1 and fills g on a sound table */
+static int
+ab_read_gpt(struct ab_gpt *g, uint64_t lba, uint8_t *header)
+{
+	uint32_t hsize, hcrc;
+
+	if (EFI_ERROR(g->bio->read_blocks(g->bio, g->bio->media->media_id, lba, g->bs, ufs_buffer)) ||
+	    memcmp(ufs_buffer, "EFI PART", 8) != 0) {
+		return 0;
+	}
+	memcpy(header, ufs_buffer, 512);
+	hsize = *(uint32_t *)(header + 12);
+	hcrc = *(uint32_t *)(header + 16);
+	if (hsize < 92 || hsize > 512) {
+		return 0;
+	}
+	*(uint32_t *)(header + 16) = 0;
+	if (ufs_crc32(header, hsize) != hcrc) {
+		return 0;
+	}
+	*(uint32_t *)(header + 16) = hcrc;
+	g->entries_lba = *(uint64_t *)(header + 72);
+	g->alt_lba = *(uint64_t *)(header + 32);
+	g->count = *(uint32_t *)(header + 80);
+	g->esize = *(uint32_t *)(header + 84);
+	g->bytes = g->count * g->esize;
+	g->read = (g->bytes + g->bs - 1) / g->bs * g->bs;
+	if (g->esize < 128 || g->bytes == 0 || g->read > sizeof(ufs_buffer) / 2 ||
+	    EFI_ERROR(g->bio->read_blocks(g->bio, g->bio->media->media_id, g->entries_lba, g->read, ufs_buffer)) ||
+	    ufs_crc32(ufs_buffer, g->bytes) != *(uint32_t *)(header + 88)) {
+		return 0;
+	}
+	return 1;
+}
+
+/* find the unit whose GPT holds boot_a and boot_b; the primary table is left in ufs_buffer */
+static int
+ab_find(struct ab_gpt *g, uint8_t *header)
+{
+	static const efi_guid blk_guid = EFI_BLOCK_IO_GUID;
+	efi_handle *handles;
+	uint64_t count;
+
+	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &blk_guid, NULL, &count, &handles))) {
+		return 0;
+	}
+	for (uint64_t i = 0; i < count; i++) {
+		memset(g, 0, sizeof(*g));
+		if (EFI_ERROR(BS->handle_protocol(handles[i], &blk_guid, (void **)&g->bio)) || g->bio->media->logical) {
+			continue;
+		}
+		g->bs = g->bio->media->block_size;
+		if (g->bs < 512 || !ab_read_gpt(g, 1, header)) {
+			continue;
+		}
+		g->a = g->b = -1;
+		for (uint64_t k = 0; k < g->count; k++) {
+			const uint8_t *e = ufs_buffer + k * g->esize;
+			if (ab_entry_is(e, "boot_a")) {
+				g->a = g->a == -1 ? (int)k : -2;
+			}
+			if (ab_entry_is(e, "boot_b")) {
+				g->b = g->b == -1 ? (int)k : -2;
+			}
+		}
+		if (g->a >= 0 && g->b >= 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static uint8_t ab_primary[512], ab_backup[512];
+
+/*
+ * Does entry k's partition hold HakiOS's own boot image (mkxnuimg.py --header_version 1 --board HACKiOS)?
+ */
+static int
+ab_is_ours(const struct ab_gpt *g, const uint8_t *table, int k)
+{
+	static uint8_t head[4096] __attribute__((aligned(4096)));
+	uint64_t first = *(const uint64_t *)(table + k * g->esize + 32);
+	static const char want[8] = { 'H', 'A', 'C', 'K', 'i', 'O', 'S', 0 };
+
+	if (g->bs > sizeof(head) || EFI_ERROR(g->bio->read_blocks(g->bio, g->bio->media->media_id, first, g->bs, head))) {
+		return 0;
+	}
+	return memcmp(head, "ANDROID!", 8) == 0 && *(const uint32_t *)(head + 40) <= 2 && memcmp(head + 48, want, 8) == 0;
+}
+
+/*
+ * Make Android's slot active again: exchange the A/B bytes of boot_a and boot_b in the backup GPT
+ * and then the primary one. Guarded so fastboot boot (with Android already active) never swaps.
+ */
+static int
+ab_switch_back(void)
+{
+	struct ab_gpt g, gb;
+	uint8_t *tab = ufs_buffer, *tab2 = ufs_buffer + sizeof(ufs_buffer) / 2;
+	uint8_t ba, bb;
+
+	if (!ab_find(&g, ab_primary)) {
+		print("ab: no unit with boot_a and boot_b in a sound GPT: switch with `fastboot --set-active` instead\n");
+		return 0;
+	}
+	ba = tab[g.a * g.esize + 54];
+	bb = tab[g.b * g.esize + 54];
+	print("ab: boot_a A/B byte %x, boot_b %x\n", (uint64_t)ba, (uint64_t)bb);
+	if (((ba & AB_ACTIVE) != 0) == ((bb & AB_ACTIVE) != 0)) {
+		print("ab: not exactly one slot is active: nothing written\n");
+		return 0;
+	}
+	{
+		int ours_a = ab_is_ours(&g, tab, g.a), ours_b = ab_is_ours(&g, tab, g.b);
+		int ours_active = (ours_a && (ba & AB_ACTIVE)) || (ours_b && (bb & AB_ACTIVE));
+
+		if (ours_a == ours_b) {
+			print("ab: %s HakiOS's image: nothing written (`fastboot --set-active` instead)\n",
+			    ours_a ? "both boot partitions hold" : "neither boot partition holds");
+			return 0;
+		}
+		if (!ours_active) {
+			print("ab: Android's slot is active already: nothing written, a reset starts Android\n");
+			return 1;
+		}
+	}
+	memcpy(tab2, tab, g.read);
+	gb = g;
+	if (!ab_read_gpt(&gb, g.alt_lba, ab_backup) || gb.bytes != g.bytes || memcmp(ufs_buffer, tab2, g.bytes) != 0) {
+		print("ab: the backup GPT is missing or differs from the primary one: nothing written\n");
+		return 0;
+	}
+	tab2[g.a * g.esize + 54] = bb;
+	tab2[g.b * g.esize + 54] = ba;
+	uint32_t crc = ufs_crc32(tab2, g.bytes);
+	for (int pass = 0; pass < 2; pass++) {
+		uint8_t *h = pass ? ab_primary : ab_backup;
+		uint64_t hlba = pass ? 1 : g.alt_lba;
+		uint64_t elba = *(uint64_t *)(h + 72);
+		uint32_t hsize = *(uint32_t *)(h + 12);
+		*(uint32_t *)(h + 88) = crc;
+		*(uint32_t *)(h + 16) = 0;
+		*(uint32_t *)(h + 16) = ufs_crc32(h, hsize);
+		memset(ufs_buffer, 0, g.bs);
+		memcpy(ufs_buffer, h, 512);
+		if (EFI_ERROR(g.bio->write_blocks(g.bio, g.bio->media->media_id, elba, g.read, tab2)) ||
+		    EFI_ERROR(g.bio->write_blocks(g.bio, g.bio->media->media_id, hlba, g.bs, ufs_buffer))) {
+			print("ab: write of the %s GPT failed\n", pass ? "primary" : "backup");
+			return 0;
+		}
+	}
+	if (g.bio->flush_blocks) {
+		g.bio->flush_blocks(g.bio);
+	}
+	struct ab_gpt chk = g;
+	uint8_t hb[512];
+	if (!ab_read_gpt(&chk, 1, hb) || ufs_buffer[g.a * g.esize + 54] != bb || ufs_buffer[g.b * g.esize + 54] != ba ||
+	    !ab_read_gpt(&chk, g.alt_lba, hb) || ufs_buffer[g.a * g.esize + 54] != bb || ufs_buffer[g.b * g.esize + 54] != ba) {
+		print("ab: read back does not match: the phone may need `fastboot --set-active=a`\n");
+		return 0;
+	}
+	print("ab: slots exchanged: boot_a %x, boot_b %x\n", (uint64_t)bb, (uint64_t)ba);
+	return 1;
+}
+
 #include "boot_menu.h"
 #endif
 
@@ -4704,7 +4892,10 @@ fb_command(char *cmd)
 					set_result("not-started", 0, 0);
 					compose_logs(NULL, 0);
 				}
-			} else if (choice == BOOT_MENU_ANDROID || choice == BOOT_MENU_REBOOT) {
+			} else if (choice == BOOT_MENU_ANDROID) {
+				ab_switch_back();
+				reboot();
+			} else if (choice == BOOT_MENU_REBOOT) {
 				reboot();
 			}
 #endif
@@ -5102,6 +5293,10 @@ efi_main(efi_handle image, efi_system_table *st)
 			boot_menu_splash("Booting HakiOS 16.5...", "Mounting darwin UFS + HFSX /private/var");
 			screen_quiet = 1;
 			run_kernel(0, 0, 0, 0);
+			ab_switch_back();
+		} else if (choice == BOOT_MENU_ANDROID) {
+			boot_menu_splash("Booting Android...", "Switching active slot back to Android (boot_a)");
+			ab_switch_back();
 		} else if (choice == BOOT_MENU_USB && usb_start()) {
 			flush_log();
 			usb_command_loop();

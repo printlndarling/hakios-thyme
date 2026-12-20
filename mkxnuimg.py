@@ -135,7 +135,7 @@ open(kernel, "wb").write(gzip.compress(blob, 6) + dtb)
 try:
     subprocess.check_call(
         [sys.executable, parts["mkbootimg"], "--kernel", kernel, "--ramdisk", parts["ramdisk"],
-         "--header_version", "1", "-o", output])
+         "--header_version", "1", "--board", "HACKiOS", "-o", output])
 finally:
     os.unlink(kernel)
 print(f"{output}: {os.path.getsize(output)} bytes (shim {len(shim)}, uncompressed {len(blob)})")

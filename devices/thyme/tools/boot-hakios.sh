@@ -1,0 +1,34 @@
+#!/system/bin/sh
+# Switch active boot slot from Android (boot_a) to HakiOS (boot_b) and reboot.
+# Must be run as root (e.g. su -c /data/local/tmp/boot-hakios.sh).
+set -eu
+
+if [ "$(id -u)" != "0" ]; then
+	echo "boot-hakios: must run as root (su)" >&2
+	exit 1
+fi
+
+BOOTCTL=/data/adb/ksu/bin/bootctl
+if [ ! -x "$BOOTCTL" ]; then
+	echo "boot-hakios: missing $BOOTCTL" >&2
+	exit 1
+fi
+
+DEV=/dev/block/by-name/boot_b
+if [ ! -e "$DEV" ]; then
+	echo "boot-hakios: missing $DEV" >&2
+	exit 1
+fi
+
+MAGIC=$(dd if="$DEV" bs=1 count=8 2>/dev/null || true)
+BOARD=$(dd if="$DEV" bs=1 skip=48 count=7 2>/dev/null || true)
+if [ "$MAGIC" != "ANDROID!" ] || [ "$BOARD" != "HACKiOS" ]; then
+	echo "boot-hakios: refusing to switch: boot_b is not a HakiOS image (magic='$MAGIC', board='$BOARD')" >&2
+	exit 1
+fi
+
+echo "boot-hakios: verified HakiOS image on boot_b; switching active slot to 1 (_b)"
+"$BOOTCTL" set-active-boot-slot 1
+echo "boot-hakios: rebooting into HakiOS Boot Menu..."
+sync
+svc power reboot || reboot
