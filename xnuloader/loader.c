@@ -4445,6 +4445,36 @@ ab_entry_is(const uint8_t *e, const char *want)
 	return 0;
 }
 
+static int
+ab_pair_match(const uint8_t *ea, const uint8_t *eb)
+{
+	int len = 0;
+
+	while (len < 36) {
+		uint16_t ca = (uint16_t)(ea[56 + 2 * len] | (ea[57 + 2 * len] << 8));
+		if (ca == 0) {
+			break;
+		}
+		len++;
+	}
+	if (len < 3 || len >= 36) {
+		return 0;
+	}
+	if ((ea[56 + 2 * (len - 2)] | (ea[57 + 2 * (len - 2)] << 8)) != '_' ||
+	    (ea[56 + 2 * (len - 1)] | (ea[57 + 2 * (len - 1)] << 8)) != 'a') {
+		return 0;
+	}
+	for (int i = 0; i < len - 1; i++) {
+		uint16_t ca = (uint16_t)(ea[56 + 2 * i] | (ea[57 + 2 * i] << 8));
+		uint16_t cb = (uint16_t)(eb[56 + 2 * i] | (eb[57 + 2 * i] << 8));
+		if (ca != cb) {
+			return 0;
+		}
+	}
+	return (eb[56 + 2 * (len - 1)] | (eb[57 + 2 * (len - 1)] << 8)) == 'b' &&
+	       (eb[56 + 2 * len] | (eb[57 + 2 * len] << 8)) == 0;
+}
+
 /* read and check one GPT (header at `lba`) into ufs_buffer; returns 1 and fills g on a sound table */
 static int
 ab_read_gpt(struct ab_gpt *g, uint64_t lba, uint8_t *header)
@@ -4577,8 +4607,27 @@ ab_switch_back(void)
 		print("ab: the backup GPT is missing or differs from the primary one: nothing written\n");
 		return 0;
 	}
-	tab2[g.a * g.esize + 54] = bb;
-	tab2[g.b * g.esize + 54] = ba;
+	uint8_t orig_b_guid[16];
+	memcpy(orig_b_guid, tab2 + g.b * g.esize, 16);
+	int swapped = 0;
+	for (uint64_t i = 0; i < g.count; i++) {
+		uint8_t *ea = tab2 + i * g.esize;
+		for (uint64_t j = 0; j < g.count; j++) {
+			uint8_t *eb = tab2 + j * g.esize;
+			if (i == j || !ab_pair_match(ea, eb)) {
+				continue;
+			}
+			uint8_t tmp_guid[16];
+			memcpy(tmp_guid, ea, 16);
+			memcpy(ea, eb, 16);
+			memcpy(eb, tmp_guid, 16);
+			uint8_t tmp_ab = ea[54];
+			ea[54] = eb[54];
+			eb[54] = tmp_ab;
+			swapped++;
+			break;
+		}
+	}
 	uint32_t crc = ufs_crc32(tab2, g.bytes);
 	for (int pass = 0; pass < 2; pass++) {
 		uint8_t *h = pass ? ab_primary : ab_backup;
@@ -4602,11 +4651,13 @@ ab_switch_back(void)
 	struct ab_gpt chk = g;
 	uint8_t hb[512];
 	if (!ab_read_gpt(&chk, 1, hb) || ufs_buffer[g.a * g.esize + 54] != bb || ufs_buffer[g.b * g.esize + 54] != ba ||
-	    !ab_read_gpt(&chk, g.alt_lba, hb) || ufs_buffer[g.a * g.esize + 54] != bb || ufs_buffer[g.b * g.esize + 54] != ba) {
+	    memcmp(ufs_buffer + g.a * g.esize, orig_b_guid, 16) != 0 ||
+	    !ab_read_gpt(&chk, g.alt_lba, hb) || ufs_buffer[g.a * g.esize + 54] != bb || ufs_buffer[g.b * g.esize + 54] != ba ||
+	    memcmp(ufs_buffer + g.a * g.esize, orig_b_guid, 16) != 0) {
 		print("ab: read back does not match: the phone may need `fastboot --set-active=a`\n");
 		return 0;
 	}
-	print("ab: slots exchanged: boot_a %x, boot_b %x\n", (uint64_t)bb, (uint64_t)ba);
+	print("ab: swapped %d A/B pairs (Type GUID + attr): boot_a %x, boot_b %x\n", (uint64_t)swapped, (uint64_t)bb, (uint64_t)ba);
 	return 1;
 }
 
