@@ -1262,12 +1262,14 @@ HM_REFUSES_OUT_LOUD
 	NSMutableArray *_scheduled, *_completed; /* handler blocks, copied to the heap */
 	NSError *_error;
 	BOOL _committed;
+	BOOL _enqueued;
 	BOOL _owesSlot;                          /* holds one of the queue's maxCommandBufferCount slots */
 	double _committedAt;                     /* host seconds, for the GPU times Metal reports */
 	double _createdAt;                       /* ...and when it was made: metal_fps's encoding time */
 	NSUInteger _protectionOptions;
 	NSMutableArray *_signals, *_waits;       /* { HakiosMetalEvent, value }: applied at completion / met before the GPU sees it */
 	dispatch_semaphore_t _sent;              /* a held commit: signalled once it has reached the GPU */
+	dispatch_semaphore_t _commitGate;        /* an enqueued buffer waits here until -commit signals it */
 	NSMutableArray *_turned;                 /* HakiosMetalTexture: turned framebuffers drawn here, copied into their surfaces at commit */
 }
 - (instancetype)initWithHakiosQueue:(HakiosMetalCommandQueue *)queue;
@@ -6259,6 +6261,9 @@ HM_REFUSES_OUT_LOUD
 	if (_sent != NULL) {
 		dispatch_release(_sent);
 	}
+	if (_commitGate != NULL) {
+		dispatch_release(_commitGate);
+	}
 	[_error release];
 	[_queue release];
 	[super dealloc];
@@ -6680,8 +6685,23 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
  * that is the one case where the order an application asked for is not the order it gets. */
 - (void)enqueue
 {
-	HM_ONCE("a command buffer was enqueued; this plug-in runs command buffers in the order they are COMMITTED, so a "
-		"place reserved by enqueue is not kept\n");
+	if (_enqueued || _committed) return;
+	_enqueued = YES;
+	_commitGate = dispatch_semaphore_create(0);
+	_sent = dispatch_semaphore_create(0);
+	[self retain];
+	[_queue hakiosDefer:^{
+		dispatch_semaphore_wait(_commitGate, DISPATCH_TIME_FOREVER);
+		NSArray *waits = [_waits copy];
+		for (NSArray *w in waits) {
+			[[w objectAtIndex:0] hakiosWaitFor:[[w objectAtIndex:1] unsignedLongLongValue]];
+		}
+		[waits release];
+		hakios_metal_cb_commit(_cb, hm_completed, self);
+		dispatch_semaphore_signal(_sent);
+		[self hakiosDeliverScheduled];
+		[self release];
+	}];
 }
 
 /*
@@ -7390,6 +7410,10 @@ hm_completed(hakios_metal_cb *cb, void *context)
 		[t hakiosTurnInto:_cb];
 	}
 	[self retain];
+	if (_enqueued) {
+		dispatch_semaphore_signal(_commitGate);
+		return;
+	}
 	for (NSArray *w in _waits) {
 		met = met && [[w objectAtIndex:0] hakiosReached:[[w objectAtIndex:1] unsignedLongLongValue]];
 	}
@@ -7436,6 +7460,11 @@ hm_completed(hakios_metal_cb *cb, void *context)
 	if (!_committed) {
 		HM_ONCE("a command buffer was waited on for scheduling before it was committed; Metal would wait for ever, "
 			"this plug-in returns\n");
+		return;
+	}
+	if (_sent != NULL) {
+		dispatch_semaphore_wait(_sent, DISPATCH_TIME_FOREVER);
+		dispatch_semaphore_signal(_sent);
 	}
 	/* committed: hakios_metal_cb_commit returned with it scheduled, so there is nothing left to wait for */
 }

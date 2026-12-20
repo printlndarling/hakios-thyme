@@ -49,4 +49,4 @@ else
 	echo "boot-hakios: rebooting into HakiOS Boot Menu..."
 fi
 sync
-svc power reboot || reboot
+reboot

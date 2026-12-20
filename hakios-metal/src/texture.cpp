@@ -77,6 +77,7 @@ constexpr FormatInfo kFormats[] = {
     {PixelFormat::kBGRA8UnormSrgb, FMT6_8_8_8_8_UNORM, 4, WXYZ, true, true, kElemFloat, "BGRA8Unorm_sRGB"},
     {PixelFormat::kRGBA16Float, FMT6_16_16_16_16_FLOAT, 8, WZYX, true, false, kElemFloat, "RGBA16Float"},
     {PixelFormat::kRG11B10Float, FMT6_11_11_10_FLOAT, 4, WZYX, false, false, kElemFloat, "RG11B10Float"},
+    {PixelFormat::kRGB9E5Float, FMT6_9_9_9_E5_FLOAT, 4, WZYX, false, false, kElemFloat, "RGB9E5Float"},
     {PixelFormat::kRGB10A2Unorm, FMT6_10_10_10_2_UNORM, 4, WZYX, true, false, kElemFloat, "RGB10A2Unorm", false, false, false, 1, 1, FMT6_10_10_10_2_UNORM_DEST},
     {PixelFormat::kBGR10A2Unorm, FMT6_10_10_10_2_UNORM, 4, WXYZ, true, false, kElemFloat, "BGR10A2Unorm", false, false, false, 1, 1, FMT6_10_10_10_2_UNORM_DEST},
     {PixelFormat::kRGBA32Uint, FMT6_32_32_32_32_UINT, 16, WZYX, true, false, kElemUint, "RGBA32Uint"},
@@ -1167,17 +1168,34 @@ std::shared_ptr<Texture> Texture::view(const std::shared_ptr<Texture>& parent, P
         t->layerPitch_ = p.layerPitch_ != 0 ? p.layerPitch_ : (layered ? p.sliceBytes() : 0);
         return t;
     }
-    // one level as a 2D texture: level L's rows, at its pitch, are a one-level 2D layout of their own (the TP reads a
-    // single level by PITCH alone); of a layered parent that has the one level, slice BASE_SLICE's rows
-    if (type == TextureType::k2D && levels == 1 && slices == 1 && !p.info().depth && (p.type() == TextureType::k2D || layered)) {
+    // one or more consecutive levels as a 2D texture: level L's rows, at its pitch, are a 2D layout of their own
+    // (for levels > 1, verify the derived mip offsets and pitches match the parent's chain); of a layered parent that
+    // has the one level, slice BASE_SLICE's rows
+    if (type == TextureType::k2D && slices == 1 && !p.info().depth &&
+        (p.type() == TextureType::k2D || (layered && levels == 1))) {
         const TextureLevel L = p.level(baseLevel);
         d.width = L.width;
         d.height = L.height;
-        d.mipLevels = 1;
+        d.mipLevels = levels;
         d.depth = 1;
-        uint32_t pitchAlign = 0;
-        while (pitchAlign < log2u(info->bytesPerPixel) && L.pitch % (64u << (pitchAlign + 1)) == 0) pitchAlign++;
-        return adopt(new Texture(p.buffer_, d, info, L.pitch, p.offset_ + L.offset + uint64_t(baseSlice) * p.sliceBytes(), pitchAlign));
+        uint32_t pitchAlign = p.pitchAlign_;
+        if (levels == 1) {
+            pitchAlign = 0;
+            while (pitchAlign < log2u(info->bytesPerPixel) && L.pitch % (64u << (pitchAlign + 1)) == 0) pitchAlign++;
+        }
+        std::shared_ptr<Texture> t = adopt(new Texture(p.buffer_, d, info, L.pitch, p.offset_ + L.offset + uint64_t(baseSlice) * p.sliceBytes(), pitchAlign));
+        bool match = true;
+        if (levels > 1) {
+            for (uint32_t k = 0; k < levels; k++) {
+                const TextureLevel vk = t->level(k);
+                const TextureLevel pk = p.level(baseLevel + k);
+                if (vk.offset != pk.offset - L.offset || vk.pitch != pk.pitch) {
+                    match = false;
+                    break;
+                }
+            }
+        }
+        if (match) return t;
     }
     // one layer of a one-level depth array as 2D (Resident Evil 4's shadow cascades: 32 layers of Depth32Float, each
     // drawn and then sampled on its own): a depth texture is tiled, so the linear rows the branch above gives a colour
