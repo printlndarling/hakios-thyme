@@ -129,10 +129,18 @@ jobs:
 
       - name: SoC args & new-device generator tests
         run: |
-          sh tools/soc-args-test.sh
+          if [ -f devices/redwood/prebuilt/device-tree.dtb ]; then
+            sh tools/soc-args-test.sh
+          else
+            echo "no devices/redwood/prebuilt/device-tree.dtb: skipping redwood reference DTB test"
+          fi
           python3 tools/soc-args-test-aoss.py
           python3 tools/soc-args-test-reg.py
-          python3 tools/new-device-test.py
+          if [ -f devices/redwood/prebuilt/device-tree.dtb ]; then
+            python3 tools/new-device-test.py
+          else
+            echo "no devices/redwood/prebuilt/device-tree.dtb: skipping redwood new-device fixture test"
+          fi
 
   xnu-patch-check:
     name: XNU Patch Compatibility
