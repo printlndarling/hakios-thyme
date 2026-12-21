@@ -33,7 +33,7 @@ These are things that exist in this repository and that a reader can check:
 - **A provenance guard** (`tools/provenance-check.py`, in CI): it refuses a binary that is not explained, a file of
   a kind the project promises never to carry, and a writer to the phone's flash that is not declared. The answer to
   "what exactly does this write to my phone?" is a file you can read ([legal-review.md](legal-review.md),
-  [LEGAL.md](../LEGAL.md)).
+  [LEGAL.md](legal/LEGAL.md)).
 - **Its own loader, its own drivers**: GPU (Mesa and Metal over a Darwin driver), Wi-Fi, audio, haptics, cameras, touch, storage,
   modem bring-up. [driver-review/](driver-review/README.md) says what each is, and what has and has not been verified.
 
@@ -54,7 +54,7 @@ These are things that exist in this repository and that a reader can check:
 ## What nobody here can do
 
 Run an Apple account, activation, iMessage or the other Apple services: no project here can, and ours does not try
-(see [LEGAL.md](../LEGAL.md)). None of the four is an iPhone to Apple's servers, and none should pretend to be.
+(see [LEGAL.md](legal/LEGAL.md)). None of the four is an iPhone to Apple's servers, and none should pretend to be.
 
 ## What "different" does not mean
 

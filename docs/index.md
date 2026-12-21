@@ -68,8 +68,9 @@ on the Adreno 642L, at 100 to 104 frames a second in page swipes on a 120 Hz pan
 |---|---|
 | [Changelog](../CHANGELOG.md) | what changed, newest first |
 | [Comparison](comparison.md) | HakiOS next to the other XNU-on-a-phone projects |
-| [Legal review](legal-review.md), [LEGAL](../LEGAL.md), [compliance](../COMPLIANCE.md), [third parties](../THIRD_PARTY_LICENSES.md) | what is and is not distributed, and what is still to verify |
-| [Contributing](../CONTRIBUTING.md), [community](../COMMUNITY.md) | how to take part |
+| [Legal review](legal-review.md), [LEGAL](legal/LEGAL.md), [compliance](legal/COMPLIANCE.md), [third parties](legal/THIRD_PARTY_LICENSES.md) | what is and is not distributed, and what is still to verify |
+| [Contributing](../.github/CONTRIBUTING.md), [community](legal/COMMUNITY.md) | how to take part |
+| [User guide (中文)](user-guide.md) | step-by-step quick start, backup, RAM boot, and dual-boot guide |
 | [The site](site/README.md) | the installer's guide as one web page |
 
 ## What works
@@ -111,7 +112,7 @@ kernel writes only to a partition `darwin` that you create yourself. What is and
 In it: only our own code and data: the patch to Apple's open-source XNU (`xnu/hakios.patch`, APSL 2.0) and our files, the boot loader, our
 programs and libraries, the tools, `prebuilt/` (built from this source; the loader **without** any Apple data: `make loader` makes the one
 that starts Darwin, on your machine, from your own IPSW), and the device and SoC directories. Third parties' files and patches to their
-code are listed with their licenses in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
+code are listed with their licenses in [THIRD_PARTY_LICENSES.md](legal/THIRD_PARTY_LICENSES.md).
 
 Never in it: any file of Darwin (you build the system image on your machine from an IPSW you get yourself and hand to `sysimage/unpack.sh`;
 nothing is downloaded for you, decrypted or circumvented); the phone's firmware (pulled from your own phone into `fw-*/`, which git
@@ -120,7 +121,7 @@ ignores); keys, certificates, activation, or anything that would make the phone 
 The core kernel, the boot loader and the open tools build and run with nothing of Apple's: `make qemu-open` is the open kernel, a
 placeholder loader and a tiny raw-syscall user space, in QEMU, with no IPSW, no Darwin user space and no firmware. Booting the stock
 Darwin user space (`make qemu`, `make phone`) is an optional path that needs the IPSW and the phone's firmware, which you supply from your
-own device. Licenses: the XNU patch under the Apple Public Source License 2.0, the terms met as [COMPLIANCE.md](../COMPLIANCE.md) says;
+own device. Licenses: the XNU patch under the Apple Public Source License 2.0, the terms met as [COMPLIANCE.md](legal/COMPLIANCE.md) says;
 the rest as the file headers say. None of this is legal advice.
 
 ## The repositories

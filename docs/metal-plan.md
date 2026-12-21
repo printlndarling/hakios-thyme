@@ -137,7 +137,7 @@ command buffer and compute encoder on the GPU's buffers (part C), which need the
 [AdrenoMetal](https://github.com/UniXNU/AdrenoMetal) (MIT) composes the system UI on the GPU. Read on 27 October 2026; the facts below
 are written here in our own words and code, with the source named where it is used. Since 3 November `tools/mk-m2v.sh` also fetches and
 builds it on your machine, and only our patches to it are in this repository (`tools/m2v/`): [Metal on the Adreno](reference/metal.md),
-[third-party licenses](../THIRD_PARTY_LICENSES.md).
+[third-party licenses](legal/THIRD_PARTY_LICENSES.md).
 
 - **Their route is Metal on Vulkan**: the plug-in's device is a subclass of `_MTLDevice` (as ours), and every Metal object is
   translated by a runtime of theirs ("metal2vulkan", `bridge/NativeMetalObjects.rs`) onto Turnip, Mesa's Vulkan driver for Adreno,

@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-docs:
+    name: Lint, Docs & Provenance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync device/SoC manifests (optional secret)
+        env:
+          TOKEN: ${{ secrets.HAKIOS_SYNC_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+            python3 tools/hakios-device.py sync
+          else
+            echo "no HAKIOS_SYNC_TOKEN: checking this repository only"
+          fi
+
+      - name: Python syntax check
+        run: git ls-files '*.py' | xargs -r python3 -m py_compile
+
+      - name: Shell syntax check
+        run: git ls-files '*.sh' xl | xargs -r -n1 bash -n
+
+      - name: Executable bit check for #! scripts
+        run: |
+          bad=$(git ls-files -s | awk '$1=="100644"{print $4}' | while read -r f; do
+            case "$f" in *.sh|*.py|xl) head -c2 "$f" | grep -q '^#!' && echo "$f";; esac; done)
+          if [ -n "$bad" ]; then
+            echo "not executable in git (git update-index --chmod=+x):"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Makefile help
+        run: make help
+
+      - name: Provenance & compliance check
+        run: |
+          python3 tools/provenance-check.py
+          python3 tools/provenance-test.py
+
+      - name: Boot-arguments & driver layout checks
+        run: |
+          python3 tools/boot-args-test.py
+          python3 tools/boot-args.py --check
+          python3 tools/drivers-check.py
+
+      - name: Device/SoC manifest check
+        run: |
+          python3 tools/hakios-device.py check
+          python3 tools/hakios-device-test.py
+
+      - name: Documentation link & generated-page check
+        run: |
+          [ ! -d devices/redwood ] || python3 tools/docs-gen.py --check
+          python3 tools/docs-check.py
+
+      - name: Workflow YAML check
+        run: |
+          python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml')); yaml.safe_load(open('.github/workflows/release.yml')); print('YAML OK')"
+
+  host-tests:
+    name: Host Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Camera preview chroma slice test
+        run: |
+          cc -O2 -Wall -Wextra -Werror -Iuserland/src -o /tmp/hakios-camera-preview tools/camera-preview-test.c userland/src/camera_isp.c -lm
+          /tmp/hakios-camera-preview
+
+      - name: SoC-only changes test
+        run: bash tools/soc-only-changes-test.sh
+
+      - name: Config, ESP, version & tooling tests
+        run: |
+          python3 tools/hakios-config-test.py
+          python3 tools/mkesp-test.py
+          python3 tools/kernel-version-test.py
+          python3 tools/backup-partitions-test.py
+          python3 tools/userdata-carve-test.py
+          python3 tools/hdb-test.py
+          python3 devices/thyme/tools/test-soak.py
+
+      - name: QMI helpers & QRTR routing tests
+        run: |
+          tools/qmi-test/run.sh
+          QMI_TARGET=thyme tools/qmi-test/run.sh
+          tools/qmi-test/run-nas.sh
+          cc -std=c11 -Wall -Wextra -Werror -Idrivers/modem -o /tmp/hakios-qmi-uim tools/qmi-test/test_uim.c
+          /tmp/hakios-qmi-uim
+          cc -std=c11 -Wall -Wextra -Werror -Idrivers/modem -o /tmp/hakios-qmi-wds-binding tools/qmi-test/test_wds_binding.c
+          /tmp/hakios-qmi-wds-binding
+
+      - name: NFC polling test
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -fno-builtin -Iuserland/libmini -Dmain=nfc_poll_main -Derrno=nfc_test_errno -Dopen=nfc_test_open -Dclose=nfc_test_close -Dread=nfc_test_read -Dwrite=nfc_test_write -Dusleep=nfc_test_usleep -c userland/src/nfc_poll.c -o /tmp/nfc_poll.o
+          cc -std=c11 -Wall -Wextra -Werror tools/nfc-poll-test.c /tmp/nfc_poll.o -o /tmp/hakios-nfc-poll
+          /tmp/hakios-nfc-poll
+
+      - name: UFS archive, GPT & var_store tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Idrivers/storage -o /tmp/hakios-ufs-archive tools/ufs-archive-test.c
+          /tmp/hakios-ufs-archive
+          cc -std=c11 -Wall -Wextra -Werror -Idrivers/storage -o /tmp/hakios-ufs-gpt tools/ufs-gpt-test.c
+          /tmp/hakios-ufs-gpt
+          python3 tools/var-store-read.py selftest
+          python3 tools/var-store-read-test.py
+
+      - name: Metal .metallib parser fuzz/sanitizer test
+        run: sh tools/metallib-test.sh
+
+      - name: APFS tools self-test
+        run: tools/apfs/run-tests.sh
+
+      - name: SoC args & new-device generator tests
+        run: |
+          sh tools/soc-args-test.sh
+          python3 tools/soc-args-test-aoss.py
+          python3 tools/soc-args-test-reg.py
+          python3 tools/new-device-test.py
+
+  xnu-patch-check:
+    name: XNU Patch Compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify xnu/hakios.patch applies cleanly to xnu-8796.121.2
+        run: |
+          git clone -q --depth 1 --branch xnu-8796.121.2 https://github.com/apple-oss-distributions/xnu.git /tmp/xnu
+          git -C /tmp/xnu apply --check "$PWD/xnu/hakios.patch"

@@ -16,7 +16,7 @@ reached on either.** Neither is on by default: without `metal=1` the window serv
 | Route | Metal, `HakiosMetalCA`, hakios-metal (the Adreno's own PM4 packets), HakiosGPU | Metal, AdrenoMetal's frontend, metal2vulkan, Turnip, `hakios-drm`, HakiosGPU |
 | Shaders | AIR to NIR to ir3, by Mesa's compiler inside the process | AIR through metal2vulkan into Vulkan pipelines, which Turnip compiles |
 | Where the code is | `userland/src/HakiosMetalCA.m` and `hakios-metal/` here | `tools/mk-turnip.sh`, `tools/mk-m2v.sh`, `tools/m2v/`, `tools/mesa/`; the rest fetched by those scripts |
-| Whose | ours; the plug-in began as vcvkk's (origin **to verify**, [third-party licenses](../../THIRD_PARTY_LICENSES.md)) | [UniXNU](https://github.com/UniXNU/UniXNU)'s stack, ported from the Adreno 740 and a later system |
+| Whose | ours; the plug-in began as vcvkk's (origin **to verify**, [third-party licenses](../legal/THIRD_PARTY_LICENSES.md)) | [UniXNU](https://github.com/UniXNU/UniXNU)'s stack, ported from the Adreno 740 and a later system |
 | Build | `METAL_PLUGIN=ca` | `METAL_PLUGIN=ca TURNIP=1 M2V=1` |
 | Boot arguments | `gpu=1 metal=1 ca_metallib=...` | the same and `metal_m2v=1` |
 | Page swipe, frames a second | 100 to 104 | 50 to 57 |
@@ -194,4 +194,4 @@ meaning unknown.
 
 metal2vulkan is `GPL-2.0-or-later OR LGPL-3.0-or-later`. `M2V=1` links its runtime statically into the plug-in and `m2v_test`, so a
 binary built that way has obligations whichever you choose. Whether and how such a binary may be distributed is **to verify**, and none
-is distributed: [third-party licenses](../../THIRD_PARTY_LICENSES.md), [compliance](../../COMPLIANCE.md).
+is distributed: [third-party licenses](../legal/THIRD_PARTY_LICENSES.md), [compliance](../legal/COMPLIANCE.md).

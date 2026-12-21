@@ -4,6 +4,17 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.2.0 or v0.2.0-rc1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -12,13 +23,18 @@ jobs:
   release:
     name: Package and Publish Open-Source Prebuilt Release
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run compliance and provenance check
+      - name: Run release gate checks
         run: |
           python3 tools/provenance-check.py
+          python3 tools/docs-check.py
+          python3 tools/boot-args.py --check
+          python3 tools/drivers-check.py
 
       - name: Verify prebuilt open-source artifacts
         run: |
@@ -30,51 +46,58 @@ jobs:
           fi
 
       - name: Package release assets
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           mkdir -p release-dist
           tar -czf "release-dist/hakios-thyme-${TAG}-prebuilt.tar.gz" \
             prebuilt \
             LICENSE \
             NOTICE \
-            COMPLIANCE.md \
-            LEGAL.md \
+            docs/legal/COMPLIANCE.md \
+            docs/legal/LEGAL.md \
+            docs/legal/THIRD_PARTY_LICENSES.md \
             VERSION
           cp prebuilt/hakios-kernel "release-dist/hakios-kernel-${TAG}"
           cp prebuilt/loader.efi "release-dist/loader-${TAG}.efi"
-          (cd release-dist && sha256sum * > SHA256SUMS.txt)
+          (
+            cd release-dist
+            sha256sum "hakios-thyme-${TAG}-prebuilt.tar.gz" > "hakios-thyme-${TAG}-prebuilt.tar.gz.sha256"
+            sha256sum * > SHA256SUMS.txt
+          )
           ls -lh release-dist
 
       - name: Prepare release notes
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
           cat <<EOF > release-notes.md
           ## HakiOS for Xiaomi Mi 10S (\`thyme\`) — ${TAG}
 
+          **源码提交 / Source Commit**: [\`${SHORT_SHA}\`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
+
           ### 包含内容 / Included Open-Source Artifacts
-          - \`hakios-thyme-${TAG}-prebuilt.tar.gz\`: 开源预编译产物合集（XNU 内核 \`hakios-kernel\`、UEFI 引导 \`loader.efi\`、开源 \`userland/\` 组件与合规文档）
+          - \`hakios-thyme-${TAG}-prebuilt.tar.gz\` (+ \`.sha256\`): 开源预编译产物合集（XNU 内核 \`hakios-kernel\`、UEFI 引导 \`loader.efi\`、开源 \`userland/\` 组件与合规文档）
           - \`hakios-kernel-${TAG}\`: 独立 XNU 内核二进制
           - \`loader-${TAG}.efi\`: 独立 \`xnuloader\` UEFI 引导程序
           - \`SHA256SUMS.txt\`: 本次发布所有附件的 SHA-256 校验值
 
+          ### 快速开始与升级 / Quick Start & Upgrade
+          - **首次体验 / 完整指南**: [\`docs/user-guide.md\`](https://github.com/${{ github.repository }}/blob/${TAG}/docs/user-guide.md)
+          - **功能与实机验收状态**: [\`devices/thyme/CHECKLIST.md\`](https://github.com/${{ github.repository }}/blob/${TAG}/devices/thyme/CHECKLIST.md)
+          - **更新日志**: [\`CHANGELOG.md\`](https://github.com/${{ github.repository }}/blob/${TAG}/CHANGELOG.md)
+          - **安全提醒**: 进行任何分区或 \`boot_b\` 写入前，请先使用 \`tools/backup-partitions.py\` 备份关键分区；日常验证优先使用 RAM Boot（\`devices/thyme/ram-boot.sh\` / \`.bat\`）。
+
           ### 合规声明 / Compliance Notice
-          本 Release **仅包含本仓库开源源码编译生成的内核、引导与开源用户态组件**，不包含任何 Apple 专有系统镜像（IPSW / dyld 缓存 / 闭源框架）或高通/小米闭源固件。使用者需按照 [README.md](https://github.com/${{ github.repository }}/blob/${TAG}/README.md) 与 [devices/thyme/README.md](https://github.com/${{ github.repository }}/blob/${TAG}/devices/thyme/README.md) 的说明，使用自己合法获取的文件在本地完成解包与组装。
+          本 Release **仅包含本仓库开源源码编译生成的内核、引导与开源用户态组件**，不包含任何 Apple 专有系统镜像（IPSW / dyld 缓存 / 闭源框架）或高通/小米闭源固件。使用者需在本地使用自己合法获取的 IPSW 与自有设备固件完成解包与组装。
 
-          This release contains **only open-source artifacts built from this repository** (kernel, UEFI loader, and open-source userland components). No proprietary Apple IPSW/system files or Qualcomm/Xiaomi vendor firmware blobs are included. Follow \`README.md\` and \`devices/thyme/README.md\` to unpack and assemble the remaining components locally.
-
-          ### 刷机与测试提醒 / Safety Reminder
-          在进行任何分区写入前，请先使用 \`tools/backup-partitions.py\` 备份关键分区；日常验证优先使用 RAM Boot（\`./xl\` / \`devices/thyme/ram-boot.py\`）。
+          This release contains **only open-source artifacts built from this repository**. No proprietary Apple IPSW/system files or Qualcomm/Xiaomi vendor firmware blobs are included.
           EOF
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease || false }}
         run: |
           EXTRA_ARGS=()
-          if [[ "$TAG" == *-* ]]; then
+          if [[ "$TAG" == *-* || "$INPUT_PRERELEASE" == "true" ]]; then
             EXTRA_ARGS+=(--prerelease)
           fi
           gh release create "$TAG" \

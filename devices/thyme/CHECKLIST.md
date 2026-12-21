@@ -16,8 +16,8 @@ Status legend:
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz), thermal cap and staged startup-cap release |
 | CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | The default keeps CPU0 in UEFI. A protected RAM Boot ran XNU on CPU0 and the seven secondary cores. After XNU returned, CPU1 took over recovery from the APSS watchdog. [Probe](docs/power-validation.md#psci-recovery-core). |
-| GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`) |
-| GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes (`metal_apps=1` `backboardd` fix); `metal_apps=2` includes `/var/hakios/jb/Applications` persistent scope; system `MTLDevice` stability pending |
+| GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`); app `EAGLContext` + `CAEAGLLayer` presentation verified (**60 PASS / 8 FAIL [ES1/sharegroup] / 5 SKIP / 1 CRASH** on `SystemCheck` GPU Check, incl. `es2/es3.screen` 33–34 fps, 4× MSAA, GLKit, ETC2/ASTC/DXT) |
+| GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes; `metal_apps=2` includes `/var/jb/Applications` & `/var/hakios/jb/Applications` (Baidu Maps verified); `SystemCheck` Metal Check **58–60 PASS / 0 CRASH** (`metal.event`, `metal.lod.clamp`, `metal.depth.clamp`, `metal.swizzle`, `metal.enqueue` fixed); `mps`/`cvtexture`/`spritekit` remain |
 | Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |
 | Touchscreen | FocalTech `FTS521` | P0 | ✅ | Multi-touch, edge/home gestures, coordinate latency logging |
 | Physical Buttons | Power, Vol+ / Vol- (`PM8150 PON` / `GPIO6`) | P0 | ✅ | Press/release, screenshot chord, reboot/wake |
@@ -92,8 +92,8 @@ Status legend:
 | Layer | Status | Scope & Notes |
 |---|---|---|
 | Security & Privacy | 🚧 | TCC permission prompts work; Keychain persistence, passcode/FOD BiometricKit pending |
-| Install, Storage & Dual-Boot | 🚧 | RAM boot, large xattr restore and archive export CRC verified on thyme. QEMU verified interrupted exports and two-slot recovery. QEMU booted SpringBoard from native UFS. HFSX replay restored file data, metadata and SQLite WAL after SIGKILL. Offline F2FS shrink and GPT rollback preserved test data. System restore after an interrupted update booted SpringBoard with HFSX intact. Device installation and dual-boot pending. See [install status](../../docs/install-safe.md). |
-| Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; deep-sleep alarm/notifications pending |
+| Install, Storage & Dual-Boot | ✅ | RAM boot, large xattr restore and archive export CRC verified on thyme. Persistent `darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`, persistent `/var/jb -> /private/var/hakios/jb`, Stage 5 `boot_b` cable-free dual-boot with 10 s OpenCore Boot Menu, `ab_switch_back()` / `bBootLunEn` auto-return to Android `_a`, and zero-touch `boot-hakios.sh --auto` verified on device. See [install status](../../docs/install-safe.md). |
+| Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; `coreduetd`/`biomed` denied to drop idle load from `14.82` to `~1.2`; deep-sleep alarm/notifications pending |
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
 | System Interaction | 🚧 | zh-Hans UI, all 6 `PingFangSC` weights retained (fixing thin-weight tofu boxes such as FaceTime), `zh-Hans LinguisticData` (`RequiredAssets_zh-Hans.bundle` / `RequiredAssets_zh.bundle`) for Chinese Pinyin candidate input, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |
 | App Ecosystem | ✅ | `Sileo` (11 CN repos), `TrollStore` (`ldid`), `TrollApps` (6 CN sources), `WebKit` |

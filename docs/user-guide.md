@@ -1,0 +1,154 @@
+# 小米 10S（`thyme`）HakiOS 快速开始与体验指南
+
+本指南覆盖 **RAM 临时启动版（推荐新手）** 与 **UFS 持久化免线双启动版** 的完整准备、备份、启动、源码构建与调试流程。
+
+> [!WARNING]
+> 本项目仍处于实验阶段。涉及分区或 `boot_b` 写入前，**请务必先完整备份关键分区与个人数据**。严禁修改 `boot_a` 或基带校准分区（`modemst1/2`、`fsg`、`persist`）。
+
+---
+
+## 1. 环境与前置条件
+
+- **手机**：已解锁 Bootloader 的小米 10S（`thyme`，SM8250-AC），处于 Android 系统并已开启、授权 **USB 调试**（持久化双系统另需 root）。
+- **电量与线缆**：建议电量 ≥ 40%、电池温度 < 40 °C，使用可靠数据线直连主板 USB 口。
+- **电脑**：Windows / Linux / macOS，安装 **Python 3.8+**。首次运行启动脚本时会自动下载 [Google Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 至本地缓存。
+- **合规输入**（需自行准备，本仓库与 Release **均不分发**）：
+  - `iPhone10,3_16.5_Restore.ipsw`（用于本地解包未修改的 iOS 16.5 用户态）
+  - 从自己手机提取的硬件固件（`fw-gpu`、`fw-wifi`、`fw-bluetooth`、`fw-audio`、`fw-camera`、`fw-haptic`、`fw-slpi`、`fw-sensors`、`fw-modem-sdx55m` 等）
+
+---
+
+## 2. 必做：备份关键分区
+
+在任何 UFS 或 `boot_b` 写入之前，先使用只读备份工具保存原厂分区与校验值：
+
+```sh
+python3 tools/backup-partitions.py
+```
+
+备份目录会包含 SHA-256 校验清单与人工恢复说明 `restore.txt`。该脚本默认只读取、不向手机写入任何数据。
+
+---
+
+## 3. 模式 A：RAM 临时启动（零风险，推荐）
+
+RAM 版完全运行在内存中，**不修改手机 UFS 分区与 Android 用户数据**，重启即可回到 Android。
+
+1. 将同一次构建产出的 4 个文件放入仓库根目录下的 `thyme-bundle/`：
+   - `xnu-usb.img`
+   - `hakios-kernel`
+   - `root.apfs`
+   - `system.apfs`
+2. 按宿主机系统执行一键启动：
+   - **Windows**（双击或 PowerShell 运行）：
+     ```powershell
+     .\devices\thyme\ram-boot.bat
+     ```
+   - **Linux / macOS**：
+     ```sh
+     sh devices/thyme/ram-boot.sh
+     ```
+3. 若有获授权的私有 HTTPS 清单，可附加 `--bundle-url` 自动下载并校验 SHA-256：
+   ```sh
+   sh devices/thyme/ram-boot.sh --bundle-url https://your-host/thyme-ram-boot.json
+   ```
+
+> 详细参数与异常排查见 [`devices/thyme/docs/ram-boot.md`](../devices/thyme/docs/ram-boot.md)。
+
+---
+
+## 4. 模式 B：UFS 持久化免线双启动
+
+UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独立 `darwin` 分区，Android 保留在 `_a` 槽位，HakiOS 引导镜像写入闲置 `_b` 槽位（`boot_b`）。
+
+- **开机菜单**：进入 `boot_b` 后显示 10 秒 OpenCore 引导菜单；超时或选择返回时自动调用 `ab_switch_back()` 恢复 `_a` 槽位、同步 `vbmeta_system` 并切回 UFS `bBootLunEn=1`，免电脑回到 Android。
+- **从 Android 一键重启进入 HakiOS**：
+  ```sh
+  adb shell su -c "sh /data/local/tmp/boot-hakios.sh"
+  # 零触控直进 HakiOS（写入一次性 HAKIOS_AUTO_ONCE 标记，跳过菜单倒计时）
+  adb shell su -c "sh /data/local/tmp/boot-hakios.sh --auto"
+  ```
+- **安全与回滚**：
+  - 始终通过 `fastboot flash boot_b <image>` 更新 HakiOS 引导，**不要覆盖 `boot_a`**。
+  - 若需彻底卸载并回收空间，按 [`docs/install-safe.md`](install-safe.md) 写回备份的 GPT 与原厂分区表。
+  - 分区规划与校验脚本：`python3 tools/userdata-carve.py`（仅打印手工命令，默认不写手机）。
+
+---
+
+## 5. 从源码构建（Linux / WSL2）
+
+1. 检查构建环境并选择 `thyme` 配置：
+   ```sh
+   make doctor
+   make thyme_defconfig
+   ```
+2. 本地解包你自备的 iOS 16.5 IPSW：
+   ```sh
+   make unpack IPSW=/path/to/iPhone10,3_16.5_Restore.ipsw
+   ```
+3. 构建 XNU 内核（修改 `devices/thyme/drivers/` 后自动同步并更新 `./hakios-kernel`）：
+   ```sh
+   tools/make-kernel.sh -j8
+   ```
+4. 构建用户态与 `hakios-metal`：
+   ```sh
+   # 可选：启用第三方 App Metal（metal_apps=2）
+   ninja -C xnu-deps/build/mesa/build-softpipe-freedreno src/compiler/air/libair.a
+   source ./xnu-env.sh && make -C hakios-metal ios MESA=1
+
+   # RAM 版 root-ssh.apfs
+   SCENE=ssh METAL_PLUGIN=ca ./devices/thyme/build-root.sh
+
+   # UFS 持久化版（需保持 standalone-payload.bin <= 66,060,288 字节）
+   cd userland
+   env -u SHARE REST=1 BLUETOOTH=1 ADSP=1 GL=1 STOREFRONT=1 DEVICE=thyme \
+     METAL_PLUGIN=ca NO_JB=1 FLASHBOOT=1 CRYPTEXES=flash SLPI=1 RC_JOBS=rc.jobs.ssh ./build.sh
+   ```
+5. 打包独立引导镜像 `xnu-standalone.img`（用于 `boot_b`）：
+   ```sh
+   ARGS=$(cat devices/thyme/ram.args)
+   python3 xnuloader/mkpayload.py \
+     -o out/thyme-darwin/standalone-payload.bin \
+     loader.efi=xnuloader/loader-thyme.efi \
+     kernel=./hakios-kernel \
+     ramdisk=out/thyme-darwin/root-flash-nojb.apfs \
+     resident=out/thyme-darwin/flashboot-nojb.apfs \
+     --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2"
+   python3 mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
+     --shim out/thyme-boot/shim.bin -p out/thyme-darwin/standalone-payload.bin \
+     -o out/thyme-darwin/xnu-standalone.img
+   ```
+
+> 预编译开源产物（内核与 `xnuloader`）可从 [Releases](https://github.com/printlndarling/hakios-thyme/releases) 获取，用于跳过内核编译步骤。
+
+---
+
+## 6. 调试、USB 模式与常见问题
+
+### Wi-Fi HDB SSH（默认推荐，保留内核实时日志）
+
+```sh
+python3 tools/hdb.py --host <手机IP> shell -- /var/jb/bin/sh -c 'uname -a; uptime'
+```
+
+- 启动应用：`/var/jb/usr/bin/uiopen -b <bundle_id>`
+- 触控自动化：`/redwood/bin/rwtouch tap <0..1> <0..1>`、`swipe`
+- 实时截图（`xnuloader` USB 模式下）：`./xl screenshot out.png`
+
+### USB 模式切换
+
+| 启动参数 | 模式 | 用途 |
+|---|---|---|
+| 默认 | `xnuloader` USB 日志通道 | 查看 `.live` 内核实时日志与 `./xl screenshot`，用户态走 Wi-Fi SSH |
+| `XL_USB_HANDOFF=1 usb_gadget=2` | 纯 USB HDB (`1209:0001`) | `tools/hdb.py --usb` 直连（Linux 原生 `libusb-1.0` / Windows WinUSB） |
+| `usb_gadget=3` | Apple 设备模拟 (`05ac:12a8`) | PC 端爱思助手识别、电池/诊断读取、流式 TLS 安装 IPA |
+
+### 大体积 IPA 安装
+
+RAM 环境下 `/private/var` 容量有限，建议用单份流式解包方式直接写入 `/var/jb/Applications`（或持久化 `/var/hakios/jb/Applications`），再用 `/var/jb/Applications/TrollStore.app/ldid -s` 签名并执行 `/var/jb/usr/bin/uicache -a`。
+
+### 常见问题
+
+- **进入 Fastboot 后电脑识别不到手机？** 检查数据线是否直连主板 USB 口；Windows 请安装 Android Bootloader / WinUSB 驱动；Linux 请配置 `udev` 规则。
+- **为什么不提供完整刷机包下载？** 本项目严格遵守合规边界，不包含 Apple IPSW/dyld/闭源框架与高通/小米闭源固件，详见 [`docs/legal/LEGAL.md`](legal/LEGAL.md) 与 [`docs/legal/COMPLIANCE.md`](legal/COMPLIANCE.md)。
+- **需要更多排错细节？** 查看 [`devices/thyme/docs/debug.md`](../devices/thyme/docs/debug.md) 与 [`devices/thyme/CHECKLIST.md`](../devices/thyme/CHECKLIST.md)。

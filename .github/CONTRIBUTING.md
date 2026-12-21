@@ -19,7 +19,7 @@
 
 ## Legal and licensing
 
-- HakiOS is an independent research project and is not affiliated with Apple. See `LEGAL.md`.
+- HakiOS is an independent research project and is not affiliated with Apple. See `docs/legal/LEGAL.md`.
 - The kernel patch and files are APSL 2.0 (derived from XNU); everything else is MIT, but for a
   patch to third-party code, which keeps that code's license. Do not relabel XNU-derived code as MIT. New third-party code goes into `NOTICE` and
   `THIRD_PARTY_LICENSES.md` with its origin and license.
@@ -38,7 +38,5 @@
 
 ## CI
 
-`ci/github-check.yml` is a GitHub Actions workflow (Python compiles, scripts parse, no Apple
-files or pictures in the tree, the kernel patch applies to Apple's tag). Enable it by copying it
-to `.github/workflows/check.yml`; a push that adds it needs a token with the `workflow` scope,
-or do it in the web editor.
+`.github/workflows/ci.yml` is the GitHub Actions workflow (Python/shell syntax, docs links, provenance, host unit tests,
+and XNU patch compatibility check). It runs automatically on pushes to `main`, pull requests, and manual dispatch.

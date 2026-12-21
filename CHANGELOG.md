@@ -19,6 +19,18 @@ changes to it; the scripts named fetch the release and put the changes on.
 - the build tools: Apple's [libdispatch](https://github.com/apple-oss-distributions/libdispatch), [libpthread](https://github.com/apple-oss-distributions/libpthread) and [AvailabilityVersions](https://github.com/apple-oss-distributions/AvailabilityVersions), [bootstrap_cmds](https://github.com/markmentovai/bootstrap_cmds), [unifdef](https://github.com/fanf2/unifdef), the [macOS 13.3 SDK](https://github.com/joseluisq/macosx-sdks) and the [iPhoneOS 16.5 SDK](https://github.com/theos/sdks) -- `xnu-deps/setup.sh`
 - not fetched by anything here: the Darwin 16.5 user space, which you lay out from your own IPSW (`sysimage/`), and the phone's own firmware, pulled from its Android (`fw-*`)
 
+## [Unreleased] — Xiaomi Mi 10S (`thyme`)
+
+### 2026-12: Graphics, Dual-Boot, Ecosystem & Repo Cleanup
+
+- **App OpenGL ES 3.2 (`EAGLContext`)**: aligned `struct eagl` with Darwin `_EAGLContextPrivate`, added non-window-server Mesa passthrough in `eagl.c`, lazy-loaded `libhakios.gl.dylib` in `inject_hfr.c`, hooked `+[EAGLContext setCurrentContext:]` with balanced `CFRetain`, and implemented double-buffered `IOSurface` `renderbufferStorage:fromDrawable:` / `presentRenderbuffer:` (`SystemCheck` GPU Check: **13 → 60 PASS**, including `es2/es3.screen`, 4× MSAA, GLKit, ETC2/ASTC/DXT)
+- **Metal (`hakios-metal` / `HakiosMetalCA`)**: fixed waiter-thread queue dealloc `SIGABRT`, added `RGB9E5Float`, multi-level texture views, `enqueue` ordering, depth clamp, per-binding sampler LOD clamp, texture descriptor swizzle, inline comparison samplers, ordered `kernelEndTime`, and `MTLSharedEventListenerInternal` fallback (`SystemCheck` Metal Check: **58–60 PASS / 0 CRASH**)
+- **UFS Persistence & Stage 5 Dual-Boot**: verified persistent `darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`, `boot_b` cable-free dual-boot with 10 s OpenCore Boot Menu, `ab_switch_back()` Type GUID filtering / `boot_a` successful bit / `vbmeta_system` sync / UFS `bBootLunEn` restore, and zero-touch `boot-hakios.sh --auto` (`HAKIOS_AUTO_ONCE`)
+- **Idle CPU & Stability**: denied `coreduetd` and `biomed` in `mkjobs.py` (idle load `14.82` → `~1.2`)
+- **Camera, Audio, Cellular & Sensors**: fixed `mediaserverd` `BWMultiFilterThumbnailNode` crash, rear AE/AF sweep & `MD_ZOOM` sharpening; added dual-SIM VoLTE earpiece/speakerphone switching and `volte_rtp` jitter buffer/PLC; `200 Hz` SLPI IMU + AP fusion Compass/Level + `SNS_SERVICE` delayed lookup retry
+- **Apple Services, USB & Localization**: integrated on-device `sapd` (`STOREFRONT=1`, CN App Store catalog) and crash-free stock Weather; added `usb_gadget=3` Apple `05ac:12a8` i4Tools recognition & native Linux `libusb-1.0` `hdb --usb`; retained all 6 `PingFangSC` weights and `zh-Hans LinguisticData` for Pinyin input
+- **Repository, Docs & CI/CD**: moved legal/community docs under `docs/legal/`, `CONTRIBUTING.md` under `.github/`, `README.uk.md` under `docs/i18n/`, unified `ci/github-check.yml` into `.github/workflows/ci.yml` (3 parallel jobs), added `docs/user-guide.md`, and upgraded `.github/workflows/release.yml` with gate checks and `workflow_dispatch`
+
 ## 2026-11-05: 2.3.4
 
 - metal: a pipeline CoreAnimation makes at run time, which its library does not hold, gets the nearest variant of the same kind and not one that draws something else. That was the red at the top of the default wallpaper (its head was not drawn), the white band behind the status bar (`darkenSourceOver`), and materials like the Weather widget's
