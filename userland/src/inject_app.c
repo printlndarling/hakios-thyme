@@ -531,6 +531,9 @@ static void
 watched_onboard_did_appear(id self, SEL cmd, BOOL animated)
 {
 	orig_onboard_did_appear(self, cmd, animated);
+	if (!cls_is_sileo_privacy(class_getName(object_getClass(self)))) {
+		return;
+	}
 	say("hakios: Sileo: auto-dismissing Canister OnboardingViewController\n",
 	    sizeof("hakios: Sileo: auto-dismissing Canister OnboardingViewController\n") - 1);
 	((void (*)(id, SEL, BOOL, id))objc_msgSend)(self, sel_registerName("dismissViewControllerAnimated:completion:"), NO, nil);
@@ -591,11 +594,22 @@ install_sileo_ui_fixes(void)
 			sileo_present_hooked = 1;
 		}
 	}
-	if (!sileo_onboard_hooked && objc_getClass("_TtC10Onboarding24OnboardingViewController") != Nil) {
-		watch("_TtC10Onboarding24OnboardingViewController", "viewDidAppear:",
-		    (IMP)watched_onboard_did_appear, &orig_onboard_did_appear);
-		if (orig_onboard_did_appear != NULL) {
-			sileo_onboard_hooked = 1;
+	if (!sileo_onboard_hooked) {
+		Class onboardCls = objc_getClass("_TtC10Onboarding24OnboardingViewController");
+		if (onboardCls != Nil) {
+			SEL sel = sel_registerName("viewDidAppear:");
+			Method m = class_getInstanceMethod(onboardCls, sel);
+			if (m != NULL) {
+				IMP cur = method_getImplementation(m);
+				if (class_addMethod(onboardCls, sel, (IMP)watched_onboard_did_appear, method_getTypeEncoding(m))) {
+					orig_onboard_did_appear = (void (*)(id, SEL, BOOL))cur;
+				} else if (cur != (IMP)watched_onboard_did_appear) {
+					orig_onboard_did_appear = (void (*)(id, SEL, BOOL))method_setImplementation(m, (IMP)watched_onboard_did_appear);
+				}
+				if (orig_onboard_did_appear != NULL) {
+					sileo_onboard_hooked = 1;
+				}
+			}
 		}
 	}
 	if (!sileo_pkg_hooked) {

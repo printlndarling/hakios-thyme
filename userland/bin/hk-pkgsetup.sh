@@ -4,6 +4,7 @@
 # mainland-China-accessible Rootless Sileo repos and TrollApps JSON sources.
 log=/private/var/tmp/pkgsetup.log
 exec >>"$log" 2>&1
+export PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:$PATH"
 
 say() {
 	echo "$*"
@@ -64,33 +65,53 @@ fi
 LDID_VER="v2.1.5-procursus7-new"
 if [ -d /Applications/TrollStore.app ]; then
 	NO_UICACHE=1 /var/jb/bin/sh /redwood/bin/hk-appinstall.sh TrollStore.app com.opa334.TrollStore
-	if [ -f /redwood/share/tsldid/ldid ] && [ -d /var/jb/Applications/TrollStore.app ]; then
-		/var/jb/usr/bin/cp /redwood/share/tsldid/ldid /var/jb/Applications/TrollStore.app/ldid
-		/var/jb/usr/bin/chmod 755 /var/jb/Applications/TrollStore.app/ldid
-		printf '%s' "$LDID_VER" > /var/jb/Applications/TrollStore.app/ldid.version
-		/var/jb/usr/bin/chmod 644 /var/jb/Applications/TrollStore.app/ldid.version
+fi
+if [ -d /var/jb/Applications/TrollStore.app ]; then
+	if [ -f /redwood/share/tsldid/ldid ]; then
+		if [ ! -x /var/jb/Applications/TrollStore.app/ldid ]; then
+			/var/jb/usr/bin/cp /redwood/share/tsldid/ldid /var/jb/Applications/TrollStore.app/ldid
+			/var/jb/usr/bin/chmod 755 /var/jb/Applications/TrollStore.app/ldid
+		fi
+		if [ "$(cat /var/jb/Applications/TrollStore.app/ldid.version 2>/dev/null)" != "$LDID_VER" ]; then
+			printf '%s' "$LDID_VER" > /var/jb/Applications/TrollStore.app/ldid.version
+			/var/jb/usr/bin/chmod 644 /var/jb/Applications/TrollStore.app/ldid.version
+		fi
 	fi
-	# Wait for containermanagerd so MCM container + ldid are created reliably
-	k=0
-	mcm_ok=0
-	while [ "$k" -lt 45 ]; do
-		if /redwood/bin/mcm_test com.opa334.TrollStore /var/jb/Applications/TrollStore.app /redwood/share/tsldid/ldid; then
-			mcm_ok=1
+	# Check whether the MCM bundle container is already provisioned (persistent UFS fast path)
+	ts_ready=0
+	for app in /var/containers/Bundle/Application/*/TrollStore.app; do
+		if [ -x "$app/ldid" ] && [ "$(cat "$app/ldid.version" 2>/dev/null)" = "$LDID_VER" ]; then
+			ts_ready=1
 			break
 		fi
-		sleep 2
-		k=$((k + 1))
 	done
-	for app in /var/containers/Bundle/Application/*/TrollStore.app; do
-		[ -d "$app" ] || continue
-		/var/jb/usr/bin/cp /redwood/share/tsldid/ldid "$app/ldid"
-		/var/jb/usr/bin/chmod 755 "$app/ldid" "$app/TrollStore" "$app/PersistenceHelper" "$app/trollstorehelper" 2>/dev/null || true
-		printf '%s' "$LDID_VER" > "$app/ldid.version"
-		/var/jb/usr/bin/chmod 644 "$app/ldid.version"
-		say "pkgsetup: TrollStore container ldid ready at $app (attempt $k)"
-	done
-	if [ "$mcm_ok" -eq 0 ]; then
-		say "pkgsetup: WARNING mcm_test timed out after $k attempts"
+	if [ "$ts_ready" -eq 0 ]; then
+		# Wait for containermanagerd so MCM container + ldid are created reliably
+		k=0
+		mcm_ok=0
+		while [ "$k" -lt 45 ]; do
+			if /redwood/bin/mcm_test com.opa334.TrollStore /var/jb/Applications/TrollStore.app; then
+				mcm_ok=1
+				break
+			fi
+			sleep 2
+			k=$((k + 1))
+		done
+		for app in /var/containers/Bundle/Application/*/TrollStore.app; do
+			[ -d "$app" ] || continue
+			if [ -f /redwood/share/tsldid/ldid ]; then
+				/var/jb/usr/bin/cp /redwood/share/tsldid/ldid "$app/ldid"
+			fi
+			/var/jb/usr/bin/chmod 755 "$app/ldid" "$app/TrollStore" "$app/PersistenceHelper" "$app/trollstorehelper" 2>/dev/null || true
+			printf '%s' "$LDID_VER" > "$app/ldid.version"
+			/var/jb/usr/bin/chmod 644 "$app/ldid.version"
+			say "pkgsetup: TrollStore container ldid ready at $app (attempt $k)"
+		done
+		if [ "$mcm_ok" -eq 0 ]; then
+			say "pkgsetup: WARNING mcm_test timed out after $k attempts"
+		fi
+	else
+		say "pkgsetup: TrollStore container ldid already ready"
 	fi
 	if [ -f /redwood/share/trollstore/com.opa334.TrollStore.plist ] && [ ! -f /var/mobile/Library/Preferences/com.opa334.TrollStore.plist ]; then
 		/var/jb/usr/bin/cp /redwood/share/trollstore/com.opa334.TrollStore.plist /var/mobile/Library/Preferences/com.opa334.TrollStore.plist
