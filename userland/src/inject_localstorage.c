@@ -7,6 +7,9 @@
  *   - fpfs_fget_parent_syncroot(fd, &id) in FileProvider.framework calls ffsctl(0x40084a4a)
  *     via an internal shared-cache stub that __DATA,__interpose cannot intercept; patch it
  *     copy-on-write inside LocalStorageFileProvider to report no syncroot (id = 0).
+ *   - fpfs_pkg_dirstat(fd, ...) issues APFSIOC_MAINTAIN_DIR_STATS which returns ENOTTY (25)
+ *     on HFS, whereas fpfs_fgethandle() only tolerates ENOTSUP (45); patch it copy-on-write
+ *     to return -1 with errno = ENOTSUP so subfolders (e.g. Downloads) open properly.
  */
 #include <dlfcn.h>
 #include <errno.h>
@@ -98,6 +101,39 @@ patch_parent_syncroot(void)
 	(void)vm_protect(mach_task_self(), page, 0x4000, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
 }
 
+static int
+my_fpfs_pkg_dirstat(void)
+{
+	errno = ENOTSUP;
+	return -1;
+}
+
+static void
+patch_pkg_dirstat(void)
+{
+	void *fn = dlsym(RTLD_DEFAULT, "fpfs_pkg_dirstat");
+	uintptr_t page;
+	uint32_t *ins;
+	uint64_t target;
+
+	if (fn == NULL) {
+		return;
+	}
+	page = (uintptr_t)fn & ~(uintptr_t)0x3fffUL;
+	if (vm_protect(mach_task_self(), page, 0x4000, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+		return;
+	}
+	target = (uint64_t)(uintptr_t)my_fpfs_pkg_dirstat;
+	ins = (uint32_t *)fn;
+	ins[0] = 0x58000050U;	/* ldr x16, .+8 */
+	ins[1] = 0xd61f0200U;	/* br  x16 */
+	ins[2] = (uint32_t)(target & 0xffffffffU);
+	ins[3] = (uint32_t)(target >> 32);
+	sys_icache_invalidate(fn, 16);
+	(void)vm_protect(mach_task_self(), page, 0x4000, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+}
+
 __attribute__((constructor))
 static void
 lsfp_init(void)
@@ -109,4 +145,5 @@ lsfp_init(void)
 	}
 	patch_ffsctl_got();
 	patch_parent_syncroot();
+	patch_pkg_dirstat();
 }
