@@ -92,20 +92,20 @@ stamp=$(date +%H%M%S)
 mkdir -p logs
 out=logs/$stamp-metal.txt
 
-echo "metal-run: the phone is $(./xl state)"
-./xl enter || { echo "metal-run: the phone did not reach the loader (./xl state; docs/windows.md, When something goes wrong)"; exit 1; }
+echo "metal-run: the phone is $(./scripts/xl state)"
+./scripts/xl enter || { echo "metal-run: the phone did not reach the loader (./scripts/xl state; docs/windows.md, When something goes wrong)"; exit 1; }
 if [ "$UPLOAD" = 1 ]; then
-	./xl ramdisk userland/system.apfs || { echo "metal-run: the system image did not upload"; exit 1; }
+	./scripts/xl ramdisk userland/system.apfs || { echo "metal-run: the system image did not upload"; exit 1; }
 fi
 
 shots_pid=
 if [ "$SHOTS" -gt 0 ] 2>/dev/null; then
 	mkdir -p logs/$stamp-shots
-	( sleep 30; i=0; while [ $i -lt $(( SECS / SHOTS )) ]; do ./xl screenshot logs/$stamp-shots/$i.png >/dev/null 2>&1; i=$((i + 1)); sleep "$SHOTS"; done ) &
+	( sleep 30; i=0; while [ $i -lt $(( SECS / SHOTS )) ]; do ./scripts/xl screenshot logs/$stamp-shots/$i.png >/dev/null 2>&1; i=$((i + 1)); sleep "$SHOTS"; done ) &
 	shots_pid=$!
 fi
 echo "metal-run: $SECS s with: $ARGS"
-XL_CMDLINE="$ARGS" XL_SECS=$SECS XL_FOLLOW=${XL_FOLLOW:-10} XL_FOLLOW_KEEP=1 ./xl run
+XL_CMDLINE="$ARGS" XL_SECS=$SECS XL_FOLLOW=${XL_FOLLOW:-10} XL_FOLLOW_KEEP=1 ./scripts/xl run
 status=$?
 [ -n "$shots_pid" ] && kill "$shots_pid" 2>/dev/null
 log=logs/$(readlink logs/last.log 2>/dev/null || ls -t logs/*-run.log 2>/dev/null | head -1 | xargs -n1 basename)

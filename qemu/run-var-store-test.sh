@@ -6,7 +6,7 @@ W=qemu/var-store-test
 kernel="${KERNEL:-hakios-kernel}"
 # An existing APFS directory rejects setxattr before the fresh RAMFS is mounted.
 mkdir -p "$W/root/dev" "$W/root/private/var/dir" "$W/root/archive" "$W/root/sbin"
-. ./xnu-env.sh
+. ./scripts/xnu-env.sh
 cc=(xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin)
 link=(-Wl,-e,_start -Wl,-pagezero_size,0x100000000)
 "${cc[@]}" -Iuserland/libmini -c userland/libmini/mini.c -o "$W/mini.o"

@@ -21,22 +21,22 @@ ARGS=$(tr -d '\n' < devices/thyme/ram.args)
 [ -f "$SYSTEM_IMAGE" ] || { echo "jiggle: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "jiggle: no scenario image: $SCENE" >&2; exit 1; }
 
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "jiggle: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "jiggle: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "jiggle: Android did not come back" >&2; exit 1; }
 fi
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	sleep "${JIGGLE_CAPTURE:-95}"
-	./xl screenshot "${JIGGLE_SCREENSHOT:-logs/jiggle-gl.png}" || true
+	./scripts/xl screenshot "${JIGGLE_SCREENSHOT:-logs/jiggle-gl.png}" || true
 ) &
 CAPTURE_PID=$!
 stop_capture() {
@@ -50,7 +50,7 @@ XL_SECS=${XL_SECS:-120} \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./xl run
+	./scripts/xl run
 
 stop_capture
 wait "$CAPTURE_PID" || true

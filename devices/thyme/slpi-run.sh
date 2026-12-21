@@ -32,15 +32,15 @@ echo "slpi-run: our kernel arguments are ${#ARGS} characters (about 420 fit befo
 # A loader that has just been booted has no system image staged, and there is no way to ask
 # it: entering is idempotent (it only boots the loader image when not already there) and the
 # upload costs about two minutes, so both are done for every run.
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 XL_SECS=${XL_SECS:-40} \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-0} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./xl run
+	./scripts/xl run
 
 if [ "${1:-}" = "--reboot" ]; then
-	./xl reboot
+	./scripts/xl reboot
 fi

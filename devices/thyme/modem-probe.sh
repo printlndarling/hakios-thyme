@@ -55,14 +55,14 @@ XL_SECS=${XL_SECS:-90}
 	echo "modem-probe: note: no fw-modem-sdx55m/sbl1.mbn here; the scene had better carry one"
 
 # A second kernel in one loader session is not reliable. Start from Android.
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "modem-probe: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "modem-probe: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "modem-probe: Android did not come back" >&2; exit 1; }
 fi
 
 # pcie2_img is the driver's default (1) when it is left out: the twelve
@@ -96,11 +96,11 @@ if [ "${#CMDLINE}" -gt "$BUDGET" ]; then
 	fi
 fi
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 XL_SECS=$XL_SECS XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} XL_RAMDISK="$SCENE" \
 	XL_CMDLINE="$CMDLINE" \
-	./xl run
+	./scripts/xl run
 
 LOG=$(ls -t logs/*-run.log | sed -n 1p)
 [ -n "$LOG" ] || { echo "modem-probe: no run log" >&2; exit 1; }

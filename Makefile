@@ -4,7 +4,7 @@
 #   make                 help
 #   make unpack IPSW=F   the OS files out of your own Darwin userland 16.5 IPSW into sysimage/ (sysimage/unpack.sh)
 #   make images          userland/root.apfs and userland/system.apfs (userland/build.sh)
-#   make kernel          the kernel from source (xnu/apply.sh, xnu-deps/setup.sh, xnu-build.sh)
+#   make kernel          the kernel from source (xnu/apply.sh, xnu-deps/setup.sh, scripts/xnu-build.sh)
 #   make loader          the boot loader, with identity.h made from your IPSW (xnuloader/build.sh)
 #   make firmware        the phone's firmware off the phone over adb (devices/$(DEVICE)/pull-firmware.sh)
 #   make qemu            a 20-minute session in QEMU (needs the Darwin images)
@@ -95,7 +95,7 @@ loader-open:
 
 # `hello` on its own: a static, raw-syscall program (no Darwin SDK, no Apple libraries).
 hello:
-	. ./xnu-env.sh && xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding \
+	. ./scripts/xnu-env.sh && xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding \
 		-fno-stack-protector -fno-builtin -Wl,-e,_start -Wl,-pagezero_size,0x100000000 \
 		-o userland/hello userland/src/hello.c
 

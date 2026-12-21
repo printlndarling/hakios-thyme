@@ -107,16 +107,16 @@ if [ "${VERIFY_ONLY:-0}" = 1 ]; then
 	exit 0
 fi
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 (
 	sleep "${WIFI_CAPTURE_DELAY:-145}"
-	./xl screenshot "${WIFI_SCREENSHOT:-logs/wirelessregress-wifi.png}" || true
+	./scripts/xl screenshot "${WIFI_SCREENSHOT:-logs/wirelessregress-wifi.png}" || true
 	# The full wireless scene opens Bluetooth Settings at about 205 s and keeps it open
 	# for 35 s. Capture after discovery has had time to populate the device list; capturing
 	# on the same tick as the transition only records the expected spinner.
 	sleep "$(( ${BT_CAPTURE_DELAY:-225} - ${WIFI_CAPTURE_DELAY:-145} ))"
-	./xl screenshot "${BT_SCREENSHOT:-logs/wirelessregress-bt.png}" || true
+	./scripts/xl screenshot "${BT_SCREENSHOT:-logs/wirelessregress-bt.png}" || true
 ) &
 CAPTURE_PID=$!
 stop_capture() {
@@ -130,7 +130,7 @@ XL_SECS=${XL_SECS:-230} \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENARIO" \
 XL_CMDLINE="$ARGS" \
-	./xl run
+	./scripts/xl run
 stop_capture
 wait "$CAPTURE_PID" || true
 CAPTURE_PID=

@@ -51,7 +51,7 @@ if [ ! -f "$IMG" ]; then
 	"${MKFS:-mkfs.hfsplus}" -s -J -U 0 -G 0 -M 755 -v Data "$IMG" || exit 1
 fi
 IMG=$(realpath "$IMG") || exit 1
-. ./xnu-env.sh
+. ./scripts/xnu-env.sh
 xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS${XNU_SDK_VERSION}.sdk" \
 	-Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin "${defines[@]}" \
 	-Wl,-e,__start -Wl,-pagezero_size,0x100000000 -o $W/root/sbin/launchd userland/src/hfs_test.c || exit 1

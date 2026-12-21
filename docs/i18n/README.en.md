@@ -9,9 +9,9 @@
 ![Device](https://img.shields.io/badge/Device-Xiaomi%20Mi%2010S%20(thyme)-FF6900?style=flat-square)
 ![SoC](https://img.shields.io/badge/SoC-SM8250--AC%20(SD870)-3253DC?style=flat-square)
 ![Kernel](https://img.shields.io/badge/XNU-8796.121.2%20(iOS%2016.5)-000000?style=flat-square)
-[![License](https://img.shields.io/badge/License-APSL--2.0%20%2F%20MIT-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-APSL--2.0%20%2F%20MIT-blue?style=flat-square)](../../LICENSE)
 
-[中文](README.md) · English · [Українська](docs/i18n/README.uk.md)
+[中文](../../README.md) · English · [Українська](README.uk.md)
 
 [Highlights](#1-highlights) · [Status](#2-support-status) · [Quick Start](#3-quick-start) · [FAQ](#4-faq) · [Layout](#5-repository-layout) · [Legal](#6-legal--credits)
 
@@ -34,7 +34,7 @@
 
 ✅ Verified on Mi 10S　🟡 Working / In Progress　❌ Not yet supported
 
-> Granular acceptance items and logs live in [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md); recent milestones are tracked in [`CHANGELOG.md`](CHANGELOG.md).
+> Granular acceptance items and logs live in [`devices/thyme/CHECKLIST.md`](../../devices/thyme/CHECKLIST.md); recent milestones are tracked in [`CHANGELOG.md`](../../CHANGELOG.md).
 
 | Status | Subsystem | Details |
 | :---: | --- | --- |
@@ -60,7 +60,7 @@
 
 ## 3. Quick Start
 
-For the complete step-by-step guide (backup, RAM boot, UFS dual-boot, source builds, USB modes, and troubleshooting), see **[`docs/user-guide.md`](docs/user-guide.md)** (Chinese).
+For the complete step-by-step guide (backup, RAM boot, UFS dual-boot, source builds, USB modes, and troubleshooting), see **[`docs/user-guide.md`](../user-guide.md)** (Chinese).
 
 ### Launch RAM Edition
 
@@ -82,7 +82,7 @@ For the complete step-by-step guide (backup, RAM boot, UFS dual-boot, source bui
 
 - **Does it wipe Android?** Default RAM Edition makes zero UFS writes — reboot to return to Android. Installed Edition uses only an isolated `darwin` partition and `boot_b` without modifying `boot_a` or Android data (always run `tools/backup-partitions.py` first).
 - **How do I reboot straight from Android into HakiOS?** Run `adb shell su -c "sh /data/local/tmp/boot-hakios.sh --auto"` once installed.
-- **Why are no full IPSW/firmware bundles hosted?** See [`docs/legal/LEGAL.md`](docs/legal/LEGAL.md) and [`docs/legal/COMPLIANCE.md`](docs/legal/COMPLIANCE.md).
+- **Why are no full IPSW/firmware bundles hosted?** See [`docs/legal/LEGAL.md`](../legal/LEGAL.md) and [`docs/legal/COMPLIANCE.md`](../legal/COMPLIANCE.md).
 
 ---
 
@@ -103,8 +103,9 @@ For the complete step-by-step guide (backup, RAM boot, UFS dual-boot, source bui
 │   ├── legal/              # Compliance, legal notices, third-party licenses, community
 │   ├── i18n/               # Localized README translations (README.uk.md)
 │   └── ...                 # Architecture, boot-args, install safety, porting guides
+├── scripts/                # Top-level entry scripts (xl, mkxnuimg.py, xnu-build.sh, xnu-env.sh)
 ├── socs/  sysimage/  tools/  userland/  xnu/  xnuloader/
-├── Makefile  xl            # Top-level build and host boot tool
+├── Makefile                # Top-level build entrypoint
 ├── CHANGELOG.md  VERSION   # Release changelog and kernel version definition
 ```
 
@@ -112,6 +113,6 @@ For the complete step-by-step guide (backup, RAM boot, UFS dual-boot, source bui
 
 ## 6. Legal & Credits
 
-- **Licenses**: XNU patches and derivatives are under [APSL 2.0](docs/LICENSE.APSL); original code is [MIT](LICENSE). See [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](docs/legal/THIRD_PARTY_LICENSES.md), [COMPLIANCE.md](docs/legal/COMPLIANCE.md), and [LEGAL.md](docs/legal/LEGAL.md).
+- **Licenses**: XNU patches and derivatives are under [APSL 2.0](../LICENSE.APSL); original code is [MIT](../../LICENSE). See [NOTICE](../../NOTICE), [THIRD_PARTY_LICENSES.md](../legal/THIRD_PARTY_LICENSES.md), [COMPLIANCE.md](../legal/COMPLIANCE.md), and [LEGAL.md](../legal/LEGAL.md).
 - **Upstream & Inspiration**: Built on [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel); documentation and release structure inspired by [`iola1999/hackios-redmi-k90-annibale`](https://github.com/iola1999/hackios-redmi-k90-annibale).
 - **Disclaimer**: Independent technical research project, **not affiliated with or endorsed by Apple**.

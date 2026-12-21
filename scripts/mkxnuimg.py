@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MU = os.path.join(HERE, "Mu-Silicium")
 GENERIC_PREBUILT = os.path.join(HERE, "devices", "redwood", "prebuilt")
 FD_BASE, FD_SIZE = 0x9FD00000, 0x200000

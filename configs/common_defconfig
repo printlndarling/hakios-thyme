@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 580 symbols in 19 groups; 47 are set, 38 of them drivers built in.
+# 583 symbols in 19 groups; 47 are set, 38 of them drivers built in.
 #
 
 #
@@ -398,7 +398,7 @@ CONFIG_TOUCHSCREEN=y
 # CONFIG_WDT is not set
 
 #
-# GPU and display (91)
+# GPU and display (92)
 #
 
 # rendering on Adreno (an image built with GL=1; the GPU's firmware from your phone) [needs fw-gpu/ from the phone]
@@ -607,6 +607,9 @@ CONFIG_GPU=y
 
 # read by hakios.thyme_adreno.c (kernel)
 # CONFIG_GPU_DVFS is not set
+
+# read by hakios.thyme_adreno.c (kernel)
+# CONFIG_GPU_DVFS_WORK is not set
 
 # read by hakios.adreno.c, hakios.thyme_adreno.c (kernel)
 # CONFIG_GPU_EXACT is not set
@@ -1290,8 +1293,14 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_USTACKS_TNAME is not set
 
 #
-# Loader (6)
+# Loader (8)
 #
+
+# read by loader.c (loader)
+# CONFIG_APSS_WDT_BOOT is not set
+
+# read by loader.c (loader)
+# CONFIG_CPU0_RESET_AFTER is not set
 
 # read by loader.c (loader)
 # CONFIG_CPUMASK is not set

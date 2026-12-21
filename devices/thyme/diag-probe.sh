@@ -38,12 +38,12 @@ export SCENE=${SCENE:-out/thyme-boot/root-slpitest.apfs}
 	exit 1
 }
 
-STATE=$(./xl state)
+STATE=$(./scripts/xl state)
 if [ "$STATE" = loader ] || [ "$STATE" = fastboot ]; then
 	echo "diag-probe: a kernel session is still open ($STATE); cold-resetting to Android"
-	./xl reboot
+	./scripts/xl reboot
 	sleep 25
-	STATE=$(./xl state)
+	STATE=$(./scripts/xl state)
 fi
 if [ "$STATE" != android ]; then
 	echo "diag-probe: the phone is not in Android ($STATE); power-cycle it and run this again" >&2

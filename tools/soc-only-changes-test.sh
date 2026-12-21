@@ -7,6 +7,10 @@ check() { # check LABEL WANT GOT
 	if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: [$2]"; echo "     got:  [$3]"; fails=$((fails + 1)); fi
 }
 ref=devices/redwood/soc.args
+if [ ! -f "$ref" ]; then
+	ref=devices/thyme/soc.args
+	export SOC_DEFAULTS="$ref"
+fi
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 check "the reference phone's own soc.args sends nothing" "" "$(soc_only_changes $ref | tr '\n' ' ')"

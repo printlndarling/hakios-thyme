@@ -94,7 +94,7 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    ```sh
    # 可选：启用第三方 App Metal（metal_apps=2）
    ninja -C xnu-deps/build/mesa/build-softpipe-freedreno src/compiler/air/libair.a
-   source ./xnu-env.sh && make -C hakios-metal ios MESA=1
+   source ./scripts/xnu-env.sh && make -C hakios-metal ios MESA=1
 
    # RAM 版 root-ssh.apfs
    SCENE=ssh METAL_PLUGIN=ca ./devices/thyme/build-root.sh
@@ -114,7 +114,7 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
      ramdisk=out/thyme-darwin/root-flash-nojb.apfs \
      resident=out/thyme-darwin/flashboot-nojb.apfs \
      --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2"
-   python3 mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
+   python3 scripts/mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
      --shim out/thyme-boot/shim.bin -p out/thyme-darwin/standalone-payload.bin \
      -o out/thyme-darwin/xnu-standalone.img
    ```
@@ -133,7 +133,7 @@ python3 tools/hdb.py --host <手机IP> shell -- /var/jb/bin/sh -c 'uname -a; upt
 
 - 启动应用：`/var/jb/usr/bin/uiopen -b <bundle_id>`
 - 触控自动化：`/redwood/bin/rwtouch tap <0..1> <0..1>`、`swipe`
-- 实时截图（`xnuloader` USB 模式下）：`./xl screenshot out.png`
+- 实时截图（`xnuloader` USB 模式下）：`./scripts/xl screenshot out.png`
 
 ### USB 模式切换
 

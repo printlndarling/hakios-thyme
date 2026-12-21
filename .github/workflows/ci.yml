@@ -32,12 +32,12 @@ jobs:
         run: git ls-files '*.py' | xargs -r python3 -m py_compile
 
       - name: Shell syntax check
-        run: git ls-files '*.sh' xl | xargs -r -n1 bash -n
+        run: git ls-files '*.sh' scripts/xl | xargs -r -n1 bash -n
 
       - name: Executable bit check for #! scripts
         run: |
           bad=$(git ls-files -s | awk '$1=="100644"{print $4}' | while read -r f; do
-            case "$f" in *.sh|*.py|xl) head -c2 "$f" | grep -q '^#!' && echo "$f";; esac; done)
+            case "$f" in *.sh|*.py|scripts/xl) head -c2 "$f" | grep -q '^#!' && echo "$f";; esac; done)
           if [ -n "$bad" ]; then
             echo "not executable in git (git update-index --chmod=+x):"
             echo "$bad"

@@ -117,7 +117,7 @@ else
 		if "$adb" devices 2>/dev/null | grep -q unauthorized; then
 			warn "a phone is attached but has not authorised this computer" "unlock it and accept the USB debugging prompt"
 		elif [ -n "$fb" ] && "$fb" devices 2>/dev/null | grep -q fastboot; then
-			ok "a phone is in fastboot (./xl state tells loader from fastboot)"
+			ok "a phone is in fastboot (./scripts/xl state tells loader from fastboot)"
 		else
 			warn "no phone on adb or fastboot" "plug it in with USB debugging on; if it was left in the HakiOS loader and is gone, hold power ~15 s to restart it into Android"
 		fi
@@ -151,7 +151,7 @@ else
 			warn "modem firmware not found under /vendor/firmware_mnt/image" "check the ROM's firmware layout (docs/windows.md)"
 		fi
 		lk=$(A 'getprop ro.boot.flash.locked'); vb=$(A 'getprop ro.boot.verifiedbootstate')
-		note "bootloader as reported: locked=$lk verifiedboot=$vb (root-hiding modules can fake this; the real test is ./xl enter)"
+		note "bootloader as reported: locked=$lk verifiedboot=$vb (root-hiding modules can fake this; the real test is ./scripts/xl enter)"
 		bat=$(A 'cat /sys/class/power_supply/battery/capacity')
 		if [ -n "$bat" ] && [ "$bat" -lt 30 ] 2>/dev/null; then warn "battery $bat%" "charge it: HakiOS does not charge the phone while it runs"; else ok "battery ${bat:-?}%"; fi
 

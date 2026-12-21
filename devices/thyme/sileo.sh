@@ -59,15 +59,15 @@ echo "sileo: our kernel arguments are ${#ARGS} characters (the loader gives 607)
 # A loader that has just been booted has no system image staged, and there is no way to ask
 # it: entering is idempotent (it only boots the loader image when not already there) and the
 # upload costs about two minutes, so both are done for every run.
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	elapsed=0
 	while [ "$elapsed" -lt $((SILEO_SECS - 90)) ]; do
 		sleep "$STEP"
 		elapsed=$((elapsed + STEP))
-		./xl screenshot "logs/sileo-${elapsed}.png" || true
+		./scripts/xl screenshot "logs/sileo-${elapsed}.png" || true
 	done
 ) &
 CAPTURE_PID=$!
@@ -81,7 +81,7 @@ XL_SECS="$SILEO_SECS" \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./xl run 2>&1 | tee "$LOG"
+	./scripts/xl run 2>&1 | tee "$LOG"
 kill "$CAPTURE_PID" 2>/dev/null || true
 trap - EXIT HUP INT TERM
 echo "sileo: run's own output in $LOG"

@@ -22,14 +22,14 @@ ARGS=$(printf '%s\n' "$ARGS" | sed -E 's/(^| +)(cam|cam_real|cam_keep_mb)=[^ ]*/
 [ -f "$SYSTEM_IMAGE" ] || { echo "camera-real: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "camera-real: no scene: $SCENE (build it with SCENE=camera RC_JOBS=rc.jobs.camera devices/thyme/build-root.sh)" >&2; exit 1; }
 
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "camera-real: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "camera-real: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "camera-real: Android did not come back" >&2; exit 1; }
 fi
 
 # Let Android finish booting before the loader takes the PMIC over SPMI.
@@ -38,11 +38,11 @@ for _ in $(seq 1 90); do
 	sleep 2
 done
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 XL_SECS=${XL_SECS:-300} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS cam=5 cam_real=1 cam_keep_mb=24${EXTRA_ARGS:+ $EXTRA_ARGS}" \
-	./xl run
-./xl reboot
+	./scripts/xl run
+./scripts/xl reboot
 echo "camera-real: session complete"

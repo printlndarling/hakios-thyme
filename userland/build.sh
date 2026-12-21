@@ -93,7 +93,7 @@ set -e
 # a copy of a tree that shares its files' data: hard links (Linux), clones of the files (macOS's APFS, whose cp has no -l)
 linkcopy() { if [ "$(uname)" = Darwin ]; then cp -cRp "$1" "$2"; else cp -al "$1" "$2"; fi; }
 cd "$(dirname "$(readlink -f "$0")")"
-source ../xnu-env.sh
+source ../scripts/xnu-env.sh
 if [ -z "$PREBUILT" ] && ! command -v ld64 >/dev/null; then PREBUILT=1; fi
 power_scene=
 if [ "${RC_JOBS##*/}" = rc.jobs.power ]; then

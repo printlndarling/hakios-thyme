@@ -29,14 +29,14 @@ SENSOR_MODE=${SENSOR_MODE:-}
 [ -f "$SYSTEM_IMAGE" ] || { echo "camera-mode: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "camera-mode: no full scene: $SCENE" >&2; exit 1; }
 
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "camera-mode: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "camera-mode: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "camera-mode: Android did not come back" >&2; exit 1; }
 fi
 
 # Let Android finish booting: its PMIC/regulator drivers must be at rest before
@@ -47,14 +47,14 @@ for _ in $(seq 1 90); do
 	sleep 2
 done
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 XL_SECS=${XL_SECS:-180} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS cam=$MODE cam_after=0${SENSOR_MODE:+ cam_mode=$SENSOR_MODE}${EXTRA_ARGS:+ $EXTRA_ARGS}" \
-	./xl run
+	./scripts/xl run
 case "$MODE" in
-6|7) ./xl camera "${PREFIX:-logs/camera}" ;;
+6|7) ./scripts/xl camera "${PREFIX:-logs/camera}" ;;
 esac
-./xl reboot
+./scripts/xl reboot
 echo "camera-mode: cam=$MODE diagnostic complete"

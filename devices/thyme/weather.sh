@@ -42,16 +42,16 @@ PHONE=${XDG_RUNTIME_DIR:-/tmp}/darwin-hakios-phone
 [ -f "$SYSTEM_IMAGE" ] || { echo "weather: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "weather: no scenario image: $SCENE" >&2; exit 1; }
 
-if [ "$(./xl state)" = loader ] && [ -f "$PHONE.ran" ]; then
+if [ "$(./scripts/xl state)" = loader ] && [ -f "$PHONE.ran" ]; then
 	echo "weather: this loader session has already run a kernel; cold reboot first"
-	./xl reboot
+	./scripts/xl reboot
 	for _ in $(seq 1 90); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
 fi
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	# Stop well before the kernel's return: the loader's clock starts at its
@@ -64,7 +64,7 @@ fi
 	while [ "$elapsed" -lt $((SECS - 150)) ]; do
 		sleep "$STEP"
 		elapsed=$((elapsed + STEP))
-		./xl screenshot "logs/weather-${elapsed}.png" || true
+		./scripts/xl screenshot "logs/weather-${elapsed}.png" || true
 	done
 ) &
 CAPTURE_PID=$!
@@ -82,7 +82,7 @@ XL_SECS="$SECS" \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./xl run 2>&1 | tee "$LOG"
+	./scripts/xl run 2>&1 | tee "$LOG"
 kill "$CAPTURE_PID" 2>/dev/null || true
 trap - EXIT HUP INT TERM
 echo "weather: run's own output in $LOG"

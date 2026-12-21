@@ -27,26 +27,26 @@ ARGS=$(tr -d '\n' < devices/thyme/ram.args)
 [ -f "$SCENE" ] || { echo "bt-toggle: no scenario image: $SCENE" >&2; exit 1; }
 
 # A second kernel in one loader session is not reliable. Start from Android.
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "bt-toggle: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "bt-toggle: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "bt-toggle: Android did not come back" >&2; exit 1; }
 fi
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	sleep "${BT_OFF_CAPTURE:-118}"
-	./xl screenshot "${BT_OFF_SCREENSHOT:-logs/bttoggle-off.png}" || true
+	./scripts/xl screenshot "${BT_OFF_SCREENSHOT:-logs/bttoggle-off.png}" || true
 	sleep "$(( ${BT_ON_CAPTURE:-148} - ${BT_OFF_CAPTURE:-118} ))"
-	./xl screenshot "${BT_ON_SCREENSHOT:-logs/bttoggle-on.png}" || true
+	./scripts/xl screenshot "${BT_ON_SCREENSHOT:-logs/bttoggle-on.png}" || true
 	sleep "$(( ${BT_FINAL_CAPTURE:-200} - ${BT_ON_CAPTURE:-148} ))"
-	./xl screenshot "${BT_FINAL_SCREENSHOT:-logs/bttoggle-final.png}" || true
+	./scripts/xl screenshot "${BT_FINAL_SCREENSHOT:-logs/bttoggle-final.png}" || true
 ) &
 CAPTURE_PID=$!
 stop_capture() {
@@ -60,7 +60,7 @@ XL_SECS=${XL_SECS:-220} \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./xl run
+	./scripts/xl run
 
 stop_capture
 wait "$CAPTURE_PID" || true

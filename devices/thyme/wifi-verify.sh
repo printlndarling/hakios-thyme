@@ -34,7 +34,7 @@ for scene in "$POWER_SCENE" "$DROP_SCENE"; do
 	}
 done
 
-STATE=$(./xl state)
+STATE=$(./scripts/xl state)
 if [ "$STATE" != android ]; then
 	echo "wifi-verify: the phone is $STATE, not in Android; connect it and run this again" >&2
 	exit 1
@@ -54,7 +54,7 @@ run() { # run <scene> <seconds> <what it answers>
 	grep -n 'keepalive\|net_test: power\|net_test: leave\|joinfile: final\|waitaddr en0:\|resolve apt\|net: en0' "$LOG" | tail -40 || true
 	# the next run needs the phone back in Android; xl's own waits cover the loader, not this
 	for _ in $(seq 1 60); do
-		[ "$(./xl state)" = android ] && return 0
+		[ "$(./scripts/xl state)" = android ] && return 0
 		sleep 2
 	done
 	echo "wifi-verify: the phone did not come back to Android in two minutes" >&2

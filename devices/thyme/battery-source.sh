@@ -34,27 +34,27 @@ CAPTURES=${CAPTURES:-"150 220 290 360"}
 [ -f "$SCENE" ] || { echo "battery-source: no scenario image: $SCENE" >&2; exit 1; }
 
 # A second kernel in one loader session is not reliable. Start from Android.
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "battery-source: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "battery-source: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "battery-source: Android did not come back" >&2; exit 1; }
 fi
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 
-# Screenshots while the scene runs; the times are seconds after ./xl run, and
+# Screenshots while the scene runs; the times are seconds after ./scripts/xl run, and
 # the kernel starts about 30 s into it (the scene's job starts about two
 # minutes into the kernel). Background only these subshells -- never the run.
 (
 	last=0
 	for t in $CAPTURES; do
 		sleep $((t - last))
-		./xl screenshot "logs/batterysrc-$t.png" || true
+		./scripts/xl screenshot "logs/batterysrc-$t.png" || true
 		last=$t
 	done
 ) &
@@ -80,7 +80,7 @@ trap stop_capture EXIT HUP INT TERM
 
 XL_SECS=$XL_SECS XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} XL_RAMDISK="$SCENE" \
 	XL_CMDLINE="$ARGS" \
-	./xl run
+	./scripts/xl run
 stop_capture
 wait "$CAPTURE" || true
 wait "$SNAPSHOT" || true

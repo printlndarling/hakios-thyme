@@ -41,22 +41,22 @@ case "$THRESHOLD" in ''|*[!0-9]*) echo "battery-guard: THRESHOLD must be 1..99" 
 [ "$THRESHOLD" -ge 1 ] && [ "$THRESHOLD" -le 99 ] || { echo "battery-guard: THRESHOLD must be 1..99" >&2; exit 1; }
 
 # A second kernel in one loader session is not reliable. Start from Android.
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "battery-guard: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "battery-guard: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "battery-guard: Android did not come back" >&2; exit 1; }
 fi
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 echo "battery-guard: the run stops at or below $THRESHOLD% (poll ${POLL}s); it must end well before ${XL_SECS}s"
 XL_SECS=$XL_SECS XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} XL_RAMDISK="$SCENE" \
 	XL_CMDLINE="$ARGS battery_stop=$THRESHOLD battery_stop_poll=$POLL" \
-	./xl run
+	./scripts/xl run
 
 LOG=$(ls -t logs/*-run.log | head -1)
 [ -n "$LOG" ] || { echo "battery-guard: no run log" >&2; exit 1; }

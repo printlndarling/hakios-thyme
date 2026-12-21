@@ -11,7 +11,7 @@
 ![Kernel](https://img.shields.io/badge/XNU-8796.121.2%20(iOS%2016.5)-000000?style=flat-square)
 [![License](https://img.shields.io/badge/License-APSL--2.0%20%2F%20MIT-blue?style=flat-square)](LICENSE)
 
-中文 · [English](README.en.md) · [Українська](docs/i18n/README.uk.md)
+中文 · [English](docs/i18n/README.en.md) · [Українська](docs/i18n/README.uk.md)
 
 [亮点](#1-核心亮点) · [支持状态](#2-支持状态) · [快速开始](#3-快速开始) · [常见问题](#4-常见问题) · [仓库结构](#5-仓库结构) · [法律与致谢](#6-法律与致谢)
 
@@ -109,12 +109,13 @@
 │   ├── legal/              # 合规、法律声明、第三方许可与社区规范
 │   ├── i18n/               # 其他语言 README 翻译（README.uk.md）
 │   └── ...                 # 架构、启动参数、安全安装、移植手册
+├── scripts/                # 顶层入口脚本（xl、mkxnuimg.py、xnu-build.sh、xnu-env.sh）
 ├── socs/                   # SoC 公共层
 ├── sysimage/               # 本地 IPSW 解包脚本
 ├── tools/                  # 备份、调试、HDB、打包与自动化测试工具
 ├── userland/               # 开源用户态服务、注入库（eagl/HakiosMetalCA）与构建脚本
 ├── xnu/  xnuloader/        # XNU 补丁集与 UEFI 引导器
-├── Makefile  xl            # 顶层构建与主机端启动工具
+├── Makefile                # 顶层构建入口
 ├── CHANGELOG.md            # 版本与里程碑变更日志
 └── VERSION                 # 内核版本号定义
 ```

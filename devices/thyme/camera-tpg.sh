@@ -23,23 +23,23 @@ ARGS=$(printf '%s\n' "$ARGS" | sed -E 's/(^| +)(cam|cam_real|cam_keep_mb)=[^ ]*/
 [ -f "$SCENE" ] || { echo "camera-tpg: no full scene: $SCENE" >&2; exit 1; }
 
 # A second kernel in one loader session is not reliable. Start from Android.
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "camera-tpg: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "camera-tpg: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "camera-tpg: Android did not come back" >&2; exit 1; }
 fi
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 XL_SECS=${XL_SECS:-210} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS cam=6 cam_after=0" \
-	./xl run
+	./scripts/xl run
 
-./xl camera "$PREFIX"
-./xl reboot
+./scripts/xl camera "$PREFIX"
+./scripts/xl reboot
 echo "camera-tpg: frames are ${PREFIX}-*.png"

@@ -29,14 +29,14 @@ ARGS=$(printf '%s\n' "$ARGS" | sed -E 's/(^| +)(cam|cam_real|cam_keep_mb)=[^ ]*/
 [ -f "$SYSTEM_IMAGE" ] || { echo "camera-still: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "camera-still: no scene: $SCENE (build it with SCENE=camera108 RC_JOBS=rc.jobs.camera108 devices/thyme/build-root.sh)" >&2; exit 1; }
 
-if [ "$(./xl state)" != android ]; then
+if [ "$(./scripts/xl state)" != android ]; then
 	echo "camera-still: returning the phone to Android for a fresh loader session"
-	./xl reboot >/dev/null || true
+	./scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./xl state)" = android ] && break
+		[ "$(./scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./xl state)" = android ] || { echo "camera-still: Android did not come back" >&2; exit 1; }
+	[ "$(./scripts/xl state)" = android ] || { echo "camera-still: Android did not come back" >&2; exit 1; }
 fi
 
 # Let Android finish booting before the loader takes the PMIC over SPMI.
@@ -45,8 +45,8 @@ for _ in $(seq 1 90); do
 	sleep 2
 done
 
-./xl enter
-./xl ramdisk "$SYSTEM_IMAGE"
+./scripts/xl enter
+./scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	elapsed=0
@@ -54,7 +54,7 @@ done
 		sleep "$SHOT_EVERY"
 		elapsed=$((elapsed + SHOT_EVERY))
 		if [ "$elapsed" -ge "$SHOT_FROM" ]; then
-			./xl screenshot "logs/camera108-${elapsed}.png" || true
+			./scripts/xl screenshot "logs/camera108-${elapsed}.png" || true
 		fi
 	done
 ) &
@@ -69,10 +69,10 @@ LOG="logs/camera108-$(date +%H%M%S).log"
 XL_SECS="$SECS" \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS cam=5 cam_real=1 cam_keep_mb=48${EXTRA_ARGS:+ $EXTRA_ARGS}" \
-	./xl run 2>&1 | tee "$LOG"
+	./scripts/xl run 2>&1 | tee "$LOG"
 kill "$CAPTURE_PID" 2>/dev/null || true
 trap - EXIT HUP INT TERM
-./xl reboot
+./scripts/xl reboot
 echo "camera-still: session complete; run output in $LOG"
 
 RUNLOG=$(sed -n 's/.*\[\(logs\/[0-9]*-run\.log\)\].*/\1/p' "$LOG" | tail -1)

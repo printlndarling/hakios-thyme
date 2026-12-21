@@ -51,7 +51,7 @@ FLASHY = re.compile(r"fastboot\s+(flash|erase|format|flashing|oem\s+unlock|oem\s
 FLASHY_C = re.compile(r"\bwrite_blocks\s*\(|\bBLOCK_OP_WRITE\b")
 C_WRITERS = re.compile(r"^(xnuloader/[^/]+|drivers/storage/hakios\.ufs[^/]*)\.c$")
 SCRIPT_DIRS = ("tools/", "devices/", "qemu/", "sysimage/", "xnuloader/", "userland/build.sh")
-SCRIPT_FILES = ("xl", "Makefile", "xnu-build.sh")
+SCRIPT_FILES = ("scripts/xl", "Makefile", "scripts/xnu-build.sh")
 # this file, its test and the doctor mention these commands in order to look for them (the test has them as data)
 SKIP_SCAN = {"tools/provenance-check.py", "tools/provenance-test.py", "tools/doctor.sh"}
 
