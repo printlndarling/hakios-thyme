@@ -1626,6 +1626,8 @@ container_manager_fixes(void)
 /* ---- fileproviderd -------------------------------------------------------------------------------- */
 
 static BOOL (*orig_fpd_is_eligible_for_fpfs)(id, SEL, const struct statfs *);
+static id (*orig_fpd_persona_from_record)(id, SEL, id);
+static id (*orig_um_gen_restore_persona)(id, SEL, id);
 
 static BOOL
 my_fpd_is_eligible_for_fpfs(id self, SEL selector, const struct statfs *sf)
@@ -1642,10 +1644,42 @@ my_fpd_is_eligible_for_fpfs(id self, SEL selector, const struct statfs *sf)
 	return NO;
 }
 
+static id
+my_fpd_persona_from_record(id self, SEL selector, id record)
+{
+	id res = orig_fpd_persona_from_record ? orig_fpd_persona_from_record(self, selector, record) : NULL;
+	Class um_cls;
+	id um, cur;
+
+	if (res != NULL) {
+		return res;
+	}
+	um_cls = objc_getClass("UMUserManager");
+	if (um_cls == Nil) {
+		return NULL;
+	}
+	um = ((id (*)(id, SEL))objc_msgSend)(um_cls, sel_registerName("sharedManager"));
+	cur = um ? ((id (*)(id, SEL))objc_msgSend)(um, sel_registerName("currentPersona")) : NULL;
+	return cur ? ((id (*)(id, SEL))objc_msgSend)(cur, sel_registerName("userPersonaUniqueString")) : NULL;
+}
+
+static id
+my_um_gen_restore_persona(id self, SEL selector, id unique)
+{
+	if (unique != NULL) {
+		id cur = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("userPersonaUniqueString"));
+		if (cur != NULL && ((BOOL (*)(id, SEL, id))objc_msgSend)(cur, sel_registerName("isEqualToString:"), unique)) {
+			return NULL;
+		}
+	}
+	return orig_um_gen_restore_persona ? orig_um_gen_restore_persona(self, selector, unique) : NULL;
+}
+
 static void
 fileprovider_fixes(void)
 {
 	Class cls = objc_getClass("FPDVolume");
+	Class desc_cls, um_persona_cls;
 	Method method;
 
 	if (cls == Nil) {
@@ -1653,13 +1687,40 @@ fileprovider_fixes(void)
 		cls = objc_getClass("FPDVolume");
 	}
 	method = cls ? class_getInstanceMethod(cls, sel_registerName("isEligibleForFPFS:")) : NULL;
-	if (method == NULL) {
+	if (method != NULL) {
+		orig_fpd_is_eligible_for_fpfs = (BOOL (*)(id, SEL, const struct statfs *))
+		    method_setImplementation(method, (IMP)my_fpd_is_eligible_for_fpfs);
+		say("hakios: fileproviderd: allowing local rw hfs volume in -[FPDVolume isEligibleForFPFS:]\n");
+	} else {
 		say("hakios: fileproviderd: -[FPDVolume isEligibleForFPFS:] not found\n");
-		return;
 	}
-	orig_fpd_is_eligible_for_fpfs = (BOOL (*)(id, SEL, const struct statfs *))
-	    method_setImplementation(method, (IMP)my_fpd_is_eligible_for_fpfs);
-	say("hakios: fileproviderd: allowing local rw hfs volume in -[FPDVolume isEligibleForFPFS:]\n");
+
+	if (objc_getClass("UMUserManager") == Nil) {
+		dlopen("/System/Library/PrivateFrameworks/UserManagement.framework/UserManagement", RTLD_NOW);
+	}
+	desc_cls = objc_getClass("FPDProviderDescriptor");
+	method = desc_cls ? class_getClassMethod(desc_cls, sel_registerName("personaFromExtensionRecord:")) : NULL;
+	if (method == NULL && desc_cls != Nil) {
+		method = class_getInstanceMethod(desc_cls, sel_registerName("personaFromExtensionRecord:"));
+	}
+	if (method != NULL) {
+		orig_fpd_persona_from_record = (id (*)(id, SEL, id))
+		    method_setImplementation(method, (IMP)my_fpd_persona_from_record);
+		say("hakios: fileproviderd: defaulting personaFromExtensionRecord: to currentPersona\n");
+	} else {
+		say("hakios: fileproviderd: FPDProviderDescriptor personaFromExtensionRecord: not found\n");
+	}
+
+	um_persona_cls = objc_getClass("UMUserPersona");
+	method = um_persona_cls ? class_getInstanceMethod(um_persona_cls,
+	    sel_registerName("generateAndRestorePersonaContextWithPersonaUniqueString:")) : NULL;
+	if (method != NULL) {
+		orig_um_gen_restore_persona = (id (*)(id, SEL, id))
+		    method_setImplementation(method, (IMP)my_um_gen_restore_persona);
+		say("hakios: fileproviderd: no-oping generateAndRestorePersonaContext for currentPersona\n");
+	} else {
+		say("hakios: fileproviderd: -[UMUserPersona generateAndRestorePersonaContextWithPersonaUniqueString:] not found\n");
+	}
 }
 
 /* ---------------------------------------------------------------------------------------------- */

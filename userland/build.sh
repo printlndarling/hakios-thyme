@@ -211,6 +211,7 @@ SILEO_BIN="chmod cp mkdir mv rm"
 # SpringBoard the library above opens it, here it is named for the programs that have no library of
 # ours -- Settings, where a tweak's own pane belongs. Add a program's name to have tweaks in it.)
 INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd containermanagerd_system fileproviderd
+/redwood/lib/libhakios.localstorage.dylib LocalStorageFileProvider
 /redwood/lib/libhakios.sb.dylib SpringBoard
 /redwood/lib/libhakios.media.dylib mediaserverd
 /redwood/lib/libhakios.app.dylib Sileo VoiceMemos
@@ -446,6 +447,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# an uncaught exception's stack on the console, for a daemon that dies before it logs (src/inject_exc.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.sydexc.dylib -framework Foundation -lobjc \
 			-o obj/libhakios.sydexc.dylib src/inject_exc.m
+		$DYN -dynamiclib -install_name /redwood/lib/libhakios.localstorage.dylib -framework FileProvider \
+			-o obj/libhakios.localstorage.dylib src/inject_localstorage.c
 		# the Weather app's URL requests and libxpc traffic, for the data-shim
 		# question (src/inject_weatherlog.m; the interpose table needs the xpc
 		# symbols looked up at load, hence dynamic_lookup)
@@ -678,6 +681,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.prefs.dylib ] && cp obj/libhakios.prefs.dylib root/lib/
 		cp obj/libhakios.hfr.dylib root/lib/
 	[ -f obj/libhakios.sydexc.dylib ] && cp obj/libhakios.sydexc.dylib root/lib/
+	[ -f obj/libhakios.localstorage.dylib ] && cp obj/libhakios.localstorage.dylib root/lib/
 	[ -f obj/libhakios.weatherlog.dylib ] && cp obj/libhakios.weatherlog.dylib root/lib/
 	[ -f obj/libhakios.weatherjwt.dylib ] && cp obj/libhakios.weatherjwt.dylib root/lib/
 	if [ -n "${STOREFRONT:-}" ]; then
