@@ -44,6 +44,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <signal.h>
@@ -1622,6 +1623,45 @@ container_manager_fixes(void)
 	say("hakios: container manager: no personas\n");
 }
 
+/* ---- fileproviderd -------------------------------------------------------------------------------- */
+
+static BOOL (*orig_fpd_is_eligible_for_fpfs)(id, SEL, const struct statfs *);
+
+static BOOL
+my_fpd_is_eligible_for_fpfs(id self, SEL selector, const struct statfs *sf)
+{
+	if (orig_fpd_is_eligible_for_fpfs != NULL && orig_fpd_is_eligible_for_fpfs(self, selector, sf)) {
+		return YES;
+	}
+	if (sf != NULL &&
+	    (sf->f_flags & MNT_RDONLY) == 0 &&
+	    (sf->f_flags & MNT_LOCAL) != 0 &&
+	    strcmp(sf->f_fstypename, "hfs") == 0) {
+		return YES;
+	}
+	return NO;
+}
+
+static void
+fileprovider_fixes(void)
+{
+	Class cls = objc_getClass("FPDVolume");
+	Method method;
+
+	if (cls == Nil) {
+		dlopen("/System/Library/PrivateFrameworks/FileProviderDaemon.framework/FileProviderDaemon", RTLD_NOW);
+		cls = objc_getClass("FPDVolume");
+	}
+	method = cls ? class_getInstanceMethod(cls, sel_registerName("isEligibleForFPFS:")) : NULL;
+	if (method == NULL) {
+		say("hakios: fileproviderd: -[FPDVolume isEligibleForFPFS:] not found\n");
+		return;
+	}
+	orig_fpd_is_eligible_for_fpfs = (BOOL (*)(id, SEL, const struct statfs *))
+	    method_setImplementation(method, (IMP)my_fpd_is_eligible_for_fpfs);
+	say("hakios: fileproviderd: allowing local rw hfs volume in -[FPDVolume isEligibleForFPFS:]\n");
+}
+
 /* ---------------------------------------------------------------------------------------------- */
 
 /*
@@ -1893,6 +1933,8 @@ hakios_init(void)
 		input_start();
 	} else if (strncmp(name, "containermanagerd", 17) == 0) {
 		container_manager_fixes();
+	} else if (strcmp(name, "fileproviderd") == 0) {
+		fileprovider_fixes();
 	}
 	/* for say_the_fault: every image this process has loaded by now, by name (see above) */
 	note_images();
