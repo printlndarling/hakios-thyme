@@ -9,9 +9,13 @@
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <mach/task_info.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,8 +103,41 @@ static id hfr_eagl_init(id self, SEL sel, unsigned long api, id props) {
     return orig_eagl_init ? orig_eagl_init(self, sel, api, props) : nil;
 }
 
+/*
+ * Work around an iOS 16.5 dyld bug with huge Mach-O images (e.g. AwemeCore,
+ * ~990 MB) mapped at/above 0x280000000: dyld serializes a corrupted load
+ * address into compact_dyld_image_info (shifted into the unbacked tail of the
+ * shared region), causing SIGSEGV in Atlas::Image::ml() on the next dlopen
+ * (such as libobjc's imp_implementationWithBlock loading libobjc-trampolines).
+ * Zeroing compact_dyld_image_info forces dyld to rebuild the snapshot cleanly
+ * from live loaders.
+ */
+static void clear_broken_dyld_compact_info(void) {
+    uint32_t count = _dyld_image_count();
+    bool has_high_image = false;
+    for (uint32_t i = 0; i < count; i++) {
+        if ((uintptr_t)_dyld_get_image_header(i) >= 0x280000000UL) {
+            has_high_image = true;
+            break;
+        }
+    }
+    if (!has_high_image) return;
+
+    task_dyld_info_data_t dyld_info;
+    mach_msg_type_number_t info_count = TASK_DYLD_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_DYLD_INFO, (task_info_t)&dyld_info, &info_count) != KERN_SUCCESS) {
+        return;
+    }
+    uintptr_t base = (uintptr_t)dyld_info.all_image_info_addr;
+    if (base != 0 && *(const uint32_t *)base >= 17) {
+        *(uint64_t *)(base + 0x130) = 0; /* compact_dyld_image_info_addr */
+        *(uint64_t *)(base + 0x138) = 0; /* compact_dyld_image_info_size */
+    }
+}
+
 __attribute__((constructor))
 static void hakios_hfr_init(void) {
+    clear_broken_dyld_compact_info();
     setenv("CA_ENABLE_HIGH_FRAME_RATE_RESTRICTION", "0", 1);
     Class eagl = objc_getClass("EAGLContext");
     if (eagl != Nil && access("/redwood/lib/libhakios.gl.dylib", R_OK) == 0) {
