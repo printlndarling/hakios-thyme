@@ -112,6 +112,7 @@ enum {
    FUNC_CODE_DECLAREBLOCKS = 1,
    FUNC_CODE_INST_BINOP = 2,
    FUNC_CODE_INST_CAST = 3,
+   FUNC_CODE_INST_GEP_OLD = 4,
    FUNC_CODE_INST_SELECT = 5,
    FUNC_CODE_INST_EXTRACTELT = 6,
    FUNC_CODE_INST_INSERTELT = 7,
@@ -128,6 +129,7 @@ enum {
    FUNC_CODE_INST_INSERTVAL = 27,
    FUNC_CODE_INST_CMP2 = 28,
    FUNC_CODE_INST_VSELECT = 29,
+   FUNC_CODE_INST_INBOUNDS_GEP_OLD = 30,
    FUNC_CODE_DEBUG_LOC_AGAIN = 33,
    FUNC_CODE_INST_CALL = 34,
    FUNC_CODE_DEBUG_LOC = 35,
@@ -765,7 +767,32 @@ read_metadata_block(struct reader *r)
       case METADATA_INDEX:
       case METADATA_GLOBAL_DECL_ATTACHMENT:
          break; /* for lazy loading and global attachments; nothing AIR needs */
-      case METADATA_OLD_NODE:
+      case METADATA_OLD_NODE: {
+         if (e.num_ops % 2 != 0)
+            return fail(r, "METADATA_OLD_NODE of odd operand count %u", e.num_ops);
+         unsigned n = e.num_ops / 2;
+         md = new_md(r, AIR_MD_NODE);
+         md->num_ops = n;
+         md->ops = rzalloc_array(r->m, struct air_md *, MAX2(n, 1));
+         md->pending = rzalloc_array(r->m, unsigned, MAX2(n, 1));
+         for (unsigned i = 0; i < n; i++) {
+            const struct air_type *ty = type_by_id(r, e.ops[2 * i]);
+            if (!ty)
+               return false;
+            if (ty->kind == AIR_TYPE_VOID) {
+               /* null operand */
+            } else if (ty->kind == AIR_TYPE_METADATA) {
+               md->pending[i] = e.ops[2 * i + 1] + 1; /* 1-based for resolution below */
+            } else {
+               struct air_md *val = rzalloc(r->m, struct air_md);
+               val->kind = AIR_MD_VALUE;
+               val->value_type = ty;
+               val->value_id = e.ops[2 * i + 1];
+               md->ops[i] = val;
+            }
+         }
+         break;
+      }
       case METADATA_OLD_FN_NODE:
       case METADATA_ARG_LIST:
          return fail(r, "unsupported metadata record %u", e.id);
@@ -805,9 +832,17 @@ resolve_md_values(struct reader *r, unsigned first)
 {
    for (unsigned i = first; i < r->num_md; i++) {
       struct air_md *md = r->md[i];
-      if (md->kind == AIR_MD_VALUE && !md->value)
+      if (md->kind == AIR_MD_VALUE && !md->value) {
          if (!(md->value = value_by_id(r, md->value_id)))
             return false;
+      } else if (md->kind == AIR_MD_NODE) {
+         for (unsigned k = 0; k < md->num_ops; k++) {
+            struct air_md *op = md->ops[k];
+            if (op && op->kind == AIR_MD_VALUE && !op->value)
+               if (!(op->value = value_by_id(r, op->value_id)))
+                  return false;
+         }
+      }
    }
    return true;
 }
@@ -1162,17 +1197,32 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
          in->flags = take(&rc);
       break;
    }
+   case FUNC_CODE_INST_GEP_OLD:
+   case FUNC_CODE_INST_INBOUNDS_GEP_OLD:
    case FUNC_CODE_INST_GEP: {
-      bool inbounds = take(&rc) & 1;
-      const struct air_type *src = type_by_id(r, take(&rc));
+      bool inbounds;
+      const struct air_type *src = NULL;
+      if (e->id == FUNC_CODE_INST_GEP) {
+         inbounds = take(&rc) & 1;
+         src = type_by_id(r, take(&rc));
+         if (!src)
+            return false;
+      } else {
+         inbounds = (e->id == FUNC_CODE_INST_INBOUNDS_GEP_OLD);
+      }
       unsigned ids[64], n = 0;
       while (more(&rc) && n < ARRAY_SIZE(ids))
          ids[n++] = take_value_type(r, &rc);
-      if (!src || n == 0 || more(&rc))
+      if (n == 0 || more(&rc))
          return fail(r, "GEP of %u operands", n);
       const struct air_type *pt = type_of_id(r, ids[0]);
       if (!pt)
          return false;
+      if (!src) {
+         if (pt->kind != AIR_TYPE_POINTER || !pt->elem)
+            return fail(r, "GEP base is not a typed pointer");
+         src = pt->elem;
+      }
       in = new_inst(r, AIR_OP_GEP, NULL, n);
       memcpy(in->operand_ids, ids, n * sizeof(unsigned));
       in->inbounds = inbounds;

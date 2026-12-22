@@ -2492,9 +2492,13 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
             return false;
          arg++;
          level = air_get_ssa(c, in->operands[arg++]);
-         min_lod = air_get_ssa(c, in->operands[arg++]);
-         if (!level || !min_lod)
+         if (!level)
             return false;
+         if (arg < in->num_operands) {
+            min_lod = air_get_ssa(c, in->operands[arg++]);
+            if (!min_lod)
+               return false;
+         }
       }
 
       if (offset && has_offset && !all_zero(offset))
@@ -2538,8 +2542,8 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
          }
       }
 
-      if (!(nir_src_is_const(nir_src_for_ssa(min_lod)) &&
-            nir_src_as_float(nir_src_for_ssa(min_lod)) == 0.0))
+      if (min_lod && !(nir_src_is_const(nir_src_for_ssa(min_lod)) &&
+                       nir_src_as_float(nir_src_for_ssa(min_lod)) == 0.0))
          srcs[nsrc++] = (nir_tex_src){ .src_type = nir_tex_src_min_lod,
                                        .src = nir_src_for_ssa(min_lod) };
    } else if (!strcmp(t.op, "gather")) {
