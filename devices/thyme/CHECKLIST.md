@@ -92,11 +92,11 @@ Status legend:
 | Layer | Status | Scope & Notes |
 |---|---|---|
 | Security & Privacy | 🚧 | TCC permission prompts work; Keychain persistence, passcode/FOD BiometricKit pending |
-| Install, Storage & Dual-Boot | ✅ | RAM boot, large xattr restore and archive export CRC verified on thyme. Persistent `darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`, persistent `/var/jb -> /private/var/hakios/jb`, Stage 5 `boot_b` cable-free dual-boot with 10 s OpenCore Boot Menu, `ab_switch_back()` / `bBootLunEn` auto-return to Android `_a`, and zero-touch `boot-hakios.sh --auto` verified on device. See [install status](../../docs/install-safe.md). |
+| Install, Storage & Dual-Boot | ✅ | RAM boot, large xattr restore and archive export CRC verified on thyme. Persistent `darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`, persistent `/var/jb -> /private/var/hakios/jb`, Stage 5 `boot_b` cable-free dual-boot with 10 s OpenCore Boot Menu, `ab_switch_back()` / `bBootLunEn` auto-return to Android `_a`, zero-touch `boot-hakios.sh --auto`, and stock `Files.app` ("On My iPhone" `LocalStorageFileProvider` HFS + subfolder `fpfs_pkg_dirstat` fix) verified on device. See [install status](../../docs/install-safe.md). |
 | Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; `coreduetd`/`biomed` denied to drop idle load from `14.82` to `~1.2`; deep-sleep alarm/notifications pending |
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
-| System Interaction | 🚧 | zh-Hans UI, all 6 `PingFangSC` weights retained (fixing thin-weight tofu boxes such as FaceTime), `zh-Hans LinguisticData` (`RequiredAssets_zh-Hans.bundle` / `RequiredAssets_zh.bundle`) for Chinese Pinyin candidate input, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |
-| App Ecosystem | ✅ | `Sileo` (11 CN repos), `TrollStore` (`ldid`), `TrollApps` (6 CN sources), `WebKit` |
+| System Interaction | ✅ | zh-Hans UI, all 6 `PingFangSC` weights retained (fixing thin-weight tofu boxes such as FaceTime), `zh-Hans LinguisticData` (`RequiredAssets_zh-Hans.bundle` / `RequiredAssets_zh.bundle`) for Chinese Pinyin candidate input, keyboard configuration, Control Center, Notification Center and switcher available. Input, notifications and functional controls have separate acceptance in section 6. |
+| App Ecosystem | ✅ | `Sileo` (11 CN repos, Add Source modal auto-dismiss fix), `TrollStore` (`ldid`, persistent UFS auto-setup fix in `hk-pkgsetup.sh`), `TrollApps` (6 CN sources), `WebKit` |
 | Apple services | 🚧 | On-device `sapd` (`STOREFRONT=1`, CN Simplified Chinese `143465-19,29`) verified App Store catalog loading and crash-free full-scroll stock `Weather.app` (Mica `.heic` + `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib` + Metal scope); FairPlay-encrypted downloads, Apple ID, iCloud, Apple Pay, APNs, iMessage and FaceTime remain unsupported. See [upstream review](UPSTREAM.md#apple-services-compatibility-review). |
 
 ---
@@ -147,7 +147,7 @@ remains open until that test passes.
 
 | Feature | Status | Acceptance on thyme |
 |---|---|---|
-| Abnormal temperature rise | ✅ Hardware | Eliminated first-boot `lsd`/`containermanagerd` storm via `/private/var` archive restore (`var_store=1`) and added stepwise EPSS DVFS + `CPU0` `WFE` ([details](docs/power-validation.md)). |
+| Abnormal temperature rise | 🚧 Hardware | First-boot `lsd`/`containermanagerd` storm was eliminated via `/private/var` archive restore (`var_store=1`) with stepwise EPSS DVFS + `CPU0` `WFE` ([details](docs/power-validation.md)), but abnormal heat during sustained/persistent use is still present and under active investigation. |
 | Development thermal return | ✅ Hardware | 60 °C chip stop, 40 °C battery stop, and sustained-rise guard verified with orderly subsystem teardown (< 3.2 s handoff) and intact `logdump` SHA-256. |
 | Startup temperature and CPU load | ✅ Hardware | With `/private/var` restore (`var_store=1`), `lsd`/`containermanagerd` startup calls dropped > 98% and startup peak cooled from > 60 °C to `51.0–53.7 °C` (`slowed 0 times`). |
 | Screen-on idle power | 🚧 Hardware | Unlocked 90 Hz home-screen desktop settled at `48%–50%` total CPU (`backboardd` `44%–46%`, `SpringBoard` `2%`) and `50.2–51.4 °C`; external power-meter W/mW unmeasured. |

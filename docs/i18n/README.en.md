@@ -18,6 +18,8 @@
 </div>
 
 > **Experimental**: Long-term maintained Xiaomi Mi 10S (`thyme`) port based on [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel). Default **RAM Edition** makes zero UFS writes (reboot returns to Android). Installed dual-boot uses only an isolated `darwin` partition and `boot_b` — always back up your partitions first.
+>
+> **Known Issue**: Abnormal heat generation is currently present during on-device use and is under active investigation.
 
 ---
 
@@ -47,13 +49,13 @@
 | ✅ | **Wi-Fi (QCA6390)** | 2.4/5 GHz WPA2, DHCP/TLS, `CN` locale, 65 s lock/wake, AP deauth & power auto-rejoin |
 | ✅ | **Sensors (SLPI)** | `fastrpc_early` auto-retry & delayed `SNS_SERVICE` lookup; `200 Hz` IMU + `50 Hz` mag AP fusion (1:1 Compass & Level), ALS & baro |
 | ✅ | **CDSP / IR / RTC / WDT** | CDSP TZ boot & FastRPC, 38 kHz NEC IR, SPMI RTC sync, TRNG, APSS watchdog |
-| ✅ | **Ecosystem & Debug** | Sileo, TrollStore (`ldid`), TrollApps; LAN SSH, `libusb-1.0` / WinUSB `hdb --usb`, `usb_gadget=3` i4Tools & streaming-TLS IPA install |
-| 🟡 | **CPU & Thermal** | 7 cores active + EPSS scaling (8-core verified), steady external-power charging flag; ~`495 mA` idle, SoC ~`49 °C`. Deep sleep & fast charge pending |
+| ✅ | **Ecosystem & Debug** | Sileo (Add Source modal fix), TrollStore (persistent UFS `ldid` auto-setup fix), TrollApps; LAN SSH, `libusb-1.0` / WinUSB `hdb --usb`, `usb_gadget=3` i4Tools & streaming-TLS IPA install |
+| 🟡 | **CPU & Thermal** | 7 cores active + EPSS scaling (8-core verified), steady external-power charging flag; **abnormal heat generation is still present and under investigation**. Deep sleep & fast charge pending |
 | 🟡 | **Cellular & Dual-SIM** | SDX55M dual-SIM LTE attach (`460-02` / `460-15`), outgoing VoLTE verified (`1008611` / `10099`); single-RF DSDS gaps & incoming ring in progress |
-| 🟡 | **Bluetooth & GNSS** | 3 Mbaud H4, pairing & A2DP verified; HFP/SCO calls, AVRCP & open-sky 3D GNSS pending |
+| ✅ | **Bluetooth & GNSS** | 3 Mbaud H4, pairing & A2DP verified, everyday location & map refresh working; HFP/SCO calls, AVRCP & open-sky 3D GNSS ongoing |
 | 🟡 | **Apple Services & Weather** | On-device `sapd` (`STOREFRONT=1`, CN) loads App Store catalog & crash-free stock Weather; FairPlay downloads, Apple ID/iCloud unsupported |
-| 🟡 | **Localization & UI** | zh-Hans UI, all 6 `PingFangSC` weights, Pinyin candidate input verified; notifications/alarms/Control Center acceptance ongoing |
-| ✅ | **Storage & Dual-Boot** | **RAM Edition** (zero writes) & **Installed Edition** (`darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`, `boot_b` 10 s OpenCore auto-return to Android `_a`, `boot-hakios.sh --auto`) verified |
+| ✅ | **Localization & UI** | zh-Hans UI, all 6 `PingFangSC` weights, Pinyin candidate input verified; notifications/alarms/Control Center acceptance ongoing |
+| ✅ | **Storage & Dual-Boot** | **RAM Edition** (zero writes), **Installed Edition** (`darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`, `boot_b` 10 s OpenCore auto-return to Android `_a`, `boot-hakios.sh --auto`), and stock `Files.app` ("On My iPhone" & subfolder browsing on HFS) verified |
 | 🟡 | **NFC & VPU** | `/dev/hakios-nfc` NCI 2.0 polling & Venus clock/power gating verified; physical tags & HFI decode pending |
 
 ---

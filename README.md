@@ -18,6 +18,8 @@
 </div>
 
 > **实验阶段**：本项目基于 [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) 长期维护小米 10S（`thyme`）移植版。默认采用无损 **RAM 启动**（零 UFS 写入，重启回 Android）；持久化双系统仅使用独立 `darwin` 分区与 `boot_b`，操作前请先备份分区与个人数据。
+>
+> **已知问题**：当前真机日常使用**暂存在异常发热问题**，正在排查优化中。
 
 ---
 
@@ -47,13 +49,13 @@
 | ✅ | **Wi-Fi（QCA6390）** | 2.4/5 GHz WPA2、DHCP/TLS、`CN` 地区码、65 s 锁屏唤醒、断电/踢下线自动重连 |
 | ✅ | **传感器（SLPI）** | `fastrpc_early` 自动自愈与 `SNS_SERVICE` 延迟重查；`200 Hz` IMU + `50 Hz` 磁力计 AP 融合（原生指南针/水平仪 1:1 跟手）、光感、气压计 |
 | ✅ | **CDSP / 红外 / RTC / WDT** | CDSP TZ 启动与 FastRPC、38 kHz NEC 红外、SPMI RTC 校时、TRNG、APSS 看门狗 |
-| ✅ | **越狱与调试工具链** | Sileo、TrollStore（`ldid`）、TrollApps；LAN SSH、Linux `libusb-1.0` / Windows WinUSB `hdb --usb`、`usb_gadget=3` 爱思助手识别与流式安装 |
-| 🟡 | **CPU 与电池温控** | 7 核在线 + EPSS 调频（8 核已验证），外接供电稳态充电防反复震动；待机 ~`495 mA`、SoC ~`49 °C`。深睡与快充推进中 |
+| ✅ | **越狱与调试工具链** | Sileo（已修复添加软件源弹窗闪退）、TrollStore（已修复持久化 UFS 下 `ldid` 自动初始化）、TrollApps；LAN SSH、Linux `libusb-1.0` / Windows WinUSB `hdb --usb`、`usb_gadget=3` 爱思助手识别与流式安装 |
+| 🟡 | **CPU 与电池温控** | 7 核在线 + EPSS 调频（8 核已验证），外接供电稳态充电防反复震动；**暂存在异常发热问题，正在排查中**。深睡与快充推进中 |
 | 🟡 | **蜂窝与双卡 VoLTE** | SDX55M 双卡 LTE 附着（`460-02` / `460-15`），中国移动 `1008611` 与中国广电 `10099` VoLTE 实机拨通；单射频 DSDS 副卡中断与来电振铃完善中 |
-| 🟡 | **蓝牙与定位** | 3 Mbaud H4、耳机配对与 A2DP 已通；HFP/SCO 通话、AVRCP 与室外纯卫星 3D 定位待测 |
+| ✅ | **蓝牙与定位** | 3 Mbaud H4、耳机配对与 A2DP 已通，日常定位与地图刷新正常；HFP/SCO 通话、AVRCP 与室外纯卫星 3D 定位持续完善 |
 | 🟡 | **Apple 服务与天气** | 设备端 `sapd`（`STOREFRONT=1` 国区）已验证 App Store 中文目录加载与原生天气零闪退滑动；FairPlay 加密下载、Apple ID / iCloud 不支持 |
-| 🟡 | **中文生态与界面** | 默认简体中文、全 6 字重 `PingFangSC`、拼音输入候选词正常；通知/闹钟/控制中心逐项验收中 |
-| ✅ | **双模式存储与双启动** | **RAM Edition** 零写入启动；**Installed Edition**（`darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`、`boot_b` 10 s OpenCore 菜单自动回 Android `_a`、`boot-hakios.sh --auto`）已真机验证 |
+| ✅ | **中文生态与界面** | 默认简体中文、全 6 字重 `PingFangSC`、拼音输入候选词正常；通知/闹钟/控制中心逐项验收中 |
+| ✅ | **双模式存储与双启动** | **RAM Edition** 零写入启动；**Installed Edition**（`darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`、`boot_b` 10 s OpenCore 菜单自动回 Android `_a`、`boot-hakios.sh --auto`）及自带“文件”App「我的 iPhone」与子目录浏览已真机验证 |
 | 🟡 | **NFC 与视频 VPU** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与硬解待通 |
 
 ---

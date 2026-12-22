@@ -30,6 +30,7 @@ changes to it; the scripts named fetch the release and put the changes on.
 - **Camera, Audio, Cellular & Sensors**: fixed `mediaserverd` `BWMultiFilterThumbnailNode` crash, rear AE/AF sweep & `MD_ZOOM` sharpening; added dual-SIM VoLTE earpiece/speakerphone switching and `volte_rtp` jitter buffer/PLC; `200 Hz` SLPI IMU + AP fusion Compass/Level + `SNS_SERVICE` delayed lookup retry
 - **Apple Services, USB & Localization**: integrated on-device `sapd` (`STOREFRONT=1`, CN App Store catalog) and crash-free stock Weather; added `usb_gadget=3` Apple `05ac:12a8` i4Tools recognition & native Linux `libusb-1.0` `hdb --usb`; retained all 6 `PingFangSC` weights and `zh-Hans LinguisticData` for Pinyin input
 - **Repository, Docs & CI/CD**: moved legal/community docs under `docs/legal/`, `CONTRIBUTING.md` under `.github/`, `README.uk.md` under `docs/i18n/`, unified `ci/github-check.yml` into `.github/workflows/ci.yml` (3 parallel jobs), added `docs/user-guide.md`, and upgraded `.github/workflows/release.yml` with gate checks and `workflow_dispatch`
+- **Files.app, TrollStore & Sileo Fixes**: enabled stock `Files.app` "On My iPhone" and subfolder browsing on HFS `/private/var` (`fileproviderd` volume/persona hooks in `inject.c` + `libhakios.localstorage.dylib` `ffsctl`/`fpfs_fget_parent_syncroot`/`fpfs_pkg_dirstat` patches); fixed persistent UFS `TrollStore` `ldid` provisioning (`hk-pkgsetup.sh`) and `Sileo` Add Source modal auto-dismiss (`inject_app.c`)
 
 ## 2026-11-05: 2.3.4
 
