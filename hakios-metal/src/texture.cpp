@@ -987,8 +987,31 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
         return t;
     }
     if (s.planes > 1) {
-        refuse(why, name + " has " + n(s.planes) + " planes: a single-plane surface is what is served");
-        return nullptr;
+        const uint32_t f420 = 0x34323066u, v420 = 0x34323076u;   // '420f', '420v'
+        if (chroma == nullptr) {
+            refuse(why, name + " has " + n(s.planes) + " planes: a single-plane surface is what is served");
+            return nullptr;
+        }
+        if (s.planes != 2 || (s.pixelFormat != f420 && s.pixelFormat != v420) ||
+            (desc.format != PixelFormat::kR8Unorm && desc.format != PixelFormat::kRG8Unorm)) {
+            refuse(why, std::string("a ") + info->name + " plane texture over " + name + " of " + n(s.planes) +
+                            " plane(s) and pixel format " + n(s.pixelFormat) + ": R8Unorm/RG8Unorm over a 2-plane '420f'/'420v' surface is served");
+            return nullptr;
+        }
+        if (desc.width == 0 || desc.height == 0 || desc.width > s.width || desc.height > s.height) {
+            refuse(why, "a " + n(desc.width) + " x " + n(desc.height) + " texture over the " + n(s.width) + " x " + n(s.height) + " " + name);
+            return nullptr;
+        }
+        if (chroma->rowBytes % 64 != 0 || chroma->offset % 64 != 0 ||
+            uint64_t(chroma->rowBytes) < uint64_t(desc.width) * info->bytesPerPixel ||
+            chroma->offset + uint64_t(chroma->rowBytes) * desc.height > s.size) {
+            refuse(why, name + " plane rows of " + n(chroma->rowBytes) + " bytes from offset " + n(chroma->offset) + " in its " + n(s.size) +
+                            " bytes: the GPU wants a pitch and a start that are multiples of 64 bytes, rows that hold the width, and the rows inside the surface");
+            return nullptr;
+        }
+        uint32_t pitchAlign = 0;
+        while (pitchAlign < log2u(info->bytesPerPixel) && chroma->rowBytes % (64u << (pitchAlign + 1)) == 0) pitchAlign++;
+        return adopt(new Texture(std::move(buffer), desc, info, chroma->rowBytes, chroma->offset, pitchAlign, surfaceId));
     }
     if (desc.width == 0 || desc.height == 0 || desc.width > s.width || desc.height > s.height) {
         refuse(why, "a " + n(desc.width) + " x " + n(desc.height) + " texture over the " + n(s.width) + " x " + n(s.height) + " " + name);

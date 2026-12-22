@@ -569,7 +569,7 @@ hakios_metal_texture* hakios_metal_texture_new_compressed(hakios_metal_device* d
 namespace {
 hakios_metal_texture* textureOverSurface(hakios_metal_device* d, unsigned surfaceId, unsigned plane, unsigned pixelFormat, unsigned width, unsigned height,
                                          unsigned usage, const Texture::SurfacePlane* chroma) {
-    if (plane != 0) {
+    if (plane != 0 && (chroma == nullptr || plane > 1)) {
         failed("plane " + std::to_string(plane) + " of IOSurface " + std::to_string(surfaceId) + ": a single-plane surface (plane 0) is what is served");
         return nullptr;
     }
