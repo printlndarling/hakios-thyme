@@ -219,10 +219,9 @@ DENY = ('watchdog', 'CommCenter-noncellular', 'wifi', 'WiFi', 'bluetooth', 'BTSe
         'osanalytics', 'lockdown', 'audio', 'jetsamproperties',
         'purplebuddy', 'restore', 'usb', 'accessoryd',
         'mobileassetd', 'bird',
-        # these start, crash and are asked for again, over and over. (aggregated, which was among them, is where
-        # Darwin userland 16 keeps its power log -- com.apple.powerlog.plxpclogger.xpc and the rest -- that Settings > Battery
-        # waits for; it now runs through a session.)
-        'homed', 'routined', 'duetexpertd', 'coreduetd', 'biomed', 'syncdefaultsd', 'photoanalysisd', 'avconferenced')
+        # these start, crash and are asked for again, over and over.
+        # aggregated spins at ~200% CPU and leaks >2.8 GB RAM on thyme (still opt-in via ALLOW=aggregated).
+        'aggregated', 'homed', 'routined', 'duetexpertd', 'coreduetd', 'biomed', 'syncdefaultsd', 'photoanalysisd', 'avconferenced')
 
 # ALLOW="word ..." in the environment lets jobs through that DENY would stop: for trying one out
 DENY = tuple(word for word in DENY if word not in os.environ.get('ALLOW', '').split())
