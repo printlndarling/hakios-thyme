@@ -2980,9 +2980,21 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     if (gmemOff_ & kGmemFetchBarrier) encodeOptions.fbReadOrdered = false;
     // (a binned pass's draws are skipped by the tiles they miss: USE_VISIBILITY, which an override of 1 ignores)
     if (gmem && (options.gmemBinning || gmemBinning_) && queue_.binningOk() && options.gmemBinningStage < 3) encodeOptions.visCullUse = true;
+    auto hasClear = [&]() {
+        if (pass.color0 != nullptr && pass.load == LoadAction::kClear) return true;
+        for (uint32_t i = 0; i < kMaxColorOutputs - 1; i++) {
+            if (pass.more[i].texture != nullptr && pass.more[i].load == LoadAction::kClear) return true;
+        }
+        if (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear) return true;
+        if (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear) return true;
+        return false;
+    };
     if (!render::encodeInPass(body, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, table.gpuAddress(), table.contents(), &why, encodeOptions,
                               gmem ? &plan : nullptr, joins && open_->lastFetched)) {
         gmemClears_ = 0;
+        if (skipRefused_ && !joins && hasClear()) {
+            clear(pass, options);
+        }
         return refuseWork(why);
     }
     if (dual) {
@@ -2997,6 +3009,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         if (!render::encodeInPass(bodySys, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, sysTable.gpuAddress(), sysTable.contents(), &why,
                                   sysOptions, nullptr, joins && open_->lastFetched)) {
             gmemClears_ = 0;
+            if (skipRefused_ && !joins && hasClear()) {
+                clear(pass, options);
+            }
             return refuseWork(why);
         }
     }

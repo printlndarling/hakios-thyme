@@ -1539,8 +1539,11 @@ simd_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n,
       nir_def *lane = air_get_ssa(c, in->operands[2]);
       if (!lane)
          return false;
-      air_set(c, &in->base,
-              air_val_ssa(c, nir_quad_broadcast(&c->b, a0, nir_u2u32(&c->b, lane))));
+      nir_def *lane32 = nir_u2u32(&c->b, lane);
+      nir_def *self_lane = nir_load_subgroup_invocation(&c->b);
+      nir_def *target = nir_ior(&c->b, nir_iand_imm(&c->b, self_lane, ~3u),
+                                       nir_iand_imm(&c->b, lane32, 3u));
+      air_set(c, &in->base, air_val_ssa(c, nir_shuffle(&c->b, a0, target)));
       return true;
    }
 
