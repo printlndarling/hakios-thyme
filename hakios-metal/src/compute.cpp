@@ -428,6 +428,13 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
                 A6XX_HLSQ_INVALIDATE_CMD_GS_STATE | A6XX_HLSQ_INVALIDATE_CMD_FS_STATE | A6XX_HLSQ_INVALIDATE_CMD_CS_STATE |
                 A6XX_HLSQ_INVALIDATE_CMD_CS_IBO | A6XX_HLSQ_INVALIDATE_CMD_GFX_IBO);
     }
+    if (o.invalidate) {
+        // Invalidate UCHE before CP_LOAD_STATE6_FRAG reads the program, IBOs,
+        // sampler descriptors, texture descriptors, or constant ranges from a
+        // reused BO (matches render.cpp passStart).
+        event(stream, CACHE_INVALIDATE);
+        stream.waitForIdle();
+    }
     reg(stream, REG_A6XX_HLSQ_CS_CNTL, hlsqCsCntl(k.constlen));
     {
         uint32_t v[2] = {spCsConfig(nibo, k.numSamp, k.numSamp), k.instrlen};   // SP_CS_CONFIG, SP_CS_INSTRLEN
@@ -521,10 +528,6 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         stream.waitForIdle();
         if (k.numwgConstRegid != kNoConstRegid) loadIndirect(stream, ST6_CONSTANTS, k.numwgConstRegid / 4, 1, table + kTableIndirectAt);
         if (k.driverParamsOffsetVec4 >= 0) loadIndirect(stream, ST6_CONSTANTS, uint32_t(k.driverParamsOffsetVec4), 1, table + kTableIndirectAt + 16);
-    }
-    if (o.invalidate) {
-        // what the CPU or a blit wrote last is what the kernel reads
-        event(stream, CACHE_INVALIDATE);
     }
     if (o.marker) {
         uint32_t w = setMarker0(RM6_COMPUTE);
