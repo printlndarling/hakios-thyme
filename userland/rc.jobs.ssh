@@ -2,6 +2,9 @@
 /var/jb/usr/bin/mkdir -p /var/db/hakios-voice
 /var/jb/usr/bin/touch /var/db/hakios-voice/on
 /var/jb/usr/bin/touch /var/db/hakios-voice/ims-on
+/redwood/bin/weatherprefs
 /redwood/bin/rwtouch wait 25 notify com.hakios.unlock wait 2 swipe 0.5 0.985 0.5 0.3 200
 /redwood/bin/net_test joinfile /redwood/fw/network dhcp en0 waitaddr en0 25
+/redwood/bin/killby weatherd
+/redwood/bin/killby WeatherWidget
 /redwood/bin/hdb_ssh &

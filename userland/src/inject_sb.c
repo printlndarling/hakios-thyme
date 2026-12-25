@@ -2683,6 +2683,80 @@ clock_icon_pause(void)
 	    "SBHClockApplicationIconImageView", "_setAnimating:", (IMP)clock_icon_set_animating);
 }
 
+static id (*original_sbapp_badge_value)(id, SEL);
+static id (*original_sbapp_badge_num_or_str)(id, SEL);
+static void (*original_sbapp_set_badge_value)(id, SEL, id);
+static void (*original_sbapp_set_badge)(id, SEL, id);
+
+static bool
+is_sms_bang_badge(id self, id val)
+{
+	if (self == NULL || val == NULL) {
+		return false;
+	}
+	SEL bid_sel = sel_registerName("bundleIdentifier");
+	if (class_getInstanceMethod(object_getClass(self), bid_sel) == NULL) {
+		return false;
+	}
+	id bid = ((id (*)(id, SEL))objc_msgSend)(self, bid_sel);
+	if (bid == NULL) {
+		return false;
+	}
+	const char *bstr = ((const char *(*)(id, SEL))objc_msgSend)(bid, sel_registerName("UTF8String"));
+	if (bstr == NULL || strcmp(bstr, "com.apple.MobileSMS") != 0) {
+		return false;
+	}
+	Class nsstring = objc_getClass("NSString");
+	if (nsstring == NULL || !((BOOL (*)(id, SEL, Class))objc_msgSend)(val, sel_registerName("isKindOfClass:"), nsstring)) {
+		return false;
+	}
+	const char *vstr = ((const char *(*)(id, SEL))objc_msgSend)(val, sel_registerName("UTF8String"));
+	return vstr != NULL && strcmp(vstr, "!") == 0;
+}
+
+static id
+sms_badge_value(id self, SEL _cmd)
+{
+	id v = original_sbapp_badge_value != NULL ? original_sbapp_badge_value(self, _cmd) : NULL;
+	return is_sms_bang_badge(self, v) ? NULL : v;
+}
+
+static id
+sms_badge_num_or_str(id self, SEL _cmd)
+{
+	id v = original_sbapp_badge_num_or_str != NULL ? original_sbapp_badge_num_or_str(self, _cmd) : NULL;
+	return is_sms_bang_badge(self, v) ? NULL : v;
+}
+
+static void
+sms_set_badge_value(id self, SEL _cmd, id val)
+{
+	if (original_sbapp_set_badge_value != NULL) {
+		original_sbapp_set_badge_value(self, _cmd, is_sms_bang_badge(self, val) ? NULL : val);
+	}
+}
+
+static void
+sms_set_badge(id self, SEL _cmd, id val)
+{
+	if (original_sbapp_set_badge != NULL) {
+		original_sbapp_set_badge(self, _cmd, is_sms_bang_badge(self, val) ? NULL : val);
+	}
+}
+
+static void
+sms_badge_fix(void)
+{
+	original_sbapp_badge_value = (id (*)(id, SEL))replace_method_any(
+	    "SBApplication", "badgeValue", (IMP)sms_badge_value);
+	original_sbapp_badge_num_or_str = (id (*)(id, SEL))replace_method_any(
+	    "SBApplication", "badgeNumberOrString", (IMP)sms_badge_num_or_str);
+	original_sbapp_set_badge_value = (void (*)(id, SEL, id))replace_method_any(
+	    "SBApplication", "setBadgeValue:", (IMP)sms_set_badge_value);
+	original_sbapp_set_badge = (void (*)(id, SEL, id))replace_method_any(
+	    "SBApplication", "setBadge:", (IMP)sms_set_badge);
+}
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -2735,6 +2809,7 @@ hakios_springboard_init(void)
 	status_bar_fallback_is_split();
 	wallpaper_freeze();
 	clock_icon_pause();
+	sms_badge_fix();
 	original_lock_long_press = (void (*)(id, SEL, id))replace_method("SBLockHardwareButton", "longPress:", 0x1c4f6ab44UL,
 	    (IMP)lock_long_press);
 	poster_switcher = replace_method("SBMainDisplayPolicyAggregator", "_allowsCapabilityPosterSwitcherWithExplanation:",
