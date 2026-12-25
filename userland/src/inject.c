@@ -1025,7 +1025,11 @@ number(int value)
 struct service {
 	CFMutableDictionaryRef properties;
 	volatile bool opened;
+	int report_interval_us;
 };
+
+/* Dynamic ReportInterval tracking for accel (0), gyro (1), mag (2). */
+static struct service *sensor_meta[3];
 
 /* The properties of a service of ours; the event server asks for them one at a time. */
 static CFTypeRef
@@ -1071,6 +1075,13 @@ service_set_property(__unused void *target, void *refcon, __unused IOHIDServiceC
 	if (key != NULL && value != NULL && CFEqual(key, CFSTR("DeviceOpenedByEventSystem")) &&
 	    CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value)) {
 		((struct service *)refcon)->opened = true;
+	}
+	if (key != NULL && value != NULL && CFEqual(key, CFSTR("ReportInterval")) && CFGetTypeID(value) == CFNumberGetTypeID()) {
+		int ri = 0;
+
+		if (CFNumberGetValue(value, kCFNumberIntType, &ri)) {
+			__atomic_store_n(&((struct service *)refcon)->report_interval_us, ri, __ATOMIC_RELEASE);
+		}
 	}
 	if (key != NULL && value != NULL && CFEqual(key, CFSTR("TouchDetectionMode")) && CFGetTypeID(value) == CFNumberGetTypeID()) {
 		int mode = 0;
@@ -1157,9 +1168,17 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 			CFDictionarySetValue(properties, CFSTR("ReportInterval"), ri);
 			CFRelease(ri);
 		}
+		if (usage == 0x0003) {
+			sensor_meta[0] = made;
+		} else if (usage == 0x0009) {
+			sensor_meta[1] = made;
+		} else if (usage == 0x000a) {
+			sensor_meta[2] = made;
+		}
 	}
 	/* the dictionary stays: it is what service_copy_property() answers from */
 	made->properties = properties;
+	made->report_interval_us = 0;
 	for (int attempt = 1; attempt <= 20; attempt++) {
 		made->opened = false;
 		service = IOHIDVirtualServiceClientCreateWithCallbacks(client, properties, &service_callbacks, NULL, made);
@@ -1482,7 +1501,15 @@ sensor_thread(void *arg)
 			}
 			last_orient = st.orient_seq;
 		}
-		usleep(4000);
+		int poll_us = 100000;
+		for (int s = 0; s < 3; s++) {
+			int ri = sensor_meta[s] != NULL
+			    ? __atomic_load_n(&sensor_meta[s]->report_interval_us, __ATOMIC_ACQUIRE) : 0;
+			if (ri > 0 && ri < poll_us) {
+				poll_us = ri < 4000 ? 4000 : ri;
+			}
+		}
+		usleep((useconds_t)poll_us);
 	}
 	return NULL;
 }

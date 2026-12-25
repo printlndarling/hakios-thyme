@@ -6869,6 +6869,11 @@ local_account_of(id store, const char *who)
 static id
 new_active_account(id self, SEL cmd)
 {
+	const char *me = who_i_am();
+
+	if (me != NULL && strcmp(me, "amsaccountsd") == 0) {
+		return old_active_account != NULL ? old_active_account(self, cmd) : NULL;
+	}
 	(void)cmd;
 	return local_account_of(self, "ams_activeiTunesAccount");
 }
@@ -6876,6 +6881,11 @@ new_active_account(id self, SEL cmd)
 static id
 new_active_account_type(id self, SEL cmd, void *media_type)
 {
+	const char *me = who_i_am();
+
+	if (me != NULL && strcmp(me, "amsaccountsd") == 0) {
+		return old_active_account_type != NULL ? old_active_account_type(self, cmd, media_type) : NULL;
+	}
 	id account = local_account_of(self, "ams_activeiTunesAccountForMediaType:");
 	Class promise_class;
 	const char *bare;
@@ -6900,6 +6910,43 @@ new_active_account_type(id self, SEL cmd, void *media_type)
 	}
 	return ((id (*)(id, SEL, id))objc_msgSend)((id)promise_class, sel_registerName("promiseWithResult:"),
 	    account);
+}
+
+static void (*old_ak_auth)(id, SEL, id, void *);
+
+static void
+new_ak_auth(id self, SEL cmd, id context, void *completion)
+{
+	if (context != NULL) {
+		id username = ((id (*)(id, SEL))objc_msgSend)(context, sel_registerName("username"));
+		const char *u = username != NULL
+		    ? ((const char *(*)(id, SEL))objc_msgSend)(username, sel_registerName("UTF8String"))
+		    : NULL;
+		if (u != NULL && strcmp(u, "local") == 0) {
+			static int blocked;
+			if (blocked++ < 8) {
+				say("hakios: store(%s): blocked AuthKit authentication prompt for placeholder account \"local\"\n",
+				    who_i_am());
+			}
+			if (completion != NULL) {
+				struct block_layout *b = (struct block_layout *)completion;
+				Class err_cls = objc_getClass("NSError");
+				id domain = ((id (*)(Class, SEL, const char *))objc_msgSend)(objc_getClass("NSString"),
+				    sel_registerName("stringWithUTF8String:"), "AKAuthenticationError");
+				id err = (err_cls != Nil && domain != NULL)
+				    ? ((id (*)(id, SEL, id, long, id))objc_msgSend)((id)err_cls,
+				        sel_registerName("errorWithDomain:code:userInfo:"), domain, -7003L, NULL)
+				    : NULL;
+				if (b->invoke != NULL) {
+					b->invoke(b, NULL, err);
+				}
+			}
+			return;
+		}
+	}
+	if (old_ak_auth != NULL) {
+		old_ak_auth(self, cmd, context, completion);
+	}
 }
 
 /*
@@ -8548,6 +8595,8 @@ static struct replacement replacements[] = {
 	  (IMP *)&old_active_account, false },
 	{ "ACAccountStore", "ams_activeiTunesAccountForMediaType:", false, (IMP)new_active_account_type,
 	  (IMP *)&old_active_account_type, false },
+	{ "AKAppleIDAuthenticationController", "authenticateWithContext:completion:", false,
+	  (IMP)new_ak_auth, (IMP *)&old_ak_auth, false },
 	{ "NSMutableURLRequest", "ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies:", false,
 	  (IMP)new_addCookiesBlocking, (IMP *)&old_addCookiesBlocking, false },
 	{ "ACAccountStore", "_updateStorefrontInLocalAccount:", false, (IMP)new_updateStorefront,

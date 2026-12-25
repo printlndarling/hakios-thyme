@@ -115,6 +115,27 @@ SYSCTL_INT(_kern_hakios, OID_AUTO, cpu_dvfs_switches,
     "Number of runtime SM8250 EPSS CPU DVFS transitions");
 
 static int
+cpufreq_sysctl_mhz(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+{
+	char buf[64];
+	uint32_t mhz[EPSS_DOMAINS] = { 0 };
+
+	lck_mtx_lock(&epss_lock);
+	for (uint32_t d = 0; d < EPSS_DOMAINS; d++) {
+		int r = epss_cur_row[d];
+		if (r >= 0 && r <= epss_top[d]) {
+			mhz[d] = epss_khz[d][r] / 1000;
+		}
+	}
+	lck_mtx_unlock(&epss_lock);
+	snprintf(buf, sizeof(buf), "%u %u %u", mhz[0], mhz[1], mhz[2]);
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cpu_freq_mhz,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, 0, 0,
+    cpufreq_sysctl_mhz, "A", "Current SM8250 EPSS CPU frequency per cluster (MHz)");
+
+static int
 startup_row(uint32_t domain, int top)
 {
 	while (top > 0 && epss_khz[domain][top] > STARTUP_MAX_KHZ) {
@@ -243,17 +264,9 @@ hakios_cpufreq_requested_row(uint32_t domain)
 }
 
 static int
-cpufreq_idle_row(uint32_t domain, int cap)
+cpufreq_idle_row(uint32_t domain __unused, int cap __unused)
 {
-	int idle_row = cap / 3;
-
-	for (int r = 0; r <= cap; r++) {
-		if (epss_khz[domain][r] >= 600000) {
-			idle_row = r;
-			break;
-		}
-	}
-	return idle_row <= cap ? idle_row : cap;
+	return 0;
 }
 
 struct cpu_idle_sample {
@@ -804,9 +817,9 @@ ddr_vote(uint32_t vote)
 static void
 ddr_raise(void)
 {
-	uint32_t vote = 0x3fff;
+	uint32_t vote = 2048;
 
-	/* ddr_vote=N: initial DDR bandwidth vote in the command database (default 0x3fff) */
+	/* ddr_vote=N: initial DDR bandwidth vote in the command database (default 2048) */
 	PE_parse_boot_argn("ddr_vote", &vote, sizeof(vote));
 	ddr_mc0 = cmd_db_address("MC0");
 	ddr_sh0 = cmd_db_address("SH0");

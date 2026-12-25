@@ -102,7 +102,7 @@ CPULOAD	arg	cpuload	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufr
 CPUMASK	arg	cpumask	Loader	l	loader.c	
 DDR	arg	ddr	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read
 DDR_REST	arg	ddr_rest	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	DDR bandwidth vote left while the test rests (zero sends BCM_COMMIT)
-DDR_VOTE	arg	ddr_vote	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	initial DDR bandwidth vote in the command database (default 0x3fff)
+DDR_VOTE	arg	ddr_vote	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	initial DDR bandwidth vote in the command database (default 2048)
 DIAG_MASK	arg	diag_mask	User space	k	hakios.thyme_slpi.c	
 DISPLAY_PROBE	arg	display_probe	GPU and display	k	hakios.adreno.c,hakios.thyme_adreno.c	before any step: read what the firmware left the display controller doing (display_probe() below; two clocks are turned on, nothing else written)
 FASTRPC_ASSIGN	arg	fastrpc_assign	User space	k	hakios.thyme_slpi.c	
