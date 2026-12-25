@@ -443,7 +443,7 @@ umi_touch_run(void)
 			    touch_rd(st.gpio, TOUCH_GPIO_IO(TOUCH_GPIO_IRQ)) & 1u, st.active);
 
 		}
-		touch_wait(8);
+		touch_wait(st.active ? 4 : 16);
 	}
 }
 
