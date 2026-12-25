@@ -2658,6 +2658,31 @@ caenv(void)
 	}
 }
 
+static void (*original_clock_set_animating)(id, SEL, BOOL);
+
+static BOOL
+clock_icon_animation_allowed(__unused id self, __unused SEL _cmd)
+{
+	return NO;
+}
+
+static void
+clock_icon_set_animating(id self, SEL _cmd, __unused BOOL animating)
+{
+	if (original_clock_set_animating != NULL) {
+		original_clock_set_animating(self, _cmd, NO);
+	}
+}
+
+static void
+clock_icon_pause(void)
+{
+	(void)replace_method_any("SBHClockApplicationIconImageView", "isAnimationAllowed",
+	    (IMP)clock_icon_animation_allowed);
+	original_clock_set_animating = (void (*)(id, SEL, BOOL))replace_method_any(
+	    "SBHClockApplicationIconImageView", "_setAnimating:", (IMP)clock_icon_set_animating);
+}
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -2709,6 +2734,7 @@ hakios_springboard_init(void)
 	wallpaper_cache();
 	status_bar_fallback_is_split();
 	wallpaper_freeze();
+	clock_icon_pause();
 	original_lock_long_press = (void (*)(id, SEL, id))replace_method("SBLockHardwareButton", "longPress:", 0x1c4f6ab44UL,
 	    (IMP)lock_long_press);
 	poster_switcher = replace_method("SBMainDisplayPolicyAggregator", "_allowsCapabilityPosterSwitcherWithExplanation:",
