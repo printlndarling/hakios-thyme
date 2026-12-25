@@ -252,21 +252,28 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         TexConst d{};
         if (k.numBufs != 0 || slot < k.numSsbos) {
             // a text kernel's @buf, or a device buffer (an SSBO) of an AIR kernel: Metal's [[buffer(slot)]]
-            uint64_t address = 0, bytes = 0;
-            if (!bound(slot, &address, &bytes)) {
-                return false;
-            }
-            if (slot < k.numBufs) {
-                if (bytes < k.bufs[slot].sizeBytes) {
-                    return refuse(why, std::string(k.name) + " declares buffer " + n(slot) + " as " + n(k.bufs[slot].sizeBytes) + " bytes; " +
-                                           n(bytes) + " are bound");
+            // Match render.cpp's gfxIbos and compute.hpp's hole descriptor contract: an unbound AIR SSBO slot below
+            // k.numSsbos - 1 may be a declared-but-unread buffer (e.g. MPSImageHistogram's slot 1), so give it the
+            // hole descriptor rather than refusing the dispatch; keep refusing the highest slot and text kernels.
+            if (k.numBufs == 0 && slot + 1 < k.numSsbos && (slot >= buffers.size() || buffers[slot].buffer == nullptr)) {
+                d = bufferIbo(table + kTableHoleAt, 1);
+            } else {
+                uint64_t address = 0, bytes = 0;
+                if (!bound(slot, &address, &bytes)) {
+                    return false;
                 }
-                bytes = k.bufs[slot].sizeBytes;   // the descriptor covers what the kernel declared, not what lies beyond
+                if (slot < k.numBufs) {
+                    if (bytes < k.bufs[slot].sizeBytes) {
+                        return refuse(why, std::string(k.name) + " declares buffer " + n(slot) + " as " + n(k.bufs[slot].sizeBytes) + " bytes; " +
+                                               n(bytes) + " are bound");
+                    }
+                    bytes = k.bufs[slot].sizeBytes;   // the descriptor covers what the kernel declared, not what lies beyond
+                }
+                if (bytes / 4 >= (1ull << 30)) {
+                    return refuse(why, "buffer " + n(slot) + " is longer than a descriptor counts");
+                }
+                d = bufferIbo(address, uint32_t(bytes / 4));
             }
-            if (bytes / 4 >= (1ull << 30)) {
-                return refuse(why, "buffer " + n(slot) + " is longer than a descriptor counts");
-            }
-            d = bufferIbo(address, uint32_t(bytes / 4));
         } else {
             // an image slot: Metal's [[texture(i)]] declared write or read_write lands at IBO numSsbos + i (ir3_image.c:50-52).
             // An index in that range the kernel does not store through (tex_copy: in at texture 1 is sampled, out at 0 is

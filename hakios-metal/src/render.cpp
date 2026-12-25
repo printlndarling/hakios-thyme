@@ -1644,7 +1644,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // its base, BASE_GMEM 0 in sysmem, the same format in GRAS_SU_DEPTH_BUFFER_INFO, the flag buffer 0 (no UBWC), no
     // stencil. A6XX's RB_DEPTH_BUFFER_INFO has no tile field: the RB reads and writes depth TILE6_3, the only layout the
     // hardware has for it (fd6_layout.c:157-164), which is how texture.cpp lays a Depth32Float texture out.
-    if (o.zsNone && pass.depth == nullptr) {
+    if (o.zsNone && pass.depth == nullptr && pass.stencil == nullptr) {
         regs(stream, REG_A6XX_RB_DEPTH_BUFFER_INFO, {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE), 0, 0, 0, 0, 0});
         reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE));
         reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
@@ -1670,10 +1670,14 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
         }
     } else if (pass.stencil != nullptr) {
-        // a stencil attachment of its own (Metal's Stencil8): the same SEPARATE_STENCIL plane, with no depth plane beside
-        // it (RB_DEPTH_BUFFER_INFO stays DEPTH6_NONE from step 4 above)
+        // a stencil attachment of its own (Metal's Stencil8): match Turnip tu_util.h:359 (tu6_pipe2depth(VK_FORMAT_S8_UINT) == DEPTH6_32)
+        // and tu_cmd_buffer.cc:439-473 so the RB/GRAS Z/S block is enabled for 4x MSAA SEPARATE_STENCIL while depthCntl stays 0
         const Texture& s = *pass.stencil;
         const uint64_t sb = s.gpuAddress() + s.stencilOffset();
+        regs(stream, REG_A6XX_RB_DEPTH_BUFFER_INFO,
+             {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32), A6XX_RB_DEPTH_BUFFER_PITCH(uint32_t(s.stencilPitch())),
+              A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(s.stencilPlaneBytes())), uint32_t(sb), uint32_t(sb >> 32), 0});
+        reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32));
         regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
         regs(stream, REG_A6XX_RB_STENCIL_INFO, {A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL, uint32_t(s.stencilPitch() >> 6), uint32_t(s.stencilPlaneBytes() >> 6),
                                                 uint32_t(sb), uint32_t(sb >> 32), 0});
