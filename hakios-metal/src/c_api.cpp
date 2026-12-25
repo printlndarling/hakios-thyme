@@ -1329,6 +1329,7 @@ static void keepPassAlive(hakios_metal_cb* cb, const struct hakios_metal_render_
         if (m.texture != nullptr) cb->cb->keepAlive(m.texture->texture);
     }
     if (pass->depth != nullptr) cb->cb->keepAlive(pass->depth->texture);
+    if (pass->stencil != nullptr) cb->cb->keepAlive(pass->stencil->texture);
     if (pass->visibility != nullptr) cb->cb->keep(pass->visibility->buffer);   // the result words the draws write
 }
 

@@ -3244,7 +3244,7 @@ bool CommandBuffer::generateMipmaps(const Texture& t, const render::Options& opt
 
 // every attachment of a pass, used for writing and kept until completion
 void CommandBuffer::useAttachments(const RenderPass& pass) {
-    for (const Texture* t : {pass.color0, pass.depth}) {
+    for (const Texture* t : {pass.color0, pass.depth, pass.stencil}) {
         if (t == nullptr) continue;
         use(*t->buffer(), true);
         keep(t->buffer());
