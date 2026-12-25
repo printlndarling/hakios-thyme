@@ -3918,7 +3918,7 @@ sns_config_rate(const uint8_t suid[16], float hz, const char *what)
 static void
 sns_config(void)
 {
-	sns_config_rate(sns_suid, 60.0f, "accelerometer");
+	sns_config_rate(sns_suid, 30.0f, "accelerometer");
 }
 
 static void
@@ -4362,7 +4362,7 @@ sns_suid_event(const uint8_t *data, uint32_t length)
 			sns_have_gyro = true;
 			if (!sns_gyro_configured) {
 				sns_gyro_configured = true;
-				sns_config_rate(sns_gyro_live_suid, 60.0f, "gyroscope");
+				sns_config_rate(sns_gyro_live_suid, 30.0f, "gyroscope");
 			}
 		} else if (strcmp(name, "gyro_cal") == 0) {
 			memcpy(sns_gyro_cal_suid, chosen, sizeof(sns_gyro_cal_suid));
@@ -4376,7 +4376,7 @@ sns_suid_event(const uint8_t *data, uint32_t length)
 			sns_have_mag = true;
 			if (!sns_mag_configured) {
 				sns_mag_configured = true;
-				sns_config_rate(sns_mag_suid, 50.0f, "magnetometer");
+				sns_config_rate(sns_mag_suid, 25.0f, "magnetometer");
 			}
 		} else if (strcmp(name, "pressure") == 0) {
 			memcpy(sns_press_suid, chosen, sizeof(sns_press_suid));

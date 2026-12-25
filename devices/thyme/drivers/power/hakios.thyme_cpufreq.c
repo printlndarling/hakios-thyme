@@ -892,7 +892,7 @@ ddr_raise(void)
 	}
 	ddr_rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
 	ddr_active_vote = vote;
-	ddr_idle_vote = MIN(2048u, vote);
+	ddr_idle_vote = MIN((uint32_t)DDR_REST, vote);
 	ddr_voted = ddr_vote(vote);
 	if (ddr_voted) {
 		ddr_cur_vote = vote;
