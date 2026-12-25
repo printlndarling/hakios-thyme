@@ -6013,15 +6013,13 @@ HM_REFUSES_OUT_LOUD
 
 - (instancetype)hakiosSamplerWithLodMin:(float)lo max:(float)hi
 {
-	float effLo = lo > _hakiosDesc.lod_min_clamp ? lo : _hakiosDesc.lod_min_clamp;
-	float effHi = hi < _hakiosDesc.lod_max_clamp ? hi : _hakiosDesc.lod_max_clamp;
 	if (_hakiosGpu == NULL || _hakiosDescriptor == nil || _hakiosDevice == nil ||
-	    (effLo == _hakiosDesc.lod_min_clamp && effHi == _hakiosDesc.lod_max_clamp)) {
+	    (lo == _hakiosDesc.lod_min_clamp && hi == _hakiosDesc.lod_max_clamp)) {
 		return self;
 	}
 	struct hakios_metal_sampler_desc d = _hakiosDesc;
-	d.lod_min_clamp = effLo;
-	d.lod_max_clamp = effHi;
+	d.lod_min_clamp = lo;
+	d.lod_max_clamp = hi;
 	hakios_metal_sampler *s = hakios_metal_sampler_new(_hakiosGpu, &d);
 	if (s == NULL) return self;
 	HakiosMetalSamplerState *copy = [[HakiosMetalSamplerState alloc] initWithHakiosDevice:_hakiosDevice sampler:s descriptor:_hakiosDescriptor];
@@ -8465,13 +8463,21 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	const unsigned t[3] = { (unsigned)threads.width, (unsigned)threads.height, (unsigned)threads.depth };
 
 	if (_pipeline == nil) {
-		hm_print("refused: a dispatch with no pipeline state; the command buffer is failed\n");
-		hakios_metal_cb_refuse(cb, "a dispatch with no pipeline state");
+		if (hm_strict()) {
+			hm_print("refused: a dispatch with no pipeline state; the command buffer is failed\n");
+			hakios_metal_cb_refuse(cb, "a dispatch with no pipeline state");
+		} else {
+			hm_print("refused: a dispatch with no pipeline state; skipped\n");
+		}
 		return;
 	}
 	if (_refused[0] != '\0') {
-		hm_print("refused: this dispatch, because %s; the command buffer is failed\n", _refused);
-		hakios_metal_cb_refuse(cb, _refused);
+		if (hm_strict()) {
+			hm_print("refused: this dispatch, because %s; the command buffer is failed\n", _refused);
+			hakios_metal_cb_refuse(cb, _refused);
+		} else {
+			hm_print("refused: this dispatch, because %s; skipped\n", _refused);
+		}
 		return;
 	}
 	for (unsigned i = 0; i < _highest; i++) {
@@ -9558,18 +9564,26 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 			char what[200];
 
 			snprintf(what, sizeof(what),
-				 "refused: a draw with no render pipeline state (encoder %s, %u set on it, %lu made in this process); the command buffer is failed:",
-				 class_getName(object_getClass(self)), _pipelineSets, hm_pipelines_made);
+				 "refused: a draw with no render pipeline state (encoder %s, %u set on it, %lu made in this process); %s:",
+				 class_getName(object_getClass(self)), _pipelineSets, hm_pipelines_made,
+				 hm_strict() ? "the command buffer is failed" : "skipped");
 			hm_print_callers(what);
 		} else {
-			hm_print("refused: a draw with no render pipeline state; the command buffer is failed\n");
+			hm_print("refused: a draw with no render pipeline state; %s\n",
+				 hm_strict() ? "the command buffer is failed" : "skipped");
 		}
-		hakios_metal_cb_refuse(cb, "a draw with no render pipeline state");
+		if (hm_strict()) {
+			hakios_metal_cb_refuse(cb, "a draw with no render pipeline state");
+		}
 		return;
 	}
 	if (_refused[0] != '\0') {
-		hm_print("refused: this draw, because %s; the command buffer is failed\n", _refused);
-		hakios_metal_cb_refuse(cb, _refused);
+		if (hm_strict()) {
+			hm_print("refused: this draw, because %s; the command buffer is failed\n", _refused);
+			hakios_metal_cb_refuse(cb, _refused);
+		} else {
+			hm_print("refused: this draw, because %s; skipped\n", _refused);
+		}
 		return;
 	}
 	for (unsigned i = 0; i < _vsHighest; i++) {

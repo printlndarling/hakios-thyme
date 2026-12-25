@@ -360,7 +360,7 @@ static int trace_listed;                        /* the draw at hand is one of th
 static int all_shaders;                         /* boot-arg glshaders=1: the text of every shader, not of the first two */
 static struct group_texture *group_of(struct eagl *e, GLuint texture);
 static __thread struct eagl *current;
-static struct eagl *contexts[64];
+static struct eagl *contexts[256];
 static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
 static Class sharegroup_class;
 static bool is_window_server;
