@@ -12,6 +12,7 @@
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
+#include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <os/atomic_private.h>
 #include <libkern/libkern.h>
@@ -103,6 +104,8 @@ static uint32_t epss_khz[EPSS_DOMAINS][EPSS_TABLE_ROWS];
 
 static int epss_startup_cap[EPSS_DOMAINS];
 static uint64_t epss_startup_deadline;
+static uint64_t epss_touch_boost_until;
+static bool epss_touch_boosted;
 static bool cpufreq_dvfs_active;
 static int cpu_dvfs_switches;
 
@@ -291,6 +294,23 @@ sample_cpu_busy(unsigned cpu, struct cpu_idle_sample *previous, uint64_t elapsed
 	return true;
 }
 
+void hakios_cpufreq_touch_boost(void);
+
+void
+hakios_cpufreq_touch_boost(void)
+{
+	uint64_t deadline;
+
+	if (!cpufreq_dvfs_active) {
+		return;
+	}
+	clock_interval_to_deadline(1200, NSEC_PER_MSEC, &deadline);
+	os_atomic_store(&epss_touch_boost_until, deadline, release);
+	if (!os_atomic_load(&epss_touch_boosted, acquire)) {
+		thread_wakeup((event_t)&epss_touch_boost_until);
+	}
+}
+
 static void
 cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 {
@@ -315,8 +335,11 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 		uint32_t max_busy[EPSS_DOMAINS] = { 0 };
 		uint64_t now, dt;
 
-		delay_for_interval(200, NSEC_PER_MSEC);
+		assert_wait_timeout((event_t)&epss_touch_boost_until, THREAD_UNINT, 200, NSEC_PER_MSEC);
+		thread_block(THREAD_CONTINUE_NULL);
 		now = mach_absolute_time();
+		bool touch_boost = now < os_atomic_load(&epss_touch_boost_until, acquire);
+		os_atomic_store(&epss_touch_boosted, touch_boost, release);
 		dt = now > then ? now - then : 1;
 		then = now;
 		if (startup_pending && now >= epss_startup_deadline) {
@@ -385,6 +408,13 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 				quiet_ticks[d] = 0;
 				if (target > mid_r) {
 					target = mid_r;
+				}
+			}
+			if (touch_boost) {
+				const int boost_r = idle_r + (cap - idle_r) / 2;
+				quiet_ticks[d] = 0;
+				if (target < boost_r) {
+					target = boost_r;
 				}
 			}
 			if (target > cap) {
@@ -817,9 +847,9 @@ ddr_vote(uint32_t vote)
 static void
 ddr_raise(void)
 {
-	uint32_t vote = 2048;
+	uint32_t vote = 0x3fff;
 
-	/* ddr_vote=N: initial DDR bandwidth vote in the command database (default 2048) */
+	/* ddr_vote=N: initial DDR bandwidth vote in the command database (default 0x3fff) */
 	PE_parse_boot_argn("ddr_vote", &vote, sizeof(vote));
 	ddr_mc0 = cmd_db_address("MC0");
 	ddr_sh0 = cmd_db_address("SH0");
