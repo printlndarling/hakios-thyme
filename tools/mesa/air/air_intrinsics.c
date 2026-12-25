@@ -645,45 +645,45 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
       r = nir_ball(&c->b, a[0]);
    } else if (!strcmp(op, "any")) {
       r = nir_bany(&c->b, a[0]);
-   } else if (!strcmp(op, "simd_sum") || !strcmp(op, "simd_min") ||
-              !strcmp(op, "simd_max") || !strcmp(op, "simd_prefix_exclusive_sum")) {
-      /* A REDUCTION OVER THE SIMD GROUP, given to every lane. NIR's reduce with
-       * cluster_size 0 is that, and ir3 has it (nir_intrinsic_reduce in
-       * ir3_compiler_nir.c, emit_intrinsic_reduce) and splits a vector into
-       * scalars on the way (nir_lower_subgroups with lower_to_scalar). The
-       * prefix scan is nir_exclusive_scan, which the same ir3 function emits
-       * from the same `scan` instruction's third destination.
-       *
-       * FOUR OF APPLE'S SEVENTEEN, and the four are the ones with a customer.
-       * This used to read "only the sum, because only the sum occurs", which
-       * was true of the corpus and never checked against the image: of the
-       * image's 10 242 modules, 9 call air.simd_sum, 4 air.simd_max, 3
-       * air.simd_min and 2 air.simd_prefix_exclusive_sum, and the last three
-       * names were the FIRST wall of 4 of them (Portrait.framework and
-       * MPSImage). The thirteen still missing -- product, and, or, xor, ballot,
-       * the inclusive scans, the prefix products -- are called by nothing in
-       * either, so each would still be code with no case behind it.
-       *
-       * What no amount of this can be checked against: a float reduction has no
-       * defined order in Metal or in NIR, so a sum over the group is not a
-       * number any reference can predict bit-exactly, on the phone or
-       * anywhere. Min and max are better off -- they are order-independent for
-       * every input that is not a NaN -- and the prefix sum is worse, because
-       * it is an order written into the operation's name over a group whose
-       * width is the hardware's.
+   } else if (!strcmp(op, "simd_sum") || !strcmp(op, "simd_product") ||
+              !strcmp(op, "simd_min") || !strcmp(op, "simd_max") ||
+              !strcmp(op, "simd_and") || !strcmp(op, "simd_or") ||
+              !strcmp(op, "simd_xor") ||
+              !strcmp(op, "simd_prefix_exclusive_sum") ||
+              !strcmp(op, "simd_prefix_exclusive_product") ||
+              !strcmp(op, "simd_prefix_inclusive_sum") ||
+              !strcmp(op, "simd_prefix_inclusive_product")) {
+      /* A REDUCTION OR PREFIX SCAN OVER THE SIMD GROUP. NIR's reduce/scan
+       * with cluster_size 0 maps directly to ir3's OPC_SCAN_MACRO
+       * (ir3_compiler_nir.c: emit_intrinsic_reduce / get_reduce_op).
        */
       nir_op rop = is_float ? nir_op_fadd : nir_op_iadd;
-      if (!strcmp(op, "simd_min"))
+      if (!strcmp(op, "simd_product") ||
+          !strcmp(op, "simd_prefix_exclusive_product") ||
+          !strcmp(op, "simd_prefix_inclusive_product"))
+         rop = is_float ? nir_op_fmul : nir_op_imul;
+      else if (!strcmp(op, "simd_min"))
          rop = is_float ? nir_op_fmin : is_signed ? nir_op_imin : nir_op_umin;
       else if (!strcmp(op, "simd_max"))
          rop = is_float ? nir_op_fmax : is_signed ? nir_op_imax : nir_op_umax;
+      else if (!strcmp(op, "simd_and"))
+         rop = nir_op_iand;
+      else if (!strcmp(op, "simd_or"))
+         rop = nir_op_ior;
+      else if (!strcmp(op, "simd_xor"))
+         rop = nir_op_ixor;
       air_note(c, "air.%s is taken over the SIMD group this implementation has, which "
                   "is not Metal's 32 lanes: ir3 runs 64 or 128 of them on this "
                   "hardware, so the result is a reduction over more lanes than the "
                   "shader was compiled for", op);
-      r = !strcmp(op, "simd_prefix_exclusive_sum")
-             ? nir_exclusive_scan(&c->b, a[0], .reduction_op = rop)
-             : nir_reduce(&c->b, a[0], .reduction_op = rop);
+      if (!strcmp(op, "simd_prefix_exclusive_sum") ||
+          !strcmp(op, "simd_prefix_exclusive_product"))
+         r = nir_exclusive_scan(&c->b, a[0], .reduction_op = rop);
+      else if (!strcmp(op, "simd_prefix_inclusive_sum") ||
+               !strcmp(op, "simd_prefix_inclusive_product"))
+         r = nir_inclusive_scan(&c->b, a[0], .reduction_op = rop);
+      else
+         r = nir_reduce(&c->b, a[0], .reduction_op = rop);
    } else if (!strcmp(op, "normalize_function_constant_predicate")) {
       /* Metal's compiler stores the predicates that say whether a dependent
        * function constant applies in `__metal_implicit_fc_pred_N` bytes, and

@@ -406,7 +406,7 @@ bool Texture::plan(const TextureDesc& desc, const FormatInfo** infoOut, uint64_t
     const uint32_t memoryWidth = desc.width * desc.samples;   // the width of its memory: a multisample texture's samples side by side
     uint64_t pitch = texturePitch(*info, memoryWidth);
     if (info->stencilOnly) {
-        pitch = s8Pitch(desc.width);   // the S8 plane's rows: 128-byte, as stencilClearStream and the RB take them
+        pitch = s8Pitch(memoryWidth);   // the S8 plane's rows: 128-byte, samples side by side when multisample
     }
     const uint64_t layer = depthArray            ? depthBytes(*info, desc.width, desc.height)
                            : desc.mipLevels > 1 ? textureBytes(*info, desc.width, desc.height, desc.mipLevels)

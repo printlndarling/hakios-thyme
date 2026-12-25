@@ -994,6 +994,8 @@ bool fillStage(Translation& t, const OutputClasses& oc, Stage& s, std::string* w
     s.numAttributes = 0;
     s.positionRegid = a6xx::kRegidNone;
     s.pointSizeRegid = a6xx::kRegidNone;
+    s.clipDist0Regid = a6xx::kRegidNone;
+    s.clipDist1Regid = a6xx::kRegidNone;
     s.writesLayer = s.writesViewport = 0;
     if (vs) {
         for (unsigned i = 0; i < v->inputs_count; i++) {
@@ -1001,6 +1003,8 @@ bool fillStage(Translation& t, const OutputClasses& oc, Stage& s, std::string* w
         }
         s.positionRegid = writtenOutputRegid(v, VARYING_SLOT_POS);
         s.pointSizeRegid = writtenOutputRegid(v, VARYING_SLOT_PSIZ);
+        s.clipDist0Regid = writtenOutputRegid(v, VARYING_SLOT_CLIP_DIST0);
+        s.clipDist1Regid = writtenOutputRegid(v, VARYING_SLOT_CLIP_DIST1);
         s.writesLayer = writtenOutput(v, VARYING_SLOT_LAYER) >= 0;
         s.writesViewport = writtenOutput(v, VARYING_SLOT_VIEWPORT) >= 0;
     }
@@ -1520,6 +1524,12 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
         // and the point size after it, which turnip adds itself (tu6_emit_vpc, tu_pipeline.cc:944-947), not ir3_link_shaders
         if (V.pointSizeRegid != a6xx::kRegidNone) {
             ir3_link_add(&ml, VARYING_SLOT_PSIZ, uint8_t(V.pointSizeRegid), 0x1, uint8_t(ml.max_loc));
+        }
+        if ((V.clipMask & 0xf) && V.clipDist0Regid != a6xx::kRegidNone) {
+            ir3_link_add(&ml, VARYING_SLOT_CLIP_DIST0, uint8_t(V.clipDist0Regid), uint8_t(V.clipMask & 0xf), uint8_t(ml.max_loc));
+        }
+        if ((V.clipMask >> 4) && V.clipDist1Regid != a6xx::kRegidNone) {
+            ir3_link_add(&ml, VARYING_SLOT_CLIP_DIST1, uint8_t(V.clipDist1Regid), uint8_t(V.clipMask >> 4), uint8_t(ml.max_loc));
         }
         const Linkage& l = out->program.link;
         std::string differs;

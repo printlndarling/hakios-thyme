@@ -2647,6 +2647,35 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
     * asked for, and nothing in this tree can check a vertex clip distance
     * numerically.
     */
+   if (location == VARYING_SLOT_CLIP_DIST0 && t->kind == AIR_TYPE_ARRAY &&
+       t->count >= 1 && t->count <= 8 && t->elem && t->elem->kind == AIR_TYPE_FLOAT) {
+      unsigned n = (unsigned)t->count;
+      unsigned n0 = n > 4 ? 4 : n;
+      c->nir->info.clip_distance_array_size = n;
+      nir_variable *var = nir_variable_create(c->nir, nir_var_shader_out,
+                                              glsl_vector_type(GLSL_TYPE_FLOAT, n0),
+                                              name ? name : "clip_dist0");
+      var->data.location = VARYING_SLOT_CLIP_DIST0;
+      var->data.index = index;
+      var->data.driver_location = c->nir->num_outputs++;
+      c->outputs[field].location = VARYING_SLOT_CLIP_DIST0;
+      c->outputs[field].index = index;
+      c->outputs[field].var = var;
+      c->outputs[field].clip_count = n;
+      if (n > 4) {
+         nir_variable *var2 = nir_variable_create(c->nir, nir_var_shader_out,
+                                                  glsl_vector_type(GLSL_TYPE_FLOAT, n - 4),
+                                                  name ? name : "clip_dist1");
+         var2->data.location = VARYING_SLOT_CLIP_DIST1;
+         var2->data.index = index;
+         var2->data.driver_location = c->nir->num_outputs++;
+         c->outputs[field].var2 = var2;
+      }
+      return true;
+   }
+   if (location == VARYING_SLOT_CLIP_DIST0 && t->kind == AIR_TYPE_FLOAT)
+      c->nir->info.clip_distance_array_size = 1;
+
    if (t->kind == AIR_TYPE_ARRAY || t->kind == AIR_TYPE_STRUCT) {
       const char *tn = md_key_str(node, "air.arg_type_name");
       if (t->kind == AIR_TYPE_ARRAY)
@@ -3768,6 +3797,28 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
       for (unsigned i = 0; i < v->num_elems; i++) {
          if (!c->outputs[i].var)
             return air_error(c, "interface: field %u of the result has no output", i);
+         if (c->outputs[i].clip_count > 0 && v->elems[i] && v->elems[i]->kind == AIR_VAL_AGG) {
+            unsigned n = c->outputs[i].clip_count;
+            unsigned n0 = n > 4 ? 4 : n;
+            nir_def *c0[4];
+            for (unsigned j = 0; j < n0; j++) {
+               struct air_val *ev = j < v->elems[i]->num_elems ? v->elems[i]->elems[j] : NULL;
+               c0[j] = (ev && ev->kind == AIR_VAL_SSA) ? ev->def : nir_undef(&c->b, 1, 32);
+            }
+            nir_store_var(&c->b, c->outputs[i].var, nir_vec(&c->b, c0, n0),
+                          BITFIELD_MASK(n0));
+            if (c->outputs[i].var2 && n > 4) {
+               nir_def *c1[4];
+               unsigned n1 = n - 4;
+               for (unsigned j = 0; j < n1; j++) {
+                  struct air_val *ev = (4 + j) < v->elems[i]->num_elems ? v->elems[i]->elems[4 + j] : NULL;
+                  c1[j] = (ev && ev->kind == AIR_VAL_SSA) ? ev->def : nir_undef(&c->b, 1, 32);
+               }
+               nir_store_var(&c->b, c->outputs[i].var2, nir_vec(&c->b, c1, n1),
+                             BITFIELD_MASK(n1));
+            }
+            continue;
+         }
          if (!v->elems[i] || v->elems[i]->kind != AIR_VAL_SSA)
             continue; /* a field left undef is a target nothing writes */
          nir_def *d = v->elems[i]->def;
