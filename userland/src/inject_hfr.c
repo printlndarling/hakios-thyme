@@ -87,6 +87,7 @@ static void hfr_add_anim(id self, SEL sel, id anim, id key) {
 }
 
 static id (*orig_eagl_init)(id, SEL, unsigned long, id);
+static id (*orig_eagl_init_sg)(id, SEL, unsigned long, id);
 
 static id hfr_eagl_init(id self, SEL sel, unsigned long api, id props) {
     static int loaded;
@@ -101,6 +102,21 @@ static id hfr_eagl_init(id self, SEL sel, unsigned long api, id props) {
         return ((id (*)(id, SEL, unsigned long, id))imp)(self, sel, api, props);
     }
     return orig_eagl_init ? orig_eagl_init(self, sel, api, props) : nil;
+}
+
+static id hfr_eagl_init_sg(id self, SEL sel, unsigned long api, id sharegroup) {
+    static int loaded;
+    if (!loaded) {
+        loaded = 1;
+        dlopen("/redwood/lib/libhakios.gl.dylib", RTLD_NOW | RTLD_LOCAL);
+    }
+    Class cls = objc_getClass("EAGLContext");
+    Method m = cls ? class_getInstanceMethod(cls, sel) : NULL;
+    IMP imp = m ? method_getImplementation(m) : NULL;
+    if (imp != NULL && imp != (IMP)hfr_eagl_init_sg) {
+        return ((id (*)(id, SEL, unsigned long, id))imp)(self, sel, api, sharegroup);
+    }
+    return orig_eagl_init_sg ? orig_eagl_init_sg(self, sel, api, sharegroup) : nil;
 }
 
 /*
@@ -144,6 +160,10 @@ static void hakios_hfr_init(void) {
         Method m = class_getInstanceMethod(eagl, sel_registerName("initWithAPI:properties:"));
         if (m != NULL) {
             orig_eagl_init = (id (*)(id, SEL, unsigned long, id))method_setImplementation(m, (IMP)hfr_eagl_init);
+        }
+        Method ms = class_getInstanceMethod(eagl, sel_registerName("initWithAPI:sharegroup:"));
+        if (ms != NULL) {
+            orig_eagl_init_sg = (id (*)(id, SEL, unsigned long, id))method_setImplementation(ms, (IMP)hfr_eagl_init_sg);
         }
     }
     if (hfr_boot_disabled()) return;

@@ -361,6 +361,8 @@ static int all_shaders;                         /* boot-arg glshaders=1: the tex
 static struct group_texture *group_of(struct eagl *e, GLuint texture);
 static __thread struct eagl *current;
 static struct eagl *contexts[64];
+static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
+static Class sharegroup_class;
 static bool is_window_server;
 static ptrdiff_t eagl_priv_offset = -1;
 static uint32_t slot_calls[SLOTS];
@@ -462,12 +464,17 @@ eagl_missing(void *context, unsigned offset)
 static struct eagl *
 context_of(id object)
 {
+	struct eagl *found = NULL;
+
+	pthread_mutex_lock(&contexts_lock);
 	for (unsigned i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++) {
 		if (contexts[i] != NULL && contexts[i]->object == object) {
-			return contexts[i];
+			found = contexts[i];
+			break;
 		}
 	}
-	return NULL;
+	pthread_mutex_unlock(&contexts_lock);
+	return found;
 }
 
 /* ---- what CoreAnimation asks for: kept for the summary ------------------------------------------- */
@@ -4283,22 +4290,80 @@ _Static_assert(EAGL_TABLE_SIZE <= SLOTS * 8, "the table has grown");
 
 /* ---- EAGLContext ---------------------------------------------------------------------------------- */
 
-static id
-my_initWithAPI(id self, SEL selector, unsigned long api, id properties)
+static unsigned long
+sharegroup_APIs(id self, SEL selector)
 {
-	struct eagl *e;
-	unsigned place;
+	unsigned long api = 0;
 
 	(void)selector;
-	(void)properties;
-	for (place = 0; place < sizeof(contexts) / sizeof(contexts[0]) && contexts[place] != NULL; place++) {
+	pthread_mutex_lock(&contexts_lock);
+	for (unsigned i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++) {
+		if (contexts[i] != NULL && contexts[i]->sharegroup == self) {
+			api = contexts[i]->api;
+			break;
+		}
 	}
-	if (api < 2 || api > 3 || place == sizeof(contexts) / sizeof(contexts[0]) || (e = calloc(1, sizeof(*e))) == NULL) {
+	pthread_mutex_unlock(&contexts_lock);
+	return api;
+}
+
+static void *
+sharegroup_getGLIShared(id self, SEL selector)
+{
+	(void)self;
+	(void)selector;
+	return NULL;
+}
+
+static void
+sharegroup_dealloc(id self, SEL selector)
+{
+	static IMP nsobject_dealloc;
+
+	if (nsobject_dealloc == NULL) {
+		Class nsobject = objc_getClass("NSObject");
+		Method m = nsobject != NULL ? class_getInstanceMethod(nsobject, sel_registerName("dealloc")) : NULL;
+		nsobject_dealloc = m != NULL ? method_getImplementation(m) : NULL;
+	}
+	if (nsobject_dealloc != NULL) {
+		((void (*)(id, SEL))nsobject_dealloc)(self, selector);
+	}
+}
+
+static id
+init_with_api_and_sharegroup(id self, unsigned long api, id sharegroup)
+{
+	struct eagl *e, *owner = NULL, *prev = current;
+	unsigned place;
+
+	if (api < 2 || api > 3 || (e = calloc(1, sizeof(*e))) == NULL) {
 		say("hakios-gl: no context of API %lu\n", api);
 		return nil;
 	}
-	if ((e->gl = hakios_gl_create((int)api)) == NULL || !hakios_gl_make_current(e->gl)) {
-		say("hakios-gl: %s gives no OpenGL ES %lu context\n", hakios_gl_library(), api);
+	pthread_mutex_lock(&contexts_lock);
+	if (sharegroup != nil) {
+		for (unsigned i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++) {
+			if (contexts[i] != NULL && contexts[i]->sharegroup == sharegroup) {
+				owner = contexts[i];
+				break;
+			}
+		}
+	}
+	for (place = 0; place < sizeof(contexts) / sizeof(contexts[0]) && contexts[place] != NULL; place++) {
+	}
+	if ((sharegroup != nil && owner == NULL) || place == sizeof(contexts) / sizeof(contexts[0])) {
+		pthread_mutex_unlock(&contexts_lock);
+		say("hakios-gl: no context of API %lu (sharegroup=%p owner=%p place=%u)\n", api, sharegroup, owner, place);
+		free(e);
+		return nil;
+	}
+	if ((e->gl = hakios_gl_create_shared((int)api, owner != NULL ? owner->gl : NULL)) == NULL ||
+	    !hakios_gl_make_current(e->gl)) {
+		pthread_mutex_unlock(&contexts_lock);
+		say("hakios-gl: %s gives no OpenGL ES %lu context (share=%p)\n", hakios_gl_library(), api, owner);
+		if (e->gl != NULL) {
+			hakios_gl_destroy(e->gl);
+		}
 		free(e);
 		return nil;
 	}
@@ -4306,16 +4371,48 @@ my_initWithAPI(id self, SEL selector, unsigned long api, id properties)
 	e->object = self;
 	e->api = api;
 	e->version = (uint32_t)api;
+	if (sharegroup != nil) {
+		e->sharegroup = ((id (*)(id, SEL))objc_msgSend)(sharegroup, sel_registerName("retain"));
+	} else if (sharegroup_class != Nil) {
+		e->sharegroup = class_createInstance(sharegroup_class, 0);
+	}
 	e->table[0] = e;
 	eagl_fill_table(e->table);
 	if (eagl_priv_offset >= 0) {
 		*(void **)((char *)self + eagl_priv_offset) = e;
 	}
 	contexts[place] = e;
-	say("hakios-gl: an OpenGL ES %lu context for CoreAnimation, by %s: %s; %s; shaders %s\n", api, hakios_gl_library(),
+	pthread_mutex_unlock(&contexts_lock);
+	say("hakios-gl: an OpenGL ES %lu context%s for CoreAnimation, by %s: %s; %s; shaders %s\n", api,
+	    sharegroup != nil ? " (shared)" : "", hakios_gl_library(),
 	    (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER),
 	    (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
+	if (prev != NULL) {
+		(void)hakios_gl_make_current(prev->gl);
+		current = prev;
+	}
 	return self;
+}
+
+static id
+my_initWithAPI(id self, SEL selector, unsigned long api, id properties)
+{
+	id sharegroup = nil;
+
+	(void)selector;
+	if (properties != nil &&
+	    class_getInstanceMethod(object_getClass(properties), sel_registerName("objectForKey:")) != NULL) {
+		sharegroup = ((id (*)(id, SEL, id))objc_msgSend)(
+		    properties, sel_registerName("objectForKey:"), (id)CFSTR("EAGLContextPropertySharegroup"));
+	}
+	return init_with_api_and_sharegroup(self, api, sharegroup);
+}
+
+static id
+my_initWithAPI_sharegroup(id self, SEL selector, unsigned long api, id sharegroup)
+{
+	(void)selector;
+	return init_with_api_and_sharegroup(self, api, sharegroup);
 }
 
 static unsigned long
@@ -4339,15 +4436,10 @@ my_API(id self, SEL selector)
 static id
 my_sharegroup(id self, SEL selector)
 {
-	static int said;
+	struct eagl *e = context_of(self);
 
-	(void)self;
 	(void)selector;
-	if (!said) {
-		said = 1;
-		say("hakios-gl: -sharegroup asked for: none (nothing here shares a context)\n");
-	}
-	return nil;
+	return e ? e->sharegroup : nil;
 }
 
 static unsigned long
@@ -4663,19 +4755,26 @@ my_dealloc(id self, SEL selector)
 	struct eagl *e = context_of(self);
 
 	if (e != NULL) {
+		id sg = e->sharegroup;
+
 		say("hakios-gl: the context goes\n");
 		summary(e);
+		pthread_mutex_lock(&contexts_lock);
 		for (unsigned i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++) {
 			if (contexts[i] == e) {
 				contexts[i] = NULL;
 			}
 		}
+		pthread_mutex_unlock(&contexts_lock);
 		if (current == e) {
 			hakios_gl_make_current(NULL);
 			current = NULL;
 		}
 		eagl_release_drawable(e);
 		hakios_gl_destroy(e->gl);
+		if (sg != nil) {
+			((void (*)(id, SEL))objc_msgSend)(sg, sel_registerName("release"));
+		}
 		if (eagl_priv_offset >= 0) {
 			*(void **)((char *)self + eagl_priv_offset) = NULL;
 		}
@@ -4759,6 +4858,7 @@ install(void)
 		IMP ours;
 	} methods[] = {
 		{ "initWithAPI:properties:", (IMP)my_initWithAPI },
+		{ "initWithAPI:sharegroup:", (IMP)my_initWithAPI_sharegroup },
 		{ "API", (IMP)my_API },
 		{ "sharegroup", (IMP)my_sharegroup },
 		{ "setParameter:to:", (IMP)my_setParameter },
@@ -4773,6 +4873,25 @@ install(void)
 	};
 	Class class = objc_getClass("EAGLContext");
 	unsigned replaced = 0;
+	{
+		Class existing = objc_getClass("HakiosEAGLSharegroup");
+		if (existing != Nil) {
+			sharegroup_class = existing;
+		} else {
+			Class base = objc_getClass("EAGLSharegroup");
+			if (base == Nil) {
+				base = objc_getClass("NSObject");
+			}
+			Class sub = base != Nil ? objc_allocateClassPair(base, "HakiosEAGLSharegroup", 0) : Nil;
+			if (sub != Nil) {
+				class_addMethod(sub, sel_registerName("dealloc"), (IMP)sharegroup_dealloc, "v@:");
+				class_addMethod(sub, sel_registerName("APIs"), (IMP)sharegroup_APIs, "Q@:");
+				class_addMethod(sub, sel_registerName("getGLIShared"), (IMP)sharegroup_getGLIShared, "^v@:");
+				objc_registerClassPair(sub);
+				sharegroup_class = sub;
+			}
+		}
+	}
 	char arguments[1024] = "";
 	size_t size = sizeof(arguments) - 1;
 	const char *argument;

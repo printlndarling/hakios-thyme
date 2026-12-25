@@ -48,7 +48,7 @@ struct hakios_gl {
 };
 
 struct hakios_gl *
-hakios_gl_create(int version)
+hakios_gl_create_shared(int version, struct hakios_gl *share)
 {
 	const int attributes[] = {
 		OSMESA_FORMAT, OSMESA_RGBA, OSMESA_DEPTH_BITS, 24, OSMESA_STENCIL_BITS, 8,
@@ -57,11 +57,18 @@ hakios_gl_create(int version)
 	};
 	struct hakios_gl *gl = calloc(1, sizeof(*gl));
 
-	if (gl != NULL && (gl->context = OSMesaCreateContextAttribs(attributes, NULL)) == NULL) {
+	if (gl != NULL &&
+	    (gl->context = OSMesaCreateContextAttribs(attributes, share != NULL ? share->context : NULL)) == NULL) {
 		free(gl);
 		gl = NULL;
 	}
 	return gl;
+}
+
+struct hakios_gl *
+hakios_gl_create(int version)
+{
+	return hakios_gl_create_shared(version, NULL);
 }
 
 int
