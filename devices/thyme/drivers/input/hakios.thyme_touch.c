@@ -30,7 +30,7 @@ void umi_touch_init(void);
 #define TOUCH_GPIO_POWER 69u
 #define TOUCH_MAX_X 1079u
 #define TOUCH_MAX_Y 2339u
-static struct { vm_offset_t gpio; bool started, dead; uint32_t active; int x[TOUCH_MAX], y[TOUCH_MAX]; } st;
+static struct { vm_offset_t gpio; bool started, dead; uint32_t active; int x[TOUCH_MAX], y[TOUCH_MAX], sx[TOUCH_MAX], sy[TOUCH_MAX]; } st;
 static int touch_sleep_chan;
 static uint32_t
 touch_rd(vm_offset_t base, uint32_t off)
@@ -93,15 +93,27 @@ touch_report(uint32_t mask, const int *x, const int *y)
 			if (!(st.active & bit)) {
 				st.x[id] = x[id];
 				st.y[id] = y[id];
+				st.sx[id] = x[id] << 2;
+				st.sy[id] = y[id] << 2;
 				hakios_touch_post(HAKIOS_TOUCH_DOWN, id, (uint32_t)x[id] * 65535u / TOUCH_MAX_X, (uint32_t)y[id] * 65535u / TOUCH_MAX_Y);
 			} else {
 				int dx = x[id] - st.x[id];
 				int dy = y[id] - st.y[id];
 				int adx = dx < 0 ? -dx : dx;
 				int ady = dy < 0 ? -dy : dy;
-				if (adx + ady >= 4) {
-					int nx = (adx + ady >= 16) ? x[id] : (st.x[id] + x[id] * 3 + 2) / 4;
-					int ny = (adx + ady >= 16) ? y[id] : (st.y[id] + y[id] * 3 + 2) / 4;
+				int nx, ny;
+				if (adx + ady >= 8) {
+					st.sx[id] = x[id] << 2;
+					st.sy[id] = y[id] << 2;
+					nx = x[id];
+					ny = y[id];
+				} else {
+					st.sx[id] = (st.sx[id] + (x[id] << 2) * 3 + 2) >> 2;
+					st.sy[id] = (st.sy[id] + (y[id] << 2) * 3 + 2) >> 2;
+					nx = (st.sx[id] + 2) >> 2;
+					ny = (st.sy[id] + 2) >> 2;
+				}
+				if (nx != st.x[id] || ny != st.y[id]) {
 					st.x[id] = nx;
 					st.y[id] = ny;
 					hakios_touch_post(HAKIOS_TOUCH_MOVE, id, (uint32_t)nx * 65535u / TOUCH_MAX_X, (uint32_t)ny * 65535u / TOUCH_MAX_Y);

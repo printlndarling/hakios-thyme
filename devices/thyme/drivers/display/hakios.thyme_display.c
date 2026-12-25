@@ -805,15 +805,39 @@ hakios_display_wait_copy(uint64_t copy_ns, uint64_t limit_ns)
 			ahead = (used < te_scan.frame_ns ? te_scan.frame_ns - used : 0) +
 			    (uint64_t)te_idle_start * te_scan.line_ns;
 		}
-		if (ahead > 400000ULL) {
-			nap = ahead - 200000ULL;
+		if (ahead > 600000ULL) {
+			nap = ahead - 400000ULL;
+			if (nap > limit_ns - elapsed) {
+				nap = limit_ns - elapsed;
+			}
+			delay_for_interval((uint32_t)((nap + 999ULL) / 1000ULL), NSEC_PER_USEC);
+		} else {
+			uint64_t rem_us = (limit_ns - elapsed) / 1000ULL;
+			delay((unsigned)(rem_us < 15ULL ? (rem_us ? rem_us : 1ULL) : 15ULL));
 		}
-		if (nap > limit_ns - elapsed) {
-			nap = limit_ns - elapsed;
-		}
-		delay_for_interval((uint32_t)((nap + 999ULL) / 1000ULL), NSEC_PER_USEC);
 	}
 }
+
+static int
+sysctl_display_te(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[160];
+	uint32_t ok = __atomic_load_n(&te_scan.ok, __ATOMIC_ACQUIRE);
+	uint64_t idle_ns = ok && te_scan.lines > te_idle_start
+	    ? (uint64_t)(te_scan.lines - te_idle_start) * te_scan.line_ns : 0;
+
+	snprintf(buf, sizeof(buf),
+	    "ok=%u millihz=%u frame_ns=%llu line_ns=%llu lines=%u te_idle_start=%u idle_us=%llu",
+	    ok, te_scan.millihz, (unsigned long long)te_scan.frame_ns,
+	    (unsigned long long)te_scan.line_ns, te_scan.lines, te_idle_start,
+	    (unsigned long long)(idle_ns / 1000ULL));
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, display_te,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, 0, 0,
+    sysctl_display_te, "A", "Command-mode TE calibration parameters");
 
 static bool
 thyme_command_te_calibrate(const char *tag, bool publish)

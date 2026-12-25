@@ -304,7 +304,7 @@ hakios_cpufreq_touch_boost(void)
 	if (!cpufreq_dvfs_active) {
 		return;
 	}
-	clock_interval_to_deadline(1200, NSEC_PER_MSEC, &deadline);
+	clock_interval_to_deadline(1500, NSEC_PER_MSEC, &deadline);
 	os_atomic_store(&epss_touch_boost_until, deadline, release);
 	if (!os_atomic_load(&epss_touch_boosted, acquire)) {
 		thread_wakeup((event_t)&epss_touch_boost_until);
