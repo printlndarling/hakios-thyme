@@ -491,6 +491,9 @@ public:
 	uint32_t        fSwapID;
 	uint32_t        fSwapsShown;
 	uint32_t        fLayersShown;           /* which layers the last swap had a surface in */
+	MiniIOSurface * fActiveLayer[SWAP_LAYERS]; /* retained upper layers (1..SWAP_LAYERS-1) kept across swaps */
+	int32_t         fActiveSrc[SWAP_LAYERS][4];
+	int32_t         fActiveDst[SWAP_LAYERS][4];
 	bool            fGraphics;              /* the text console has been told to stop */
 	/*
 	 * A frame goes to the panel when the GPU is done with it: a thread of ours waits for that
@@ -2211,6 +2214,16 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	fSwapsWaiting--;
 	IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
 	IOLockUnlock(fSwapLock);
+	/* Retain upper-layer surfaces outside fLock (avoid nesting gSurfaceLock under fLock). */
+	uint32_t cleared = swapWord(swap, SWAP_LAYERS_CLEARED);
+	MiniIOSurface * newActive[SWAP_LAYERS] = { NULL };
+	MiniIOSurface * dropActive[SWAP_LAYERS] = { NULL };
+	for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
+		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
+		if (sid != 0 && surfaces[layer] != NULL && !(cleared & (1u << layer))) {
+			newActive[layer] = MiniIOSurfaceCopy(sid);
+		}
+	}
 	IOLockLock(fLock);
 	if (fLastFrame != 0) {
 		absolutetime_to_nanoseconds(began - fLastFrame, &nanos);
@@ -2228,6 +2241,35 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		IOLog("MiniIOMobileFramebuffer: swap %u (#%u): surfaces %u %u %u %u, layers set 0x%x cleared 0x%x\n",
 		    swapWord(swap, SWAP_ID), fSwapsShown, swapWord(swap, SWAP_SURFACE(0)), swapWord(swap, SWAP_SURFACE(1)),
 		    swapWord(swap, SWAP_SURFACE(2)), swapWord(swap, SWAP_SURFACE(3)), set, swapWord(swap, SWAP_LAYERS_CLEARED));
+	}
+	bool upperNeedsRestore = false;
+	bool drewBottom = false;
+	for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
+		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
+		if ((cleared & (1u << layer)) || ((set & (1u << layer)) && sid == 0)) {
+			if (fActiveLayer[layer] != NULL) {
+				dropActive[layer] = fActiveLayer[layer];
+				fActiveLayer[layer] = NULL;
+				upperNeedsRestore = true;
+			}
+		} else if (newActive[layer] != NULL) {
+			int32_t nsrc[4], ndst[4];
+			memcpy(nsrc, swap + SWAP_SOURCE(layer), sizeof(nsrc));
+			memcpy(ndst, swap + SWAP_DEST(layer), sizeof(ndst));
+			if (fActiveLayer[layer] != NULL && memcmp(fActiveDst[layer], ndst, sizeof(ndst)) != 0) {
+				upperNeedsRestore = true;
+			}
+			dropActive[layer] = fActiveLayer[layer];
+			fActiveLayer[layer] = newActive[layer];
+			newActive[layer] = NULL;
+			memcpy(fActiveSrc[layer], nsrc, sizeof(nsrc));
+			memcpy(fActiveDst[layer], ndst, sizeof(ndst));
+		}
+	}
+	if (upperNeedsRestore && surfaces[0] == NULL && fShadow != NULL && fBacking != NULL) {
+		memcpy(fShadow, fBacking, (size_t) fPanelWidth * fPanelHeight * 4);
+		blit0 = 0;
+		blit1 = (int32_t) fPanelHeight;
 	}
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
@@ -2255,6 +2297,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			}
 			/* the bottom layer taken away: nothing is shown, the screen is black */
 			if (layer == 0 && (set & 1) && fGraphics) {
+				drewBottom = true;
 				static unsigned told;
 				if (told++ < 16) {
 					fbLine("fbshow: swap %u: the bottom layer is taken away with it set: the screen is made black\n",
@@ -2271,6 +2314,26 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				}
 				if (gClean) {
 					panelToMemory(fBase, fRowBytes, 0, 0, (int32_t) fPanelWidth, (int32_t) fPanelHeight,
+					    fPanelWidth, fPanelHeight);
+				}
+			}
+			if (layer >= 1 && (drewBottom || upperNeedsRestore) && fActiveLayer[layer] != NULL &&
+			    fActiveLayer[layer]->info.bytesPerElement == 4 && fActiveLayer[layer]->info.planeCount == 0 &&
+			    fActiveLayer[layer]->pixels() != NULL) {
+				drawLayer(fActiveLayer[layer], fActiveSrc[layer], fActiveDst[layer], true);
+				int64_t qx0 = (int64_t) fActiveDst[layer][0] * fPanelWidth / fWidth;
+				int64_t qy0 = (int64_t) fActiveDst[layer][1] * fPanelHeight / fHeight;
+				int64_t qx1 = ((int64_t) fActiveDst[layer][0] + fActiveDst[layer][2]) * fPanelWidth / fWidth;
+				int64_t qy1 = ((int64_t) fActiveDst[layer][1] + fActiveDst[layer][3]) * fPanelHeight / fHeight;
+				qx0 = qx0 < 0 ? 0 : qx0 > fPanelWidth ? fPanelWidth : qx0;
+				qy0 = qy0 < 0 ? 0 : qy0 > fPanelHeight ? fPanelHeight : qy0;
+				qx1 = qx1 < 0 ? 0 : qx1 > fPanelWidth ? fPanelWidth : qx1;
+				qy1 = qy1 < 0 ? 0 : qy1 > fPanelHeight ? fPanelHeight : qy1;
+				if (fShadow != NULL) {
+					blit0 = (int32_t) qy0 < blit0 ? (int32_t) qy0 : blit0;
+					blit1 = (int32_t) qy1 > blit1 ? (int32_t) qy1 : blit1;
+				} else if (gClean) {
+					panelToMemory(fBase, fRowBytes, (int32_t) qx0, (int32_t) qy0, (int32_t) qx1, (int32_t) qy1,
 					    fPanelWidth, fPanelHeight);
 				}
 			}
@@ -2547,6 +2610,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				    after[3], after[4]);
 			}
 			if (layer == 0) {
+				drewBottom = true;
 				fStatDrawn++;
 				for (unsigned i = 0; i < 8; i++) {
 					if (seenSid[i] == sid || seenSid[i] == 0) {
@@ -2693,6 +2757,14 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		fStatSince = 0;
 	}
 	IOLockUnlock(fLock);
+	for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
+		if (dropActive[layer] != NULL) {
+			MiniIOSurfaceDrop(dropActive[layer]);
+		}
+		if (newActive[layer] != NULL) {
+			MiniIOSurfaceDrop(newActive[layer]);
+		}
+	}
 }
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
