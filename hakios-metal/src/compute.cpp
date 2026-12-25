@@ -302,11 +302,17 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     if (numTex != 0) {
         memset(tableCpu + kTableTexConstAt, 0, kMaxTextureSlots * 64);   // an unaddressed slot is a zero descriptor, Gallium's dummy_view
         memset(tableCpu + kTableTexSampAt, 0, kMaxTextureSlots * 16);    // ... and dummy_sampler
+        bool anySampled = false, allFloat32 = true;
         for (uint32_t t = 0; t < numTex; t++) {
             if (k.textures[t].kind != kTexSampled) continue;
             const Texture* tex = nullptr;
             if (!boundTexture(t, &tex)) {
                 return false;
+            }
+            anySampled = true;
+            const PixelFormat pf = tex->info().format;
+            if (pf != PixelFormat::kR32Float && pf != PixelFormat::kRG32Float && pf != PixelFormat::kRGBA32Float) {
+                allFloat32 = false;
             }
             TexConst d = tex->sampledDescriptor();
             memcpy(tableCpu + kTableTexConstAt + 64 * t, d.dword, sizeof d.dword);
@@ -322,7 +328,16 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
             if (m >= bindings.samplers.size() || bindings.samplers[m] == nullptr) {
                 return refuse(why, std::string(k.name) + ": no sampler bound at index " + n(m));
             }
-            memcpy(tableCpu + kTableTexSampAt + 16 * m, bindings.samplers[m]->words, 16);
+            uint32_t sw[4];
+            memcpy(sw, bindings.samplers[m]->words, 16);
+            if (anySampled && allFloat32) {
+                // Apple1/Apple2 does not support 32-bit float filtering: MPS passes a cached Linear
+                // sampler while doing software bilinear at exact integer coords floor(coord - 0.5).
+                // Demote XY_MAG/XY_MIN to NEAREST (0) so Adreno TP does not double-filter/shift.
+                sw[0] &= ~(A6XX_TEX_SAMP_0_XY_MAG__MASK | A6XX_TEX_SAMP_0_XY_MIN__MASK);
+                sw[2] &= ~A6XX_TEX_SAMP_2_CHROMA_LINEAR;
+            }
+            memcpy(tableCpu + kTableTexSampAt + 16 * m, sw, 16);
         }
     }
 

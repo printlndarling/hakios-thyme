@@ -5382,26 +5382,37 @@ undef_operand(const struct air_value *v)
 
 static bool
 resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *live,
-                    const int *taken_succ, unsigned my_block)
+                    const int *taken_succ, const int *rpo_pos, unsigned my_block)
 {
    struct air_val *first = NULL;
    bool carried = false;   /* an operand over a loop edge, or offsets same_ptr cannot equate */
    for (unsigned k = 0; k < in->num_operands; k++) {
-      if (!in->targets[k] || !live[in->targets[k]->index])
+      if (!in->targets[k])
          continue;
-      /* AND THE EDGE, not just the block. A block whose branch folded still
-       * EXECUTES -- it is live -- but one of its two edges does not exist, and
-       * a phi on the far side of the one that does not must not count the
-       * operand arriving over it. Getting this wrong is not academic: it is
-       * exactly what the fifteen texture phis of fixed_frag_lph_cph look like,
-       * where `br i1 %144, label %null, label %join` folds to the null side
-       * and `%join`'s phi still saw an operand from the branching block. The
-       * refusal then said "a phi between pointers that name different places"
-       * about a shader that names one.
-       */
-      int taken = taken_succ[in->targets[k]->index];
-      if (taken >= 0 && taken != (int)my_block)
-         continue;
+      unsigned pred = in->targets[k]->index;
+      if (rpo_pos[pred] < 0)
+         continue; /* unreachable from entry in CFG */
+      if (rpo_pos[pred] < rpo_pos[my_block]) {
+         /* forward edge: pred has already been visited (or skipped as dead) */
+         if (!live[pred])
+            continue;
+         /* AND THE EDGE, not just the block. A block whose branch folded still
+          * EXECUTES -- it is live -- but one of its two edges does not exist, and
+          * a phi on the far side of the one that does not must not count the
+          * operand arriving over it. Getting this wrong is not academic: it is
+          * exactly what the fifteen texture phis of fixed_frag_lph_cph look like,
+          * where `br i1 %144, label %null, label %join` folds to the null side
+          * and `%join`'s phi still saw an operand from the branching block. The
+          * refusal then said "a phi between pointers that name different places"
+          * about a shader that names one.
+          */
+         int taken = taken_succ[pred];
+         if (taken >= 0 && taken != (int)my_block)
+            continue;
+      }
+      /* back edge (rpo_pos[pred] >= rpo_pos[my_block]): pred has not been
+       * visited yet so live[pred] is still false; fall through so an
+       * untranslated back-edge operand sets carried = true. */
       if (undef_operand(in->operands[k]))
          continue;
       struct hash_entry *e = _mesa_hash_table_search(c->values, in->operands[k]);
@@ -5504,6 +5515,11 @@ translate_body(struct air_ctx *c)
 
    unsigned *order = rzalloc_array(c->mem_ctx, unsigned, MAX2(f->num_blocks, 1));
    unsigned num_order = reverse_post_order(c, f, order);
+   int *rpo_pos = rzalloc_array(c->mem_ctx, int, MAX2(f->num_blocks, 1));
+   for (unsigned i = 0; i < f->num_blocks; i++)
+      rpo_pos[i] = -1;
+   for (unsigned oi = 0; oi < num_order; oi++)
+      rpo_pos[order[oi]] = (int)oi;
 
    /* WHICH BLOCKS ARE ENTERED, which is not the same as which are reachable
     * in the CFG. A branch whose condition is already decided while translating
@@ -5559,7 +5575,7 @@ translate_body(struct air_ctx *c)
          if (in->op != AIR_OP_PHI)
             continue;
          if (in->base.type->kind == AIR_TYPE_POINTER) {
-            if (!resolve_pointer_phi(c, in, live, taken_succ, bi))
+            if (!resolve_pointer_phi(c, in, live, taken_succ, rpo_pos, bi))
                return false;
             continue;
          }
