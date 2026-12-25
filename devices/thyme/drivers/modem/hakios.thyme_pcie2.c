@@ -15769,6 +15769,20 @@ mhi_amss_ipcr(void)
 
 		described = mhi_uim_ask_status(out, in, uim_node, uim_port, 0x40, 3,
 		    answer, sizeof(answer));
+		if (described && mhi_uim_state.card_present == 0) {
+			unsigned lpm_node = 0, lpm_port = 0;
+			if (mhi_qrtr_service(0x02, &lpm_node, &lpm_port) && lpm_port != 0) {
+				uint8_t low_power[11] = {
+					0x00, 0x5d, 0x00, 0x2e, 0x00, 0x04, 0x00, 0x01, 0x01, 0x00, 0x01
+				};
+
+				(void)mhi_qmi_call(out, in, 0x1001, lpm_node, lpm_port,
+				    low_power, sizeof(low_power),
+				    "IPCR DMS set operating mode LOW_POWER (no SIM)",
+				    answer, sizeof(answer));
+				hakios_tl("pcie2: AMSS: no SIM present -> modem set to LOW_POWER (RF off)\n");
+			}
+		}
 		if (described) {
 			if (mhi_uim_state.primary_gw == 0xffff &&
 			    mhi_uim_state.logical_aid_len == 0 &&
@@ -16097,7 +16111,7 @@ mhi_amss_ipcr(void)
 					    &since_ns);
 					since_s = since_ns / 1000000000ull;
 				}
-				if (asking != 0 && since_s >= 30) {
+				if (asking != 0 && since_s >= 30 && mhi_uim_state.card_present != 0) {
 					last_ask = now_ticks;
 					asked++;
 					online = mhi_dms_online(out, in, dms_node, dms_port,

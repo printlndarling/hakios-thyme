@@ -17,7 +17,34 @@
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
 #include <sys/hakios.board.h>
+#include <sys/sysctl.h>
 #include <sys/systm.h>
+
+extern void loader_return_sync_hfs(void);
+SYSCTL_DECL(_kern_hakios);
+
+static int
+board_sysctl_cold_reboot(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	int val = 0, error;
+
+	error = sysctl_handle_int(oidp, &val, 0, req);
+	if (error || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (val == 1) {
+		printf("thyme: cold_reboot requested; syncing storage and issuing PSCI_SYSTEM_RESET\n");
+		loader_return_sync_hfs();
+		register uint64_t x0 __asm__("x0") = 0x84000009ULL;
+		__asm__ volatile ("smc #0" : "+r" (x0) : :
+		    "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17");
+	}
+	return 0;
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cold_reboot,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_cold_reboot, "I", "Sync storage and issue PSCI_SYSTEM_RESET cold reboot");
 
 vm_offset_t
 hakios_board_addr(const char *name, vm_offset_t dflt)

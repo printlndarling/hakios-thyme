@@ -90,11 +90,23 @@ touch_report(uint32_t mask, const int *x, const int *y)
 	for (unsigned id = 0; id < TOUCH_MAX; ++id) {
 		uint32_t bit = 1u << id;
 		if (mask & bit) {
-			if (!(st.active & bit) || x[id] != st.x[id] || y[id] != st.y[id]) {
-				hakios_touch_post((st.active & bit) ? HAKIOS_TOUCH_MOVE : HAKIOS_TOUCH_DOWN, id, (uint32_t)x[id] * 65535u / TOUCH_MAX_X, (uint32_t)y[id] * 65535u / TOUCH_MAX_Y);
+			if (!(st.active & bit)) {
+				st.x[id] = x[id];
+				st.y[id] = y[id];
+				hakios_touch_post(HAKIOS_TOUCH_DOWN, id, (uint32_t)x[id] * 65535u / TOUCH_MAX_X, (uint32_t)y[id] * 65535u / TOUCH_MAX_Y);
+			} else {
+				int dx = x[id] - st.x[id];
+				int dy = y[id] - st.y[id];
+				int adx = dx < 0 ? -dx : dx;
+				int ady = dy < 0 ? -dy : dy;
+				if (adx + ady >= 4) {
+					int nx = (adx + ady >= 16) ? x[id] : (st.x[id] + x[id] * 3 + 2) / 4;
+					int ny = (adx + ady >= 16) ? y[id] : (st.y[id] + y[id] * 3 + 2) / 4;
+					st.x[id] = nx;
+					st.y[id] = ny;
+					hakios_touch_post(HAKIOS_TOUCH_MOVE, id, (uint32_t)nx * 65535u / TOUCH_MAX_X, (uint32_t)ny * 65535u / TOUCH_MAX_Y);
+				}
 			}
-			st.x[id] = x[id];
-			st.y[id] = y[id];
 		} else if (st.active & bit) {
 			hakios_touch_post(HAKIOS_TOUCH_UP, id, (uint32_t)st.x[id] * 65535u / TOUCH_MAX_X, (uint32_t)st.y[id] * 65535u / TOUCH_MAX_Y);
 		}
