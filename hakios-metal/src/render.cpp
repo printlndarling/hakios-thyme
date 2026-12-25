@@ -1674,6 +1674,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // it (RB_DEPTH_BUFFER_INFO stays DEPTH6_NONE from step 4 above)
         const Texture& s = *pass.stencil;
         const uint64_t sb = s.gpuAddress() + s.stencilOffset();
+        regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
         regs(stream, REG_A6XX_RB_STENCIL_INFO, {A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL, uint32_t(s.stencilPitch() >> 6), uint32_t(s.stencilPlaneBytes() >> 6),
                                                 uint32_t(sb), uint32_t(sb >> 32), 0});
     }
@@ -2055,10 +2056,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // and the Z mode (tu6_build_depth_plane_z_mode, tu_cmd_buffer.cc:5538-5583: LATE_Z with the test off or a kill
         // that writes depth, EARLY_Z otherwise); with no depth attachment r3d's zeros and EARLY_Z, as measured
         const bool stencilWrites = st.enabled && (st.front.writeMask != 0 || st.back.writeMask != 0);
-        const a6xx_ztest_mode zmode = pass.depth == nullptr ? A6XX_EARLY_Z
-                                      : (!depthTest && !st.enabled) || (fs.hasKill && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone
-                                          ? A6XX_LATE_Z
-                                          : A6XX_EARLY_Z;
+        const a6xx_ztest_mode zmode = pass.depth == nullptr
+                                          ? (pass.stencil != nullptr && st.enabled ? A6XX_LATE_Z : A6XX_EARLY_Z)
+                                          : (!depthTest && !st.enabled) || (fs.hasKill && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone
+                                              ? A6XX_LATE_Z
+                                              : A6XX_EARLY_Z;
         const uint32_t depthCntl = pass.depth == nullptr ? 0u
                                    : (depthTest ? A6XX_RB_DEPTH_CNTL_Z_TEST_ENABLE | A6XX_RB_DEPTH_CNTL_Z_READ_ENABLE : 0u) |
                                          (depthTest && draw.depth.write ? A6XX_RB_DEPTH_CNTL_Z_WRITE_ENABLE : 0u) |
