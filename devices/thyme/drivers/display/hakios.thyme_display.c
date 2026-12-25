@@ -771,9 +771,9 @@ hakios_display_wait_copy(uint64_t copy_ns, uint64_t limit_ns)
 	}
 	uint64_t idle_ns = (uint64_t)(te_scan.lines > te_idle_start ? te_scan.lines - te_idle_start : 0) * te_scan.line_ns;
 	if (te_scan.frame_ns < 13000000ULL) {
-		budget = copy_ns + 100000ULL;
-		if (idle_ns > 500000ULL && budget > idle_ns - 400000ULL) {
-			budget = idle_ns - 400000ULL;
+		budget = copy_ns + 450000ULL;
+		if (idle_ns > 1000000ULL && budget > idle_ns - 600000ULL) {
+			budget = idle_ns - 600000ULL;
 		}
 	} else {
 		budget = copy_ns + copy_ns / 4 + 400000ULL;
