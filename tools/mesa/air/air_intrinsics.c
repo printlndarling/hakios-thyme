@@ -649,33 +649,40 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
               !strcmp(op, "simd_min") || !strcmp(op, "simd_max") ||
               !strcmp(op, "simd_and") || !strcmp(op, "simd_or") ||
               !strcmp(op, "simd_xor") ||
+              !strcmp(op, "quad_sum") || !strcmp(op, "quad_product") ||
+              !strcmp(op, "quad_min") || !strcmp(op, "quad_max") ||
+              !strcmp(op, "quad_and") || !strcmp(op, "quad_or") ||
+              !strcmp(op, "quad_xor") ||
               !strcmp(op, "simd_prefix_exclusive_sum") ||
               !strcmp(op, "simd_prefix_exclusive_product") ||
               !strcmp(op, "simd_prefix_inclusive_sum") ||
               !strcmp(op, "simd_prefix_inclusive_product")) {
-      /* A REDUCTION OR PREFIX SCAN OVER THE SIMD GROUP. NIR's reduce/scan
-       * with cluster_size 0 maps directly to ir3's OPC_SCAN_MACRO
+      /* A REDUCTION OR PREFIX SCAN OVER THE SIMD GROUP OR QUAD (4 lanes).
+       * NIR's reduce/scan maps directly to ir3's OPC_SCAN_MACRO
        * (ir3_compiler_nir.c: emit_intrinsic_reduce / get_reduce_op).
        */
+      bool is_quad = !strncmp(op, "quad_", 5);
+      const char *base = op + 5;
       nir_op rop = is_float ? nir_op_fadd : nir_op_iadd;
-      if (!strcmp(op, "simd_product") ||
+      if (!strcmp(base, "product") ||
           !strcmp(op, "simd_prefix_exclusive_product") ||
           !strcmp(op, "simd_prefix_inclusive_product"))
          rop = is_float ? nir_op_fmul : nir_op_imul;
-      else if (!strcmp(op, "simd_min"))
+      else if (!strcmp(base, "min"))
          rop = is_float ? nir_op_fmin : is_signed ? nir_op_imin : nir_op_umin;
-      else if (!strcmp(op, "simd_max"))
+      else if (!strcmp(base, "max"))
          rop = is_float ? nir_op_fmax : is_signed ? nir_op_imax : nir_op_umax;
-      else if (!strcmp(op, "simd_and"))
+      else if (!strcmp(base, "and"))
          rop = nir_op_iand;
-      else if (!strcmp(op, "simd_or"))
+      else if (!strcmp(base, "or"))
          rop = nir_op_ior;
-      else if (!strcmp(op, "simd_xor"))
+      else if (!strcmp(base, "xor"))
          rop = nir_op_ixor;
-      air_note(c, "air.%s is taken over the SIMD group this implementation has, which "
-                  "is not Metal's 32 lanes: ir3 runs 64 or 128 of them on this "
-                  "hardware, so the result is a reduction over more lanes than the "
-                  "shader was compiled for", op);
+      if (!is_quad)
+         air_note(c, "air.%s is taken over the SIMD group this implementation has, which "
+                     "is not Metal's 32 lanes: ir3 runs 64 or 128 of them on this "
+                     "hardware, so the result is a reduction over more lanes than the "
+                     "shader was compiled for", op);
       if (!strcmp(op, "simd_prefix_exclusive_sum") ||
           !strcmp(op, "simd_prefix_exclusive_product"))
          r = nir_exclusive_scan(&c->b, a[0], .reduction_op = rop);
@@ -683,7 +690,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
                !strcmp(op, "simd_prefix_inclusive_product"))
          r = nir_inclusive_scan(&c->b, a[0], .reduction_op = rop);
       else
-         r = nir_reduce(&c->b, a[0], .reduction_op = rop);
+         r = nir_reduce(&c->b, a[0], .reduction_op = rop, .cluster_size = is_quad ? 4 : 0);
    } else if (!strcmp(op, "normalize_function_constant_predicate")) {
       /* Metal's compiler stores the predicates that say whether a dependent
        * function constant applies in `__metal_implicit_fc_pred_N` bytes, and
