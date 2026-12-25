@@ -33,6 +33,7 @@ extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
+extern lck_mtx_t hakios_rsc_lock;
 
 /*
  * The loader's log as well: this runs early, and the kernel's own log of a run keeps only its end. With
@@ -108,6 +109,15 @@ static uint64_t epss_touch_boost_until;
 static bool epss_touch_boosted;
 static bool cpufreq_dvfs_active;
 static int cpu_dvfs_switches;
+static bool ddr_voted;
+static uint32_t ddr_active_vote;
+static uint32_t ddr_idle_vote;
+static uint32_t ddr_cur_vote;
+static bool ddr_vote(uint32_t vote);
+
+SYSCTL_UINT(_kern_hakios, OID_AUTO, ddr_vote,
+    CTLFLAG_RD | CTLFLAG_ANYBODY, &ddr_cur_vote, 0,
+    "Current SM8250 RPMh DDR bandwidth vote");
 
 /* The DVFS decision and its EPSS write share the thermal cap's lock. */
 static LCK_GRP_DECLARE(epss_group, "thyme-epss");
@@ -436,6 +446,19 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 				    log_release ? "startup release" : "dvfs", d, target, epss_khz[d][target] / 1000);
 			}
 		}
+
+		if (ddr_voted) {
+			bool all_idle = !touch_boost && !startup_pending && !startup_releasing;
+			for (uint32_t d = 0; all_idle && d < EPSS_DOMAINS; d++) {
+				if (epss_top[d] >= 0 && quiet_ticks[d] < 2) {
+					all_idle = false;
+				}
+			}
+			uint32_t want_ddr = all_idle ? ddr_idle_vote : ddr_active_vote;
+			if (want_ddr != ddr_cur_vote && ddr_vote(want_ddr)) {
+				ddr_cur_vote = want_ddr;
+			}
+		}
 	}
 }
 
@@ -762,7 +785,6 @@ ddr_slots(void)
 
 static vm_offset_t ddr_rsc;
 static uint32_t ddr_mc0, ddr_sh0, ddr_acv;
-static bool ddr_voted;
 
 static uint32_t
 cmd_db_address(const char *name)
@@ -794,12 +816,19 @@ cmd_db_address(const char *name)
 static bool
 ddr_rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 {
+	bool locked = ml_get_interrupts_enabled() != FALSE;
+	if (locked) {
+		lck_mtx_lock(&hakios_rsc_lock);
+	}
 	uint32_t irq_enable = *(volatile uint32_t *)TCS_REG(0x00);
 	bool done = false;
 
 	for (int i = 0; *(volatile uint32_t *)TCS_REG(0x18) == 0; i++) {
 		if (i > 2000) {
 			tell("ddr: RPMh: the command slots stay busy\n");
+			if (locked) {
+				lck_mtx_unlock(&hakios_rsc_lock);
+			}
 			return false;
 		}
 		delay_for_interval(100, NSEC_PER_USEC);
@@ -832,6 +861,9 @@ ddr_rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 	if (!done) {
 		tell("ddr: RPMh: no answer to the vote\n");
 	}
+	if (locked) {
+		lck_mtx_unlock(&hakios_rsc_lock);
+	}
 	return done;
 }
 
@@ -859,7 +891,12 @@ ddr_raise(void)
 		return;
 	}
 	ddr_rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
+	ddr_active_vote = vote;
+	ddr_idle_vote = MIN(2048u, vote);
 	ddr_voted = ddr_vote(vote);
+	if (ddr_voted) {
+		ddr_cur_vote = vote;
+	}
 	tell("ddr: memory bandwidth vote %u on MC0 (%#x) and SH0 (%#x)%s\n", vote, ddr_mc0, ddr_sh0, ddr_voted ? "" : ": FAILED");
 }
 
