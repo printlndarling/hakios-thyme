@@ -930,6 +930,79 @@ hook_ams_sync(id self, SEL _cmd)
 	return g_orig_ams_sync != NULL ? g_orig_ams_sync(self, _cmd) : nil;
 }
 
+static void
+sanitize_ams_finish(id *resultPtr, NSError **errorPtr, const char *where)
+{
+	id res = resultPtr != NULL ? *resultPtr : nil;
+	id errObj = errorPtr != NULL ? (id)(*errorPtr) : nil;
+	if (errObj != nil && ![errObj isKindOfClass:[NSError class]]) {
+		NSString *dom = [errObj isKindOfClass:[NSString class]] ? (NSString *)errObj : @"AKAuthenticationError";
+		say("hakios: anisette[%s]: %s wrapped non-NSError(%s) -> NSError(%s,-7013)\n",
+		    getprogname(), where, object_getClassName(errObj), dom.UTF8String);
+		*errorPtr = [NSError errorWithDomain:dom code:-7013 userInfo:nil];
+		if (resultPtr != NULL &&
+		    (res == errObj || [res isKindOfClass:[NSString class]] || [res isKindOfClass:[NSError class]])) {
+			*resultPtr = nil;
+		}
+		return;
+	}
+	if (res != nil && errObj != nil &&
+	    ([res isKindOfClass:[NSError class]] || [res isKindOfClass:[NSString class]] || res == errObj)) {
+		NSError *e = (NSError *)errObj;
+		say("hakios: anisette[%s]: %s cleared bogus result(%s) with err=%s(%ld)\n",
+		    getprogname(), where, object_getClassName(res),
+		    e.domain ? e.domain.UTF8String : "?", (long)e.code);
+		*resultPtr = nil;
+	}
+}
+
+static BOOL (*g_orig_amsprom_finish)(id, SEL, id, NSError *);
+static BOOL
+hook_amsprom_finish(id self, SEL _cmd, id result, NSError *error)
+{
+	sanitize_ams_finish(&result, &error, "AMSPromise finishWithResult:error:");
+	return g_orig_amsprom_finish != NULL ? g_orig_amsprom_finish(self, _cmd, result, error) : NO;
+}
+
+static BOOL (*g_orig_amsmprom_finish)(id, SEL, id, NSError *);
+static BOOL
+hook_amsmprom_finish(id self, SEL _cmd, id result, NSError *error)
+{
+	sanitize_ams_finish(&result, &error, "AMSMutablePromise finishWithResult:error:");
+	return g_orig_amsmprom_finish != NULL ? g_orig_amsmprom_finish(self, _cmd, result, error) : NO;
+}
+
+static BOOL (*g_orig_amsmprom_cfinish_log)(id, SEL, id, id, NSError *, BOOL);
+static BOOL
+hook_amsmprom_cfinish_log(id self, SEL _cmd, id promise, id result, NSError *error, BOOL logDup)
+{
+	sanitize_ams_finish(&result, &error, "+AMSMutablePromise _finishPromise:withResult:error:logDuplicateFinishes:");
+	return g_orig_amsmprom_cfinish_log != NULL
+	    ? g_orig_amsmprom_cfinish_log(self, _cmd, promise, result, error, logDup)
+	    : NO;
+}
+
+typedef void (^ak_auth_completion_t)(id results, NSError *err);
+static void (*g_orig_ak_auth_ctx)(id, SEL, id, ak_auth_completion_t);
+static void
+hook_ak_auth_ctx(id self, SEL _cmd, id ctx, ak_auth_completion_t completion)
+{
+	if (completion == nil) {
+		if (g_orig_ak_auth_ctx != NULL) {
+			g_orig_ak_auth_ctx(self, _cmd, ctx, completion);
+		}
+		return;
+	}
+	ak_auth_completion_t orig = [completion copy];
+	ak_auth_completion_t wrapped = ^(id results, NSError *err) {
+		sanitize_ams_finish(&results, &err, "AK auth cb");
+		orig(results, err);
+	};
+	if (g_orig_ak_auth_ctx != NULL) {
+		g_orig_ak_auth_ctx(self, _cmd, ctx, wrapped);
+	}
+}
+
 /* --- akd only: NSMutableURLRequest ak_addClientInfoHeader / ak_addDeviceUDIDHeader --- */
 
 static bool
@@ -1305,6 +1378,10 @@ static int g_hook_ctrl_legacy;
 static int g_hook_ams_hdrs;
 static int g_hook_ams_prov;
 static int g_hook_ams_sync;
+static int g_hook_amsprom_finish;
+static int g_hook_amsmprom_finish;
+static int g_hook_amsmprom_cfinish_log;
+static int g_hook_ak_auth_ctx;
 static int g_hook_nsurl_cb;
 static int g_hook_nsurl;
 
@@ -1408,6 +1485,24 @@ try_install_hooks(void)
 	Class amsSync = objc_getClass("AMSAnisetteSyncTask");
 	swizzle_once(&g_hook_ams_sync, amsSync, "performSync",
 	    false, (IMP)hook_ams_sync, (IMP *)&g_orig_ams_sync, "AMSAnisetteSyncTask performSync");
+	if (g_is_store_auth) {
+		Class amsProm = objc_getClass("AMSPromise");
+		swizzle_once(&g_hook_amsprom_finish, amsProm, "finishWithResult:error:",
+		    false, (IMP)hook_amsprom_finish, (IMP *)&g_orig_amsprom_finish,
+		    "AMSPromise finishWithResult:error:");
+		Class amsMProm = objc_getClass("AMSMutablePromise");
+		swizzle_once(&g_hook_amsmprom_finish, amsMProm, "finishWithResult:error:",
+		    false, (IMP)hook_amsmprom_finish, (IMP *)&g_orig_amsmprom_finish,
+		    "AMSMutablePromise finishWithResult:error:");
+		swizzle_once(&g_hook_amsmprom_cfinish_log, amsMProm,
+		    "_finishPromise:withResult:error:logDuplicateFinishes:",
+		    true, (IMP)hook_amsmprom_cfinish_log, (IMP *)&g_orig_amsmprom_cfinish_log,
+		    "+AMSMutablePromise _finishPromise:withResult:error:logDuplicateFinishes:");
+		Class akAuth = objc_getClass("AKAppleIDAuthenticationController");
+		swizzle_once(&g_hook_ak_auth_ctx, akAuth, "authenticateWithContext:completion:",
+		    false, (IMP)hook_ak_auth_ctx, (IMP *)&g_orig_ak_auth_ctx,
+		    "AKAppleIDAuthenticationController authenticateWithContext:completion:");
+	}
 }
 
 static void
