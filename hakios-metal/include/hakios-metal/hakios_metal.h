@@ -299,6 +299,15 @@ const char *hakios_metal_program_name(hakios_metal_program *program);   /* "vs+f
 unsigned hakios_metal_program_resource_count(hakios_metal_program *program, unsigned stage);
 int hakios_metal_program_resource(hakios_metal_program *program, unsigned stage, unsigned i,
     unsigned *kind, unsigned *index, unsigned *size_bytes);
+const char *hakios_metal_program_resource_name(hakios_metal_program *program, unsigned stage, unsigned i);
+const char *hakios_metal_program_resource_type_name(hakios_metal_program *program, unsigned stage, unsigned i);
+unsigned hakios_metal_program_resource_align(hakios_metal_program *program, unsigned stage, unsigned i);
+unsigned hakios_metal_program_resource_access(hakios_metal_program *program, unsigned stage, unsigned i);
+int hakios_metal_program_resource_texture(hakios_metal_program *program, unsigned stage, unsigned i,
+    unsigned *type, unsigned *element);
+unsigned hakios_metal_program_resource_member_count(hakios_metal_program *program, unsigned stage, unsigned i);
+int hakios_metal_program_resource_member(hakios_metal_program *program, unsigned stage, unsigned i, unsigned m,
+    const char **name, const char **type_name, unsigned *offset, unsigned *size);
 
 /* the program's vertex descriptor (MTLRenderPipelineDescriptor.vertexDescriptor), Metal's numbers: [[attribute(INDEX)]]
  * is FORMAT (MTLVertexFormat; Float..Float4, Half2, Half4, UChar4Normalized served) at OFFSET bytes into each vertex of

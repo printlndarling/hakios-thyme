@@ -126,6 +126,13 @@ struct air_sampler_state {
  */
 #define AIR_MAX_TEXTURES 16
 
+struct air_struct_member {
+   const char *name;
+   const char *type_name;
+   unsigned offset;
+   unsigned size;
+};
+
 struct air_resource {
    enum air_resource_kind kind;
    unsigned index;   /* Metal's [[buffer(n)]], [[texture(n)]], [[sampler(n)]] --
@@ -198,6 +205,9 @@ struct air_resource {
    unsigned param;   /* the entry point's parameter; ~0u for an inline sampler */
    const char *name; /* air.arg_name */
    const char *type_name;
+   unsigned align;   /* air.arg_type_align_size, 0 when absent */
+   struct air_struct_member *members;
+   unsigned num_members;
 
    /* A sampler the shader declares itself (Metal's constexpr sampler) rather
     * than one the API binds: the runtime has to create it from this state

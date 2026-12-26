@@ -1288,6 +1288,358 @@ HM_REFUSES_OUT_LOUD
 - (hakios_metal_kernel *)hakiosKernel;
 @end
 
+/* --- render pipeline reflection (built from AIR metadata in hakios-metal) ------------------------------------------ */
+
+static MTLDataType
+hm_data_type_from_name(const char *typeName, BOOL hasMembers)
+{
+	if (typeName == NULL || typeName[0] == '\0') return hasMembers ? MTLDataTypeStruct : MTLDataTypeNone;
+	if (strcmp(typeName, "float") == 0) return MTLDataTypeFloat;
+	if (strcmp(typeName, "float2") == 0) return MTLDataTypeFloat2;
+	if (strcmp(typeName, "float3") == 0) return MTLDataTypeFloat3;
+	if (strcmp(typeName, "float4") == 0) return MTLDataTypeFloat4;
+	if (strcmp(typeName, "float2x2") == 0) return MTLDataTypeFloat2x2;
+	if (strcmp(typeName, "float2x3") == 0) return MTLDataTypeFloat2x3;
+	if (strcmp(typeName, "float2x4") == 0) return MTLDataTypeFloat2x4;
+	if (strcmp(typeName, "float3x2") == 0) return MTLDataTypeFloat3x2;
+	if (strcmp(typeName, "float3x3") == 0) return MTLDataTypeFloat3x3;
+	if (strcmp(typeName, "float3x4") == 0) return MTLDataTypeFloat3x4;
+	if (strcmp(typeName, "float4x2") == 0) return MTLDataTypeFloat4x2;
+	if (strcmp(typeName, "float4x3") == 0) return MTLDataTypeFloat4x3;
+	if (strcmp(typeName, "float4x4") == 0) return MTLDataTypeFloat4x4;
+	if (strcmp(typeName, "half") == 0) return MTLDataTypeHalf;
+	if (strcmp(typeName, "half2") == 0) return MTLDataTypeHalf2;
+	if (strcmp(typeName, "half3") == 0) return MTLDataTypeHalf3;
+	if (strcmp(typeName, "half4") == 0) return MTLDataTypeHalf4;
+	if (strcmp(typeName, "half2x2") == 0) return MTLDataTypeHalf2x2;
+	if (strcmp(typeName, "half2x3") == 0) return MTLDataTypeHalf2x3;
+	if (strcmp(typeName, "half2x4") == 0) return MTLDataTypeHalf2x4;
+	if (strcmp(typeName, "half3x2") == 0) return MTLDataTypeHalf3x2;
+	if (strcmp(typeName, "half3x3") == 0) return MTLDataTypeHalf3x3;
+	if (strcmp(typeName, "half3x4") == 0) return MTLDataTypeHalf3x4;
+	if (strcmp(typeName, "half4x2") == 0) return MTLDataTypeHalf4x2;
+	if (strcmp(typeName, "half4x3") == 0) return MTLDataTypeHalf4x3;
+	if (strcmp(typeName, "half4x4") == 0) return MTLDataTypeHalf4x4;
+	if (strcmp(typeName, "int") == 0) return MTLDataTypeInt;
+	if (strcmp(typeName, "int2") == 0) return MTLDataTypeInt2;
+	if (strcmp(typeName, "int3") == 0) return MTLDataTypeInt3;
+	if (strcmp(typeName, "int4") == 0) return MTLDataTypeInt4;
+	if (strcmp(typeName, "uint") == 0) return MTLDataTypeUInt;
+	if (strcmp(typeName, "uint2") == 0) return MTLDataTypeUInt2;
+	if (strcmp(typeName, "uint3") == 0) return MTLDataTypeUInt3;
+	if (strcmp(typeName, "uint4") == 0) return MTLDataTypeUInt4;
+	if (strcmp(typeName, "short") == 0) return MTLDataTypeShort;
+	if (strcmp(typeName, "short2") == 0) return MTLDataTypeShort2;
+	if (strcmp(typeName, "short3") == 0) return MTLDataTypeShort3;
+	if (strcmp(typeName, "short4") == 0) return MTLDataTypeShort4;
+	if (strcmp(typeName, "ushort") == 0) return MTLDataTypeUShort;
+	if (strcmp(typeName, "ushort2") == 0) return MTLDataTypeUShort2;
+	if (strcmp(typeName, "ushort3") == 0) return MTLDataTypeUShort3;
+	if (strcmp(typeName, "ushort4") == 0) return MTLDataTypeUShort4;
+	if (strcmp(typeName, "char") == 0) return MTLDataTypeChar;
+	if (strcmp(typeName, "char2") == 0) return MTLDataTypeChar2;
+	if (strcmp(typeName, "char3") == 0) return MTLDataTypeChar3;
+	if (strcmp(typeName, "char4") == 0) return MTLDataTypeChar4;
+	if (strcmp(typeName, "uchar") == 0) return MTLDataTypeUChar;
+	if (strcmp(typeName, "uchar2") == 0) return MTLDataTypeUChar2;
+	if (strcmp(typeName, "uchar3") == 0) return MTLDataTypeUChar3;
+	if (strcmp(typeName, "uchar4") == 0) return MTLDataTypeUChar4;
+	if (strcmp(typeName, "bool") == 0) return MTLDataTypeBool;
+	if (strcmp(typeName, "bool2") == 0) return MTLDataTypeBool2;
+	if (strcmp(typeName, "bool3") == 0) return MTLDataTypeBool3;
+	if (strcmp(typeName, "bool4") == 0) return MTLDataTypeBool4;
+	if (strcmp(typeName, "long") == 0) return MTLDataTypeLong;
+	if (strcmp(typeName, "long2") == 0) return MTLDataTypeLong2;
+	if (strcmp(typeName, "long3") == 0) return MTLDataTypeLong3;
+	if (strcmp(typeName, "long4") == 0) return MTLDataTypeLong4;
+	if (strcmp(typeName, "ulong") == 0) return MTLDataTypeULong;
+	if (strcmp(typeName, "ulong2") == 0) return MTLDataTypeULong2;
+	if (strcmp(typeName, "ulong3") == 0) return MTLDataTypeULong3;
+	if (strcmp(typeName, "ulong4") == 0) return MTLDataTypeULong4;
+	return MTLDataTypeStruct;
+}
+
+@interface HakiosMetalStructMember : MTLStructMember {
+	NSString *_name;
+	NSUInteger _offset;
+	MTLDataType _dataType;
+}
+- (instancetype)initWithName:(NSString *)name offset:(NSUInteger)offset dataType:(MTLDataType)dataType;
+@end
+
+@implementation HakiosMetalStructMember
+- (instancetype)initWithName:(NSString *)name offset:(NSUInteger)offset dataType:(MTLDataType)dataType
+{
+	self = [super init];
+	if (self != nil) {
+		_name = [name copy];
+		_offset = offset;
+		_dataType = dataType;
+	}
+	return self;
+}
+- (void)dealloc { [_name release]; [super dealloc]; }
+- (NSString *)name { return _name; }
+- (NSUInteger)offset { return _offset; }
+- (MTLDataType)dataType { return _dataType; }
+- (MTLStructType *)structType { return nil; }
+- (MTLArrayType *)arrayType { return nil; }
+- (MTLPointerType *)pointerType { return nil; }
+- (MTLTextureReferenceType *)textureReferenceType { return nil; }
+- (NSUInteger)argumentIndex { return 0; }
+@end
+
+@interface HakiosMetalStructType : MTLStructType {
+	NSArray *_members;
+}
+- (instancetype)initWithMembers:(NSArray *)members;
+@end
+
+@implementation HakiosMetalStructType
+- (instancetype)initWithMembers:(NSArray *)members
+{
+	self = [super init];
+	if (self != nil) {
+		_members = [members copy];
+	}
+	return self;
+}
+- (void)dealloc { [_members release]; [super dealloc]; }
+- (MTLDataType)dataType { return MTLDataTypeStruct; }
+- (NSArray *)members { return _members; }
+- (MTLStructMember *)memberByName:(NSString *)name
+{
+	for (HakiosMetalStructMember *m in _members) {
+		if ([[m name] isEqualToString:name]) return m;
+	}
+	return nil;
+}
+@end
+
+@interface HakiosMetalPointerType : MTLPointerType {
+	MTLDataType _elementType;
+	MTLArgumentAccess _access;
+	NSUInteger _alignment;
+	NSUInteger _dataSize;
+	MTLStructType *_elementStructType;
+}
+- (instancetype)initWithElementType:(MTLDataType)elementType access:(MTLArgumentAccess)access
+			  alignment:(NSUInteger)alignment dataSize:(NSUInteger)dataSize
+		  elementStructType:(MTLStructType *)elementStructType;
+@end
+
+@implementation HakiosMetalPointerType
+- (instancetype)initWithElementType:(MTLDataType)elementType access:(MTLArgumentAccess)access
+			  alignment:(NSUInteger)alignment dataSize:(NSUInteger)dataSize
+		  elementStructType:(MTLStructType *)elementStructType
+{
+	self = [super init];
+	if (self != nil) {
+		_elementType = elementType;
+		_access = access;
+		_alignment = alignment;
+		_dataSize = dataSize;
+		_elementStructType = [elementStructType retain];
+	}
+	return self;
+}
+- (void)dealloc { [_elementStructType release]; [super dealloc]; }
+- (MTLDataType)dataType { return MTLDataTypePointer; }
+- (MTLDataType)elementType { return _elementType; }
+- (MTLArgumentAccess)access { return _access; }
+- (NSUInteger)alignment { return _alignment; }
+- (NSUInteger)dataSize { return _dataSize; }
+- (BOOL)elementIsArgumentBuffer { return NO; }
+- (MTLStructType *)elementStructType { return _elementStructType; }
+- (MTLArrayType *)elementArrayType { return nil; }
+@end
+
+@interface HakiosMetalArgument : MTLArgument {
+	NSString *_name;
+	MTLArgumentType _type;
+	MTLArgumentAccess _access;
+	NSUInteger _index;
+	NSUInteger _bufferAlignment;
+	NSUInteger _bufferDataSize;
+	MTLDataType _bufferDataType;
+	MTLStructType *_bufferStructType;
+	MTLPointerType *_bufferPointerType;
+	MTLTextureType _textureType;
+	MTLDataType _textureDataType;
+}
+- (instancetype)initWithName:(NSString *)name type:(MTLArgumentType)type access:(MTLArgumentAccess)access
+		       index:(NSUInteger)index bufferAlignment:(NSUInteger)align
+	      bufferDataSize:(NSUInteger)dataSize bufferDataType:(MTLDataType)dataType
+	    bufferStructType:(MTLStructType *)structType bufferPointerType:(MTLPointerType *)pointerType
+		 textureType:(MTLTextureType)textureType textureDataType:(MTLDataType)textureDataType;
+@end
+
+@implementation HakiosMetalArgument
+- (instancetype)initWithName:(NSString *)name type:(MTLArgumentType)type access:(MTLArgumentAccess)access
+		       index:(NSUInteger)index bufferAlignment:(NSUInteger)align
+	      bufferDataSize:(NSUInteger)dataSize bufferDataType:(MTLDataType)dataType
+	    bufferStructType:(MTLStructType *)structType bufferPointerType:(MTLPointerType *)pointerType
+		 textureType:(MTLTextureType)textureType textureDataType:(MTLDataType)textureDataType
+{
+	self = [super init];
+	if (self != nil) {
+		_name = [name copy];
+		_type = type;
+		_access = access;
+		_index = index;
+		_bufferAlignment = align;
+		_bufferDataSize = dataSize;
+		_bufferDataType = dataType;
+		_bufferStructType = [structType retain];
+		_bufferPointerType = [pointerType retain];
+		_textureType = textureType;
+		_textureDataType = textureDataType;
+	}
+	return self;
+}
+- (void)dealloc
+{
+	[_name release];
+	[_bufferStructType release];
+	[_bufferPointerType release];
+	[super dealloc];
+}
+- (NSString *)name { return _name; }
+- (MTLArgumentType)type { return _type; }
+- (MTLArgumentAccess)access { return _access; }
+- (NSUInteger)index { return _index; }
+- (BOOL)isActive { return YES; }
+- (BOOL)isUsed { return YES; }
+- (BOOL)isArgument { return YES; }
+- (NSUInteger)bufferAlignment { return _bufferAlignment; }
+- (NSUInteger)bufferDataSize { return _bufferDataSize; }
+- (MTLDataType)bufferDataType { return _bufferDataType; }
+- (MTLStructType *)bufferStructType { return _bufferStructType; }
+- (MTLPointerType *)bufferPointerType { return _bufferPointerType; }
+- (NSUInteger)threadgroupMemoryAlignment { return _type == MTLArgumentTypeThreadgroupMemory ? _bufferAlignment : 0; }
+- (NSUInteger)threadgroupMemoryDataSize { return _type == MTLArgumentTypeThreadgroupMemory ? _bufferDataSize : 0; }
+- (MTLTextureType)textureType { return _textureType; }
+- (MTLDataType)textureDataType { return _textureDataType; }
+- (BOOL)isDepthTexture { return NO; }
+- (NSUInteger)arrayLength { return 1; }
+@end
+
+@interface HakiosMetalRenderPipelineReflection : MTLRenderPipelineReflection {
+	NSArray *_vertexArguments;
+	NSArray *_fragmentArguments;
+}
+- (instancetype)initWithVertexArguments:(NSArray *)vs fragmentArguments:(NSArray *)fs;
+@end
+
+@implementation HakiosMetalRenderPipelineReflection
+- (instancetype)initWithVertexArguments:(NSArray *)vs fragmentArguments:(NSArray *)fs
+{
+	self = [super init];
+	if (self != nil) {
+		_vertexArguments = [vs copy];
+		_fragmentArguments = [fs copy];
+	}
+	return self;
+}
+- (void)dealloc
+{
+	[_vertexArguments release];
+	[_fragmentArguments release];
+	[super dealloc];
+}
+- (NSArray *)vertexArguments { return _vertexArguments; }
+- (NSArray *)fragmentArguments { return _fragmentArguments; }
+- (NSArray *)vertexBindings { return _vertexArguments; }
+- (NSArray *)fragmentBindings { return _fragmentArguments; }
+- (NSArray *)tileArguments { return @[]; }
+- (NSArray *)tileBindings { return @[]; }
+- (NSArray *)objectArguments { return @[]; }
+- (NSArray *)meshArguments { return @[]; }
+@end
+
+static NSArray *
+hm_stage_arguments(hakios_metal_program *program, unsigned stage)
+{
+	unsigned count = hakios_metal_program_resource_count(program, stage);
+	NSMutableArray *args = [NSMutableArray arrayWithCapacity:count];
+
+	for (unsigned i = 0; i < count; i++) {
+		unsigned kind = 0, index = 0, sizeBytes = 0;
+		if (hakios_metal_program_resource(program, stage, i, &kind, &index, &sizeBytes) != 0) continue;
+		const char *cname = hakios_metal_program_resource_name(program, stage, i);
+		if (cname == NULL || cname[0] == '\0') continue;   /* skip inline samplers / unnamed entries */
+		const char *ctype = hakios_metal_program_resource_type_name(program, stage, i);
+		unsigned alignBytes = hakios_metal_program_resource_align(program, stage, i);
+		MTLArgumentAccess access = (MTLArgumentAccess)hakios_metal_program_resource_access(program, stage, i);
+		NSString *name = [NSString stringWithUTF8String:cname];
+		MTLArgumentType argType = MTLArgumentTypeBuffer;
+		MTLDataType dataType = MTLDataTypeNone;
+		MTLStructType *structType = nil;
+		MTLPointerType *pointerType = nil;
+		MTLTextureType texType = MTLTextureType2D;
+		MTLDataType texDataType = MTLDataTypeNone;
+
+		if (kind == HAKIOS_METAL_RESOURCE_CONSTANT_BUFFER || kind == HAKIOS_METAL_RESOURCE_DEVICE_BUFFER) {
+			argType = MTLArgumentTypeBuffer;
+			unsigned mcount = hakios_metal_program_resource_member_count(program, stage, i);
+			dataType = hm_data_type_from_name(ctype, mcount > 0);
+			if (mcount > 0 || dataType == MTLDataTypeStruct) {
+				NSMutableArray *members = [[NSMutableArray alloc] initWithCapacity:mcount];
+				for (unsigned m = 0; m < mcount; m++) {
+					const char *mname = NULL, *mtype = NULL;
+					unsigned moff = 0, msize = 0;
+					if (hakios_metal_program_resource_member(program, stage, i, m, &mname, &mtype, &moff, &msize) != 0) continue;
+					if (mname == NULL) continue;
+					HakiosMetalStructMember *sm = [[HakiosMetalStructMember alloc]
+						initWithName:[NSString stringWithUTF8String:mname]
+							      offset:moff
+							    dataType:hm_data_type_from_name(mtype, NO)];
+					[members addObject:sm];
+					[sm release];
+				}
+				structType = [[HakiosMetalStructType alloc] initWithMembers:members];
+				[members release];
+			}
+			pointerType = [[HakiosMetalPointerType alloc] initWithElementType:dataType access:access
+										alignment:alignBytes dataSize:sizeBytes
+									elementStructType:structType];
+		} else if (kind == HAKIOS_METAL_RESOURCE_THREADGROUP_BUFFER) {
+			argType = MTLArgumentTypeThreadgroupMemory;
+		} else if (kind == HAKIOS_METAL_RESOURCE_TEXTURE || kind == HAKIOS_METAL_RESOURCE_IMAGE) {
+			argType = MTLArgumentTypeTexture;
+			unsigned tt = 2, elem = 0;
+			if (hakios_metal_program_resource_texture(program, stage, i, &tt, &elem) == 0) {
+				texType = (MTLTextureType)tt;
+				texDataType = elem == 1 ? MTLDataTypeUInt : elem == 2 ? MTLDataTypeInt : MTLDataTypeFloat;
+			}
+		} else if (kind == HAKIOS_METAL_RESOURCE_SAMPLER) {
+			argType = MTLArgumentTypeSampler;
+		} else {
+			continue;
+		}
+
+		HakiosMetalArgument *arg = [[HakiosMetalArgument alloc] initWithName:name type:argType access:access index:index
+								     bufferAlignment:alignBytes bufferDataSize:sizeBytes
+								      bufferDataType:dataType bufferStructType:structType
+								   bufferPointerType:pointerType textureType:texType
+								     textureDataType:texDataType];
+		[args addObject:arg];
+		[arg release];
+		[structType release];
+		[pointerType release];
+	}
+	return args;
+}
+
+static MTLRenderPipelineReflection *
+hm_render_reflection(hakios_metal_program *program)
+{
+	if (program == NULL) return nil;
+	NSArray *vs = hm_stage_arguments(program, 0);
+	NSArray *fs = hm_stage_arguments(program, 1);
+	return [[[HakiosMetalRenderPipelineReflection alloc] initWithVertexArguments:vs fragmentArguments:fs] autorelease];
+}
+
 /* A render pipeline state: a vertex and a fragment function compiled and linked by hakios-metal for one colour
  * attachment (hakios_metal_program), under Metal's own base class. The ivar names are prefixed so that none shadows the
  * base's _device and _label, which its designated initialiser fills from the descriptor. */
@@ -4105,10 +4457,11 @@ hm_describe_function(id f)
 				reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error
 {
 	(void)options;
+	id state = [self newRenderPipelineStateWithDescriptor:descriptor error:error];
 	if (reflection != NULL) {
-		*reflection = nil;
+		*reflection = state != nil ? hm_render_reflection([(HakiosMetalRenderPipelineState *)state hakiosProgram]) : nil;
 	}
-	return [self newRenderPipelineStateWithDescriptor:descriptor error:error];
+	return state;
 }
 
 /* The handler forms are answered synchronously, inside the call: Metal promises only that the handler runs, not when,
@@ -4131,10 +4484,11 @@ hm_describe_function(id f)
 			   completionHandler:(MTLNewRenderPipelineStateWithReflectionCompletionHandler)handler
 {
 	NSError *error = nil;
-	id state = [self newRenderPipelineStateWithDescriptor:descriptor options:options reflection:NULL error:&error];
+	MTLRenderPipelineReflection *reflection = nil;
+	id state = [self newRenderPipelineStateWithDescriptor:descriptor options:options reflection:&reflection error:&error];
 
 	if (handler != NULL) {
-		handler(state, nil, error);
+		handler(state, reflection, error);
 	}
 	[state release];
 }

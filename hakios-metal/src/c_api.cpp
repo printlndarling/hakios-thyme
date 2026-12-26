@@ -1247,6 +1247,73 @@ int hakios_metal_program_resource(hakios_metal_program* p, unsigned stage, unsig
     return 0;
 }
 
+const char* hakios_metal_program_resource_name(hakios_metal_program* p, unsigned stage, unsigned i) {
+    const CompiledStage* s = stageOf(p, stage);
+    if (s == nullptr || i >= s->resources.size()) return nullptr;
+    return s->resources[i].name.c_str();
+}
+
+const char* hakios_metal_program_resource_type_name(hakios_metal_program* p, unsigned stage, unsigned i) {
+    const CompiledStage* s = stageOf(p, stage);
+    if (s == nullptr || i >= s->resources.size()) return nullptr;
+    return s->resources[i].typeName.c_str();
+}
+
+unsigned hakios_metal_program_resource_align(hakios_metal_program* p, unsigned stage, unsigned i) {
+    const CompiledStage* s = stageOf(p, stage);
+    if (s == nullptr || i >= s->resources.size()) return 0;
+    return s->resources[i].alignBytes;
+}
+
+unsigned hakios_metal_program_resource_access(hakios_metal_program* p, unsigned stage, unsigned i) {
+    const CompiledStage* s = stageOf(p, stage);
+    if (s == nullptr || i >= s->resources.size()) return 0;
+    const Resource& r = s->resources[i];
+    // MTLArgumentAccess: ReadOnly 0, ReadWrite 1, WriteOnly 2
+    if (r.read && r.write) return 1;
+    if (r.write) return 2;
+    return 0;
+}
+
+int hakios_metal_program_resource_texture(hakios_metal_program* p, unsigned stage, unsigned i, unsigned* textureType, unsigned* element) {
+    const CompiledStage* s = stageOf(p, stage);
+    if (s == nullptr || i >= s->resources.size()) return -1;
+    const Resource& r = s->resources[i];
+    if (r.kind != Resource::kTexture && r.kind != Resource::kImage) return -1;
+    unsigned type = 2;  // default MTLTextureType2D
+    switch (r.textureDim) {
+    case kTexDim1D: type = r.textureArray ? 1 : 0; break;
+    case kTexDim2D: type = r.textureArray ? 3 : 2; break;
+    case kTexDimCube: type = r.textureArray ? 6 : 5; break;
+    case kTexDim3D: type = 7; break;
+    case kTexDimMS: type = r.textureArray ? 8 : 4; break;
+    default: break;
+    }
+    if (textureType) *textureType = type;
+    if (element) *element = unsigned(r.element);
+    return 0;
+}
+
+unsigned hakios_metal_program_resource_member_count(hakios_metal_program* p, unsigned stage, unsigned i) {
+    const CompiledStage* s = stageOf(p, stage);
+    if (s == nullptr || i >= s->resources.size()) return 0;
+    return unsigned(s->resources[i].members.size());
+}
+
+int hakios_metal_program_resource_member(hakios_metal_program* p, unsigned stage, unsigned i, unsigned m,
+                                         const char** name, const char** typeName, unsigned* offset, unsigned* size) {
+    const CompiledStage* s = stageOf(p, stage);
+    if (s == nullptr || i >= s->resources.size()) return -1;
+    const Resource& r = s->resources[i];
+    if (m >= r.members.size()) return -1;
+    const StructMember& sm = r.members[m];
+    if (name) *name = sm.name.c_str();
+    if (typeName) *typeName = sm.typeName.c_str();
+    if (offset) *offset = sm.offset;
+    if (size) *size = sm.size;
+    return 0;
+}
+
 int hakios_metal_program_set_vertex_attribute(hakios_metal_program* p, unsigned index, unsigned format, unsigned offset, unsigned bufferIndex) {
     if (index >= kMaxVertexAttributes) {
         failed("vertex attribute " + std::to_string(index) + ": MTLVertexDescriptor's attributes are 0 to 30");

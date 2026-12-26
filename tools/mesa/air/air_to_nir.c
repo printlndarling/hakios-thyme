@@ -1404,6 +1404,44 @@ add_resource(struct air_ctx *c, enum air_resource_kind kind, unsigned index, uns
     * on the texture they write.
     */
    const char *name = md_key_str(node, "air.arg_name");
+   uint64_t type_size = 0, type_align = 0;
+   if (size == 0 && md_key_int(node, "air.arg_type_size", &type_size))
+      size = (unsigned)type_size;
+   md_key_int(node, "air.arg_type_align_size", &type_align);
+
+   struct air_struct_member *members = NULL;
+   unsigned num_members = 0;
+   const struct air_md *sti = md_key_node(node, "air.struct_type_info");
+   if (sti) {
+      for (unsigned i = 0; i < sti->num_ops; ) {
+         const char *tag = md_str(sti, i);
+         if (tag && (!strcmp(tag, "air.struct_type_info") ||
+                     !strcmp(tag, "air.array_type_info") ||
+                     !strcmp(tag, "air.indirect_argument"))) {
+            if (i + 2 > sti->num_ops)
+               break;
+            i += 2;
+            continue;
+         }
+         if (i + 5 > sti->num_ops)
+            break;
+         uint64_t off = 0, msize = 0, flag = 0;
+         const char *mtype = md_str(sti, i + 3), *mname = md_str(sti, i + 4);
+         if (!md_int(sti, i, &off) || !md_int(sti, i + 1, &msize) ||
+             !md_int(sti, i + 2, &flag) || !mtype || !mname)
+            break;
+         members = reralloc(c->mem_ctx, members, struct air_struct_member,
+                            num_members + 1);
+         members[num_members++] = (struct air_struct_member) {
+            .name = mname,
+            .type_name = mtype,
+            .offset = (unsigned)off,
+            .size = (unsigned)msize,
+         };
+         i += 5;
+      }
+   }
+
    uint64_t group = 0;
    bool has_group = md_key_int(node, "air.raster_order_group", &group);
    if (has_group) {
@@ -1439,6 +1477,9 @@ add_resource(struct air_ctx *c, enum air_resource_kind kind, unsigned index, uns
       .param = param,
       .name = name,
       .type_name = md_key_str(node, "air.arg_type_name"),
+      .align = (unsigned)type_align,
+      .members = members,
+      .num_members = num_members,
       .raster_order_group = has_group ? (int)group : -1,
       /* a direct argument: Metal names it by .index and there is no set */
       .argbuf_set = ~0u, .argbuf_id = ~0u,
@@ -6571,9 +6612,18 @@ keep_info(void *mem_ctx, struct air_shader_info *info)
       info->resources = ralloc_memdup(mem_ctx, info->resources,
                                       info->num_resources * sizeof(*info->resources));
       for (unsigned i = 0; i < info->num_resources; i++) {
-         info->resources[i].name = ralloc_strdup(mem_ctx, info->resources[i].name);
-         info->resources[i].type_name =
-            ralloc_strdup(mem_ctx, info->resources[i].type_name);
+         struct air_resource *r = &info->resources[i];
+         r->name = ralloc_strdup(mem_ctx, r->name);
+         r->type_name = ralloc_strdup(mem_ctx, r->type_name);
+         if (r->num_members && r->members) {
+            r->members = ralloc_memdup(mem_ctx, r->members,
+                                       r->num_members * sizeof(*r->members));
+            for (unsigned m = 0; m < r->num_members; m++) {
+               r->members[m].name = ralloc_strdup(mem_ctx, r->members[m].name);
+               r->members[m].type_name =
+                  ralloc_strdup(mem_ctx, r->members[m].type_name);
+            }
+         }
       }
    }
    if (info->num_varyings) {

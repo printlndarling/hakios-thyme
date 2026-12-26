@@ -24,10 +24,17 @@
 namespace hakios::metal {
 
 // what a kernel binds, as the front end read it off the function's metadata: the runtime's half of the match
+struct StructMember {
+    std::string name;
+    std::string typeName;
+    uint32_t offset = 0;
+    uint32_t size = 0;
+};
+
 struct Resource {
     enum Kind { kConstantBuffer, kDeviceBuffer, kThreadgroupBuffer, kTexture, kImage, kSampler } kind;
     uint32_t index;         // Metal's [[buffer(n)]], [[texture(n)]], [[sampler(n)]]
-    uint32_t sizeBytes;     // air.buffer_size when the metadata gives one (a `constant T&`), else 0
+    uint32_t sizeBytes;     // air.buffer_size when the metadata gives one (a `constant T&`), else air.arg_type_size or 0
     bool read, write;       // Apple's declaration (air.read, air.write, air.read_write)
     bool irWrite;           // whether the translated code stores through it, which is a different fact
     // textures, images and samplers (the other kinds leave these at their zeros): the shape the kernel's instructions
@@ -39,7 +46,10 @@ struct Resource {
     uint8_t element;        // KernelElement
     bool nullTexture;       // the front end's reserved slot for air.get_null_texture_*: not served by the dispatch yet
     bool inlineSampler;     // a constexpr sampler (air_resource.inline_sampler): its state below, bound by the runtime at INDEX
+    std::string name;       // air.arg_name as declared (empty for inline samplers)
     std::string typeName;   // air.arg_type_name as declared
+    uint32_t alignBytes = 0;
+    std::vector<StructMember> members;
     // a member of an argument buffer (air_resource.argbuf_*): the set's own Metal [[buffer(n)]] and the member's byte
     // offset in it; INDEX is then the binding the front end allocated it, not a Metal index. ~0u: not a member
     uint32_t argbufSet = ~0u;

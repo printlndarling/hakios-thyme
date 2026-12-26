@@ -794,7 +794,19 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
                                                                        : Resource::kSampler;
         Resource res{};
         res.kind = kind; res.index = r.index; res.sizeBytes = r.size; res.read = r.read; res.write = r.write; res.irWrite = r.ir_write;
+        res.name = r.name ? r.name : "";
         res.typeName = r.type_name ? r.type_name : "";
+        res.alignBytes = r.align;
+        res.members.reserve(r.num_members);
+        for (unsigned m = 0; m < r.num_members; m++) {
+            const air_struct_member& sm = r.members[m];
+            res.members.push_back(StructMember{
+                sm.name ? sm.name : "",
+                sm.type_name ? sm.type_name : "",
+                sm.offset,
+                sm.size,
+            });
+        }
         res.nullTexture = r.null_texture;
         res.inlineSampler = r.inline_sampler;
         if (r.argbuf_set != ~0u) {
@@ -1207,7 +1219,16 @@ void stageCacheSave(const std::string& path, const CompiledStage& s) {
         w.u32(r.sizeBytes);
         const uint8_t flags[8] = {r.read, r.write, r.irWrite, r.textureDim, r.textureArray, r.element, r.nullTexture, r.inlineSampler};
         w.raw(flags, sizeof(flags));
+        w.str(r.name);
         w.str(r.typeName);
+        w.u32(r.alignBytes);
+        w.u32(uint32_t(r.members.size()));
+        for (const StructMember& sm : r.members) {
+            w.str(sm.name);
+            w.str(sm.typeName);
+            w.u32(sm.offset);
+            w.u32(sm.size);
+        }
         w.u32(r.argbufSet);
         w.u32(r.argbufOffset);
     }
@@ -1253,7 +1274,16 @@ std::unique_ptr<CompiledStage> stageCacheLoad(const std::string& path) {
         r.raw(flags, sizeof(flags));
         res.read = flags[0], res.write = flags[1], res.irWrite = flags[2], res.textureDim = flags[3];
         res.textureArray = flags[4], res.element = flags[5], res.nullTexture = flags[6], res.inlineSampler = flags[7];
+        res.name = r.str();
         res.typeName = r.str();
+        res.alignBytes = r.u32();
+        res.members.resize(r.u32());
+        for (StructMember& sm : res.members) {
+            sm.name = r.str();
+            sm.typeName = r.str();
+            sm.offset = r.u32();
+            sm.size = r.u32();
+        }
         res.argbufSet = r.u32();
         res.argbufOffset = r.u32();
     }
