@@ -38,6 +38,7 @@
 
 static bool g_is_akd;
 static bool g_is_accountsd;
+static bool g_is_store_auth;
 static bool g_is_preferences;
 static __thread int g_in_fetch;
 static __thread int g_in_aias;
@@ -932,7 +933,7 @@ rewrite_outbound_request(NSURLRequest *req)
 		return req;
 	}
 
-	if (g_is_accountsd &&
+	if (g_is_store_auth &&
 	    [host.lowercaseString isEqualToString:@"auth.itunes.apple.com"] &&
 	    [req.HTTPMethod.uppercaseString isEqualToString:@"POST"] &&
 	    [path isEqualToString:@"/auth/v1/native"]) {
@@ -943,7 +944,8 @@ rewrite_outbound_request(NSURLRequest *req)
 			if (newURL != nil) {
 				NSMutableURLRequest *mreq = [req mutableCopy];
 				mreq.URL = newURL;
-				say("hakios: anisette[accountsd]: rewrite /auth/v1/native -> /auth/v1/native/fast\n");
+				say("hakios: anisette[%s]: rewrite /auth/v1/native -> /auth/v1/native/fast\n",
+				    getprogname());
 				return mreq;
 			}
 		}
@@ -1059,15 +1061,27 @@ static NSURLSessionDataTask *
 hook_dt_cb(id self, SEL _cmd, NSURLRequest *req, void (^cb)(NSData *, NSURLResponse *, NSError *))
 {
 	NSURLRequest *eff = rewrite_outbound_request(req);
-	if (g_is_akd && cb != nil && eff.URL != nil && is_gsa_host(eff.URL.host)) {
-		NSString *path = eff.URL.path ?: @"?";
-		void (^origCb)(NSData *, NSURLResponse *, NSError *) = [cb copy];
-		return g_orig_dt_cb(self, _cmd, eff, ^(NSData *data, NSURLResponse *resp, NSError *err) {
-			long st = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
-			say("hakios: anisette[akd]: GSA resp %s http=%ld bytes=%lu err=%ld\n",
-			    path.UTF8String, st, (unsigned long)data.length, err ? (long)err.code : 0L);
-			origCb(data, resp, err);
-		});
+	if (cb != nil && eff.URL != nil && eff.URL.host != nil) {
+		if (g_is_akd && is_gsa_host(eff.URL.host)) {
+			NSString *path = eff.URL.path ?: @"?";
+			void (^origCb)(NSData *, NSURLResponse *, NSError *) = [cb copy];
+			return g_orig_dt_cb(self, _cmd, eff, ^(NSData *data, NSURLResponse *resp, NSError *err) {
+				long st = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
+				say("hakios: anisette[akd]: GSA resp %s http=%ld bytes=%lu err=%ld\n",
+				    path.UTF8String, st, (unsigned long)data.length, err ? (long)err.code : 0L);
+				origCb(data, resp, err);
+			});
+		}
+		if (g_is_store_auth && [eff.URL.host.lowercaseString isEqualToString:@"auth.itunes.apple.com"]) {
+			NSString *path = eff.URL.path ?: @"?";
+			void (^origCb)(NSData *, NSURLResponse *, NSError *) = [cb copy];
+			return g_orig_dt_cb(self, _cmd, eff, ^(NSData *data, NSURLResponse *resp, NSError *err) {
+				long st = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
+				say("hakios: anisette[%s]: auth.itunes resp %s http=%ld bytes=%lu err=%ld\n",
+				    getprogname(), path.UTF8String, st, (unsigned long)data.length, err ? (long)err.code : 0L);
+				origCb(data, resp, err);
+			});
+		}
 	}
 	return g_orig_dt_cb(self, _cmd, eff, cb);
 }
@@ -1177,7 +1191,7 @@ try_install_hooks(void)
 		    false, (IMP)hook_aias_req, (IMP *)&g_orig_aias_req, "AIASSession requestWithURL:");
 	}
 
-	if (g_is_akd || g_is_accountsd || g_is_preferences) {
+	if (g_is_akd || g_is_store_auth || g_is_preferences) {
 		Class sess = objc_getClass("NSURLSession");
 		swizzle_once(&g_hook_nsurl_cb, sess, "dataTaskWithRequest:completionHandler:",
 		    false, (IMP)hook_dt_cb, (IMP *)&g_orig_dt_cb, "NSURLSession dataTaskWithRequest:cb:");
@@ -1218,6 +1232,11 @@ hakios_anisette_init(void)
 	}
 	g_is_akd = (strcmp(prog, "akd") == 0);
 	g_is_accountsd = (strcmp(prog, "accountsd") == 0);
+	g_is_store_auth = g_is_accountsd ||
+	    strcmp(prog, "amsaccountsd") == 0 ||
+	    strcmp(prog, "AppStore") == 0 ||
+	    strcmp(prog, "appstored") == 0 ||
+	    strcmp(prog, "itunesstored") == 0;
 	g_is_preferences = (strcmp(prog, "Preferences") == 0);
 	try_install_hooks();
 	_dyld_register_func_for_add_image(on_image_added);
