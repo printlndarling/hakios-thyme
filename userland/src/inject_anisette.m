@@ -28,6 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#define HAKIOS_ANISETTE_CFG_PATH      "/private/var/hakios_sapd/anisette_url.txt"
 #define HAKIOS_ANISETTE_BASE_URL      "http://127.0.0.1:6969"
 #define HAKIOS_ANISETTE_URL           "http://127.0.0.1:6969/"
 #define HAKIOS_ANISETTE_REPROV_URL    "http://127.0.0.1:6969/reprovision"
@@ -251,15 +252,87 @@ fetch_anisette_url(const char *urlStr, const char *label)
 	return result;
 }
 
+static void
+configured_anisette_url(char *out, size_t cap)
+{
+	if (out == NULL || cap < 32) {
+		return;
+	}
+	int fd = open(HAKIOS_ANISETTE_CFG_PATH, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		char buf[256];
+		ssize_t n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if (n > 0) {
+			buf[n] = '\0';
+			char *s = buf;
+			while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') {
+				s++;
+			}
+			size_t len = strlen(s);
+			while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
+				s[--len] = '\0';
+			}
+			if (len > 0 && len < cap && (strncmp(s, "http://", 7) == 0 || strncmp(s, "https://", 8) == 0)) {
+				memcpy(out, s, len + 1);
+				return;
+			}
+		}
+	}
+	strlcpy(out, HAKIOS_ANISETTE_URL, cap);
+}
+
+static bool
+is_loopback_anisette_url(const char *url)
+{
+	return url != NULL &&
+	    (strncmp(url, "http://127.0.0.1:", 17) == 0 ||
+	     strncmp(url, "http://localhost:", 17) == 0 ||
+	     strcmp(url, "http://127.0.0.1") == 0 ||
+	     strcmp(url, "http://localhost") == 0);
+}
+
+static NSString *
+gsa_client_info_from_raw(NSDictionary *raw)
+{
+	id v = raw[@"X-Redwood-GSA-Client-Info"];
+	if (![v isKindOfClass:[NSString class]] || [(NSString *)v length] == 0) {
+		v = dict_get_key_ci(raw, @"X-MMe-Client-Info");
+	}
+	return ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0) ? (NSString *)v : nil;
+}
+
+static NSString *
+gsa_device_id_from_raw(NSDictionary *raw)
+{
+	id v = raw[@"X-Redwood-GSA-Device-Id"];
+	if (![v isKindOfClass:[NSString class]] || [(NSString *)v length] == 0) {
+		v = dict_get_key_ci(raw, @"X-Mme-Device-Id");
+	}
+	if (![v isKindOfClass:[NSString class]] || [(NSString *)v length] == 0) {
+		v = dict_get_key_ci(raw, @"X-MMe-Device-Id");
+	}
+	return ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0) ? (NSString *)v : nil;
+}
+
 static NSDictionary *
 fetch_anisette_dict(void)
 {
-	return fetch_anisette_url(HAKIOS_ANISETTE_URL, "loopback");
+	char url[256];
+	configured_anisette_url(url, sizeof(url));
+	return fetch_anisette_url(url, is_loopback_anisette_url(url) ? "loopback" : "external");
 }
 
 static bool
 trigger_anisette_reprovision(const char *reason)
 {
+	char url[256];
+	configured_anisette_url(url, sizeof(url));
+	if (!is_loopback_anisette_url(url)) {
+		say("hakios: anisette[%s]: external server configured, skipping /reprovision (%s)\n",
+		    getprogname(), reason);
+		return false;
+	}
 	int64_t now = monotonic_ms();
 	bool allowed = false;
 	bool capped = false;
@@ -346,21 +419,26 @@ align_cpd_dict(NSMutableDictionary *mCpd, NSDictionary *raw, NSDictionary *md)
 		    [[names componentsJoinedByString:@","] UTF8String]);
 	}
 
-	dict_remove_key_ci(mCpd, @"X-Apple-I-SRL-NO");
+	id srl = raw[@"X-Apple-I-SRL-NO"];
+	if ([srl isKindOfClass:[NSString class]] && [(NSString *)srl length] > 0) {
+		dict_set_key_ci(mCpd, @"X-Apple-I-SRL-NO", srl);
+	} else {
+		dict_remove_key_ci(mCpd, @"X-Apple-I-SRL-NO");
+	}
 	id ctime = raw[@"X-Apple-I-Client-Time"];
 	if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
 		dict_set_key_ci(mCpd, @"X-Apple-I-Client-Time", ctime);
 	}
 
-	id gsaCi = raw[@"X-Redwood-GSA-Client-Info"];
-	id gsaDevId = raw[@"X-Redwood-GSA-Device-Id"];
-	if ([gsaDevId isKindOfClass:[NSString class]] && [(NSString *)gsaDevId length] > 0) {
+	NSString *gsaCi = gsa_client_info_from_raw(raw);
+	NSString *gsaDevId = gsa_device_id_from_raw(raw);
+	if (gsaDevId != nil) {
 		dict_set_key_ci(mCpd, @"X-Mme-Device-Id", gsaDevId);
 		if (dict_get_key_ci(mCpd, @"X-Apple-I-Provisioning-Device-Id") != nil) {
 			dict_set_key_ci(mCpd, @"X-Apple-I-Provisioning-Device-Id", gsaDevId);
 		}
 	}
-	if ([gsaCi isKindOfClass:[NSString class]] && [(NSString *)gsaCi length] > 0 &&
+	if (gsaCi != nil &&
 	    dict_get_key_ci(mCpd, @"X-MMe-Client-Info") != nil) {
 		dict_set_key_ci(mCpd, @"X-MMe-Client-Info", gsaCi);
 	}
@@ -695,9 +773,9 @@ hook_ak_add_ci(id self, SEL _cmd)
 		NSMutableURLRequest *mreq = (NSMutableURLRequest *)self;
 		if (is_gsa_host(mreq.URL.host)) {
 			NSDictionary *raw = fetch_anisette_dict();
-			id ci = raw[@"X-Redwood-GSA-Client-Info"];
-			if ([ci isKindOfClass:[NSString class]] && [(NSString *)ci length] > 0) {
-				[mreq setValue:(NSString *)ci forHTTPHeaderField:@"X-MMe-Client-Info"];
+			NSString *ci = gsa_client_info_from_raw(raw);
+			if (ci != nil) {
+				[mreq setValue:ci forHTTPHeaderField:@"X-MMe-Client-Info"];
 			}
 		}
 	}
@@ -714,10 +792,10 @@ hook_ak_add_udid(id self, SEL _cmd)
 		NSMutableURLRequest *mreq = (NSMutableURLRequest *)self;
 		if (is_gsa_host(mreq.URL.host)) {
 			NSDictionary *raw = fetch_anisette_dict();
-			id did = raw[@"X-Redwood-GSA-Device-Id"];
-			if ([did isKindOfClass:[NSString class]] && [(NSString *)did length] > 0) {
-				[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Mme-Device-Id"];
-				[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
+			NSString *did = gsa_device_id_from_raw(raw);
+			if (did != nil) {
+				[mreq setValue:did forHTTPHeaderField:@"X-Mme-Device-Id"];
+				[mreq setValue:did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
 			}
 		}
 	}
@@ -780,18 +858,18 @@ hook_aias_req(id self, SEL _cmd, id url, id data, id clientInfo,
 		NSDictionary *raw = fetch_anisette_dict();
 		NSDictionary *md = standard_md_headers(raw);
 		if (raw != nil && md != nil) {
-			id gsaCi = raw[@"X-Redwood-GSA-Client-Info"];
-			id gsaDevId = raw[@"X-Redwood-GSA-Device-Id"];
-			if ([gsaCi isKindOfClass:[NSString class]] && [(NSString *)gsaCi length] > 0) {
+			NSString *gsaCi = gsa_client_info_from_raw(raw);
+			NSString *gsaDevId = gsa_device_id_from_raw(raw);
+			if (gsaCi != nil) {
 				effCi = gsaCi;
 			}
 			NSMutableDictionary *mHdrs = [additionalHeaders isKindOfClass:[NSDictionary class]]
 			    ? [(NSDictionary *)additionalHeaders mutableCopy]
 			    : [NSMutableDictionary dictionaryWithCapacity:8];
-			if ([gsaCi isKindOfClass:[NSString class]] && [(NSString *)gsaCi length] > 0) {
+			if (gsaCi != nil) {
 				dict_set_key_ci(mHdrs, @"X-MMe-Client-Info", gsaCi);
 			}
-			if ([gsaDevId isKindOfClass:[NSString class]] && [(NSString *)gsaDevId length] > 0) {
+			if (gsaDevId != nil) {
 				dict_set_key_ci(mHdrs, @"X-Mme-Device-Id", gsaDevId);
 				dict_set_key_ci(mHdrs, @"X-Apple-I-Provisioning-Device-Id", gsaDevId);
 			}
@@ -801,7 +879,12 @@ hook_aias_req(id self, SEL _cmd, id url, id data, id clientInfo,
 				}
 				dict_set_key_ci(mHdrs, k, md[k]);
 			}
-			dict_remove_key_ci(mHdrs, @"X-Apple-I-SRL-NO");
+			id srl = raw[@"X-Apple-I-SRL-NO"];
+			if ([srl isKindOfClass:[NSString class]] && [(NSString *)srl length] > 0) {
+				dict_set_key_ci(mHdrs, @"X-Apple-I-SRL-NO", srl);
+			} else {
+				dict_remove_key_ci(mHdrs, @"X-Apple-I-SRL-NO");
+			}
 			dict_set_key_ci(mHdrs, @"User-Agent", @HAKIOS_ANISETTE_GSA_UA);
 			id ctime = raw[@"X-Apple-I-Client-Time"];
 			if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
@@ -883,20 +966,25 @@ rewrite_outbound_request(NSURLRequest *req)
 		}
 		[mreq setValue:md[k] forHTTPHeaderField:k];
 	}
-	[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
+	id srl = raw[@"X-Apple-I-SRL-NO"];
+	if ([srl isKindOfClass:[NSString class]] && [(NSString *)srl length] > 0) {
+		[mreq setValue:(NSString *)srl forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
+	} else {
+		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
+	}
 	[mreq setValue:@HAKIOS_ANISETTE_GSA_UA forHTTPHeaderField:@"User-Agent"];
 	id ctime = raw[@"X-Apple-I-Client-Time"];
 	if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
 		[mreq setValue:(NSString *)ctime forHTTPHeaderField:@"X-Apple-I-Client-Time"];
 	}
-	id ci = raw[@"X-Redwood-GSA-Client-Info"];
-	if ([ci isKindOfClass:[NSString class]] && [(NSString *)ci length] > 0) {
-		[mreq setValue:(NSString *)ci forHTTPHeaderField:@"X-MMe-Client-Info"];
+	NSString *ci = gsa_client_info_from_raw(raw);
+	if (ci != nil) {
+		[mreq setValue:ci forHTTPHeaderField:@"X-MMe-Client-Info"];
 	}
-	id did = raw[@"X-Redwood-GSA-Device-Id"];
-	if ([did isKindOfClass:[NSString class]] && [(NSString *)did length] > 0) {
-		[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Mme-Device-Id"];
-		[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
+	NSString *did = gsa_device_id_from_raw(raw);
+	if (did != nil) {
+		[mreq setValue:did forHTTPHeaderField:@"X-Mme-Device-Id"];
+		[mreq setValue:did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
 	}
 
 	int hasCpd = 0;
