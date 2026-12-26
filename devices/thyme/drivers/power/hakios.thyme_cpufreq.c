@@ -17,6 +17,7 @@
 #include <os/atomic_private.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
+#include <mach/processor_info.h>
 #include <machine/atomic.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
@@ -33,6 +34,8 @@ extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
+extern processor_t processor_array[];
+extern void processor_cpu_load_info(processor_t processor, natural_t ticks[CPU_STATE_MAX]);
 extern lck_mtx_t hakios_rsc_lock;
 
 /*
@@ -284,8 +287,20 @@ cpufreq_idle_row(uint32_t domain __unused, int cap __unused)
 
 struct cpu_idle_sample {
 	uint64_t idle;
+	uint32_t total_ticks;
+	uint32_t stalled_samples;
 	bool valid;
+	bool stalled_logged;
 };
+
+static uint32_t
+read_cpu_total_ticks(unsigned cpu)
+{
+	natural_t ticks[CPU_STATE_MAX] = { 0 };
+
+	processor_cpu_load_info(processor_array[cpu], ticks);
+	return ticks[CPU_STATE_USER] + ticks[CPU_STATE_SYSTEM] + ticks[CPU_STATE_IDLE];
+}
 
 static bool
 sample_cpu_busy(unsigned cpu, struct cpu_idle_sample *previous, uint64_t elapsed, uint32_t *busy_pct)
@@ -294,6 +309,33 @@ sample_cpu_busy(unsigned cpu, struct cpu_idle_sample *previous, uint64_t elapsed
 	bool valid = ml_cpu_idle_time((int)cpu, &idle);
 	bool have_delta = valid && previous->valid && idle >= previous->idle && elapsed > 0;
 	uint64_t last_idle = previous->idle;
+
+	if (valid && cpu < MAX_CPUS && processor_array[cpu] != NULL) {
+		uint32_t total = read_cpu_total_ticks(cpu);
+
+		if (previous->valid) {
+			if (total == previous->total_ticks) {
+				previous->stalled_samples++;
+				if (previous->stalled_samples >= 5) {
+					if (!previous->stalled_logged) {
+						previous->stalled_logged = true;
+						tell("cpufreq: cpu %u stopped ticking (ticks=%u); excluding from DVFS\n", cpu, total);
+					}
+					previous->idle = idle;
+					previous->total_ticks = total;
+					previous->valid = valid;
+					return false;
+				}
+			} else {
+				if (previous->stalled_logged) {
+					tell("cpufreq: cpu %u resumed ticking (ticks=%u)\n", cpu, total);
+					previous->stalled_logged = false;
+				}
+				previous->stalled_samples = 0;
+			}
+		}
+		previous->total_ticks = total;
+	}
 
 	previous->idle = idle;
 	previous->valid = valid;
@@ -339,6 +381,9 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 	}
 	for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
 		idle_before[i].valid = ml_cpu_idle_time((int)i, &idle_before[i].idle);
+		if (idle_before[i].valid && processor_array[i] != NULL) {
+			idle_before[i].total_ticks = read_cpu_total_ticks(i);
+		}
 	}
 
 	for (;;) {

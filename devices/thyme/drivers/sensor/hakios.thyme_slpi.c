@@ -5915,14 +5915,18 @@ fastrpc_response_deliver(uint64_t ctx, int32_t retval)
 	printf("slpi: fastrpc: a response for ctx %#llx matches no outstanding call\n", ctx);
 }
 
+static uint32_t fastrpc_reply_log;       /* the first calls' reply shapes, for the protocol work */
+
 static void
 fastrpc_input(const uint8_t *data, uint32_t length)
 {
-	printf("slpi: fastrpc: %u bytes:", length);
-	for (uint32_t i = 0; i < length && i < 64; i++) {
-		printf(" %02x", data[i]);
+	if (fastrpc_reply_log < 16) {
+		printf("slpi: fastrpc: %u bytes:", length);
+		for (uint32_t i = 0; i < length && i < 64; i++) {
+			printf(" %02x", data[i]);
+		}
+		printf("\n");
 	}
-	printf("\n");
 	if (length >= 12 && length < sizeof(struct fastrpc_msg)) {
 		/* the invoke response: a context and the DSP's return value */
 		uint64_t ctx;
@@ -5931,13 +5935,17 @@ fastrpc_input(const uint8_t *data, uint32_t length)
 		memcpy(&ctx, data, 8);
 		memcpy(&retval, data + 8, 4);
 		fastrpc_response_deliver(ctx, retval);
-		printf("slpi: fastrpc: < response ctx %#llx retval %d\n", ctx, retval);
+		if (fastrpc_reply_log < 16) {
+			printf("slpi: fastrpc: < response ctx %#llx retval %d\n", ctx, retval);
+		}
 	} else if (length >= sizeof(struct fastrpc_msg)) {
 		struct fastrpc_msg msg;
 
 		memcpy(&msg, data, sizeof(msg));
-		printf("slpi: fastrpc: client %d tid %d ctx %#llx handle %u sc %#x addr %#llx size %llu\n", msg.client_id, msg.tid,
-		    msg.ctx, msg.handle, msg.sc, msg.addr, msg.size);
+		if (fastrpc_reply_log < 16) {
+			printf("slpi: fastrpc: client %d tid %d ctx %#llx handle %u sc %#x addr %#llx size %llu\n", msg.client_id, msg.tid,
+			    msg.ctx, msg.handle, msg.sc, msg.addr, msg.size);
+		}
 	}
 }
 
@@ -6106,8 +6114,10 @@ fastrpc_call_as(uint32_t client_id, uint32_t tid, uint32_t handle, uint32_t sc, 
 		fastrpc_responses[slot].claimed = false;
 		return false;
 	}
-	printf("slpi: fastrpc: > %s client %u tid %u handle %u sc %#x ctx %#x addr %#llx size %u\n", what, client_id, tid, handle, sc,
-	    context, physical, size);
+	if (fastrpc_reply_log < 16) {
+		printf("slpi: fastrpc: > %s client %u tid %u handle %u sc %#x ctx %#x addr %#llx size %u\n", what, client_id, tid, handle, sc,
+		    context, physical, size);
+	}
 	bool fast_poll = fastrpc_early && fastrpc_registered_us == 0;
 	unsigned polls = fast_poll ? wait_ms * 5u : wait_ms;
 
@@ -6130,7 +6140,9 @@ fastrpc_call_as(uint32_t client_id, uint32_t tid, uint32_t handle, uint32_t sc, 
 		return false;
 	}
 	fastrpc_call_retval = fastrpc_responses[slot].retval;
-	printf("slpi: fastrpc: %s: ctx %#llx retval %d\n", what, fastrpc_responses[slot].ctx, fastrpc_responses[slot].retval);
+	if (fastrpc_reply_log < 16) {
+		printf("slpi: fastrpc: %s: ctx %#llx retval %d\n", what, fastrpc_responses[slot].ctx, fastrpc_responses[slot].retval);
+	}
 	fastrpc_responses[slot].claimed = false;
 	return true;
 }
@@ -7627,7 +7639,6 @@ fastrpc_serve(uint32_t handle, uint32_t sc, const uint8_t *blob, uint32_t length
 }
 
 /* The reverse tunnel kept open: each nested call the DSP makes is served from fw/sensors. */
-static uint32_t fastrpc_reply_log;       /* the first calls' reply shapes, for the protocol work */
 
 /* What the DSP last said before it died (item 424): the string names the failing process. */
 static void
@@ -7740,13 +7751,15 @@ fastrpc_listener_thread(void *parameter, __unused wait_result_t result)
 			fastrpc_smem_get(offset + (uint32_t)(rpra[2].pv - physical), (uint8_t *)numbers, sizeof(numbers));
 			fastrpc_smem_get(offset + (uint32_t)(rpra[3].pv - physical), nested, sizeof(nested));
 		}
-		printf("slpi: fastrpc: [client %u pd %u] the DSP asks for handle %u sc %#x with %u bytes of inputs (ctx %#x)\n", client,
-		    pd, numbers[1], numbers[2], numbers[3], numbers[0]);
-		for (uint32_t i = 0; i < numbers[3] && i < sizeof(nested); i++) {
-			printf("%s%02x", i % 16 == 0 ? "\nslpi: fastrpc:   " : " ", nested[i]);
-		}
-		if (numbers[3] != 0) {
-			printf("\n");
+		if (fastrpc_reply_log < 16) {
+			printf("slpi: fastrpc: [client %u pd %u] the DSP asks for handle %u sc %#x with %u bytes of inputs (ctx %#x)\n", client,
+			    pd, numbers[1], numbers[2], numbers[3], numbers[0]);
+			for (uint32_t i = 0; i < numbers[3] && i < sizeof(nested); i++) {
+				printf("%s%02x", i % 16 == 0 ? "\nslpi: fastrpc:   " : " ", nested[i]);
+			}
+			if (numbers[3] != 0) {
+				printf("\n");
+			}
 		}
 		{
 			struct fastrpc_io out[4];
@@ -7787,7 +7800,7 @@ fastrpc_listener_thread(void *parameter, __unused wait_result_t result)
 				printf("\n");
 				fastrpc_reply_log++;
 			}
-			if (served != 0) {
+			if (served != 0 && fastrpc_reply_log < 16) {
 				printf("slpi: fastrpc: the call is answered with %#x\n", (uint32_t)served);
 			}
 			for (uint32_t i = 0; i < out_count; i++) {
