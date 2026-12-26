@@ -196,8 +196,88 @@ new_fp_initType(id self, SEL _cmd, NSInteger type, id logKey, NSError **error)
 	if (error != NULL) {
 		*error = nil;
 	}
-	say("hakios: mescal: AMSMescalFairPlay initWithMescalType failed (SAPInit); a bare signer stands in for sapd\n");
+	say("hakios: mescal[%s]: AMSMescalFairPlay initWithMescalType:logKey:error: failed (SAPInit); a bare signer stands in for sapd\n",
+	    getprogname());
 	return class_createInstance(objc_getClass("AMSMescalFairPlay"), 0);
+}
+
+static id (*old_fp_initType2)(id, SEL, NSInteger, NSError **);
+
+static id
+new_fp_initType2(id self, SEL _cmd, NSInteger type, NSError **error)
+{
+	NSError *e = nil;
+	id result = old_fp_initType2(self, _cmd, type, &e);
+
+	if (result != nil) {
+		if (error != NULL) {
+			*error = e;
+		}
+		return result;
+	}
+	if (error != NULL) {
+		*error = nil;
+	}
+	say("hakios: mescal[%s]: AMSMescalFairPlay initWithMescalType:error: failed (SAPInit); a bare signer stands in for sapd\n",
+	    getprogname());
+	return class_createInstance(objc_getClass("AMSMescalFairPlay"), 0);
+}
+
+static id (*old_sig_sync_bag)(id, SEL, id, NSInteger, id, NSError **);
+static id
+new_sig_sync_bag(id self, SEL _cmd, id data, NSInteger type, id bag, NSError **error)
+{
+	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
+
+	if (signature.length > 0) {
+		if (error != NULL) {
+			*error = nil;
+		}
+		say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bag:error:] %lu bytes -> sapd %lu bytes\n",
+		    getprogname(), (unsigned long)[data length], (unsigned long)signature.length);
+		return signature;
+	}
+	say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bag:error:] %lu bytes -> sapd gave nothing, falling back\n",
+	    getprogname(), (unsigned long)[data length]);
+	return old_sig_sync_bag(self, _cmd, data, type, bag, error);
+}
+
+static id (*old_sig_sync_contract)(id, SEL, id, NSInteger, id, NSError **);
+static id
+new_sig_sync_contract(id self, SEL _cmd, id data, NSInteger type, id contract, NSError **error)
+{
+	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
+
+	if (signature.length > 0) {
+		if (error != NULL) {
+			*error = nil;
+		}
+		say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bagContract:error:] %lu bytes -> sapd %lu bytes\n",
+		    getprogname(), (unsigned long)[data length], (unsigned long)signature.length);
+		return signature;
+	}
+	say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bagContract:error:] %lu bytes -> sapd gave nothing, falling back\n",
+	    getprogname(), (unsigned long)[data length]);
+	return old_sig_sync_contract(self, _cmd, data, type, contract, error);
+}
+
+static id (*old_sig_sync_contract_lk)(id, SEL, id, NSInteger, id, id, NSError **);
+static id
+new_sig_sync_contract_lk(id self, SEL _cmd, id data, NSInteger type, id contract, id logKey, NSError **error)
+{
+	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
+
+	if (signature.length > 0) {
+		if (error != NULL) {
+			*error = nil;
+		}
+		say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bagContract:logKey:error:] %lu bytes -> sapd %lu bytes\n",
+		    getprogname(), (unsigned long)[data length], (unsigned long)signature.length);
+		return signature;
+	}
+	say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bagContract:logKey:error:] %lu bytes -> sapd gave nothing, falling back\n",
+	    getprogname(), (unsigned long)[data length]);
+	return old_sig_sync_contract_lk(self, _cmd, data, type, contract, logKey, error);
 }
 
 static char (*old_fp_isComplete)(id, SEL);
@@ -372,6 +452,30 @@ hook_mescal_classes(void)
 			say("hakios: mescal[%s]: +[AMSMescal signaturePromiseFromData:type:bag:] not found\n",
 			    name != NULL ? name : "(null)");
 		}
+		if (mescal != Nil) {
+			Method sb = class_getClassMethod(mescal, sel_registerName("signatureFromData:type:bag:error:"));
+			Method sc = class_getClassMethod(mescal, sel_registerName("signatureFromData:type:bagContract:error:"));
+			Method scl = class_getClassMethod(mescal, sel_registerName("signatureFromData:type:bagContract:logKey:error:"));
+
+			if (sb != NULL) {
+				old_sig_sync_bag = (id (*)(id, SEL, id, NSInteger, id, NSError **))method_getImplementation(sb);
+				method_setImplementation(sb, (IMP)new_sig_sync_bag);
+				say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bag:error:] now delegates to sapd\n",
+				    name != NULL ? name : "(null)");
+			}
+			if (sc != NULL) {
+				old_sig_sync_contract = (id (*)(id, SEL, id, NSInteger, id, NSError **))method_getImplementation(sc);
+				method_setImplementation(sc, (IMP)new_sig_sync_contract);
+				say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bagContract:error:] now delegates to sapd\n",
+				    name != NULL ? name : "(null)");
+			}
+			if (scl != NULL) {
+				old_sig_sync_contract_lk = (id (*)(id, SEL, id, NSInteger, id, id, NSError **))method_getImplementation(scl);
+				method_setImplementation(scl, (IMP)new_sig_sync_contract_lk);
+				say("hakios: mescal[%s]: +[AMSMescal signatureFromData:type:bagContract:logKey:error:] now delegates to sapd\n",
+				    name != NULL ? name : "(null)");
+			}
+		}
 	}
 	/* the primitive that actually runs the FairPlay crypto -- replacing it is what makes amp-api authorise */
 	{
@@ -390,12 +494,19 @@ hook_mescal_classes(void)
 		/* let the signer be created and look ready despite the FairPlay SAP init failing */
 		if (fp != Nil) {
 			Method im = class_getInstanceMethod(fp, sel_registerName("initWithMescalType:logKey:error:"));
+			Method im2 = class_getInstanceMethod(fp, sel_registerName("initWithMescalType:error:"));
 			Method cm2 = class_getInstanceMethod(fp, sel_registerName("isComplete"));
 
 			if (im != NULL) {
 				old_fp_initType = (id (*)(id, SEL, NSInteger, id, NSError **))method_getImplementation(im);
 				method_setImplementation(im, (IMP)new_fp_initType);
 				say("hakios: mescal[%s]: -[AMSMescalFairPlay initWithMescalType:logKey:error:] survives SAPInit failure\n",
+				    name != NULL ? name : "(null)");
+			}
+			if (im2 != NULL) {
+				old_fp_initType2 = (id (*)(id, SEL, NSInteger, NSError **))method_getImplementation(im2);
+				method_setImplementation(im2, (IMP)new_fp_initType2);
+				say("hakios: mescal[%s]: -[AMSMescalFairPlay initWithMescalType:error:] survives SAPInit failure\n",
 				    name != NULL ? name : "(null)");
 			}
 			if (cm2 != NULL) {
