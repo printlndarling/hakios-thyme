@@ -29,7 +29,7 @@
 
 extern char **environ;
 
-#define RW_FPDEC_BIN       "/redwood/bin/redwood_fpdec"
+#define RW_FPDEC_BIN       "/private/var/hakios/bin/redwood_fpdec"
 #define RW_FPDEC_LDID      "/var/jb/Applications/TrollStore.app/ldid"
 #define RW_FPDEC_CRED_DIR  "/private/var/hakios/fairplay"
 

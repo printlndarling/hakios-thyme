@@ -443,7 +443,7 @@ rw_ani_backoff_on_success(rw_ani_backoff_t *b)
 /* BEGIN RW_V58_FPDEC_WATCH_LOGIC */
 #define RW_FPDEC_CRED_DIR_DEFAULT    "/private/var/hakios/fairplay"
 #define RW_FPDEC_APPS_ROOT_DEFAULT   "/private/var/containers/Bundle/Application"
-#define RW_FPDEC_BIN_DEFAULT         "/redwood/bin/redwood_fpdec"
+#define RW_FPDEC_BIN_DEFAULT         "/private/var/hakios/bin/redwood_fpdec"
 #define RW_FPDEC_LDID_DEFAULT        "/var/jb/Applications/TrollStore.app/ldid"
 #define RW_FPDEC_LOG_PATH_DEFAULT    "/var/log/redwood_fpdec.log"
 #define RW_FPDEC_DEBOUNCE_MS         1500u

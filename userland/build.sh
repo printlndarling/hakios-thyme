@@ -709,7 +709,6 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.weatherjwt.dylib ] && cp obj/libhakios.weatherjwt.dylib root/lib/
 	if [ -n "${STOREFRONT:-}" ]; then
 		cp obj/libhakios.mescal.dylib obj/libhakios.fairplay.dylib obj/libhakios.mad.dylib obj/libhakios.installd.dylib root/lib/
-		cp obj/redwood_fpdec root/bin/
 		[ -f obj/libhakios.anisette.dylib ] && cp obj/libhakios.anisette.dylib root/lib/
 		if [ -z "${STORE_FROM_VAR:-}" ]; then
 			cp obj/libhakios.store.dylib root/lib/

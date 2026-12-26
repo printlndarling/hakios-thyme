@@ -38,6 +38,7 @@
 
 static bool g_is_akd;
 static bool g_is_accountsd;
+static bool g_is_preferences;
 static __thread int g_in_fetch;
 static __thread int g_in_aias;
 static __thread int g_in_aps_probe;
@@ -379,13 +380,12 @@ standard_md_headers(NSDictionary *hdrs)
 	if (hdrs == nil) {
 		return nil;
 	}
-	NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:5];
+	NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:4];
 	NSArray<NSString *> *keys = @[
 		@"X-Apple-I-MD",
 		@"X-Apple-I-MD-M",
 		@"X-Apple-I-MD-RINFO",
 		@"X-Apple-I-MD-LU",
-		@"X-Apple-I-SRL-NO",
 	];
 	for (NSString *k in keys) {
 		id v = hdrs[k];
@@ -950,6 +950,34 @@ rewrite_outbound_request(NSURLRequest *req)
 		return req;
 	}
 
+	if ((g_is_accountsd || g_is_preferences) &&
+	    [host.lowercaseString isEqualToString:@"setup.icloud.com"] &&
+	    ([path isEqualToString:@"/setup/iosbuddy/loginDelegates"] ||
+	     [path isEqualToString:@"/setup/signin/v2/login"])) {
+		NSDictionary *raw = fetch_anisette_dict();
+		NSDictionary *md = standard_md_headers(raw);
+		NSString *ci = gsa_client_info_from_raw(raw);
+		NSString *did = gsa_device_id_from_raw(raw);
+		if (raw != nil && md != nil && ci != nil && did != nil) {
+			NSMutableURLRequest *mreq = [req mutableCopy];
+			[mreq setValue:ci forHTTPHeaderField:@"X-MMe-Client-Info"];
+			[mreq setValue:did forHTTPHeaderField:@"X-Mme-Device-Id"];
+			[mreq setValue:did forHTTPHeaderField:@"Device-UDID"];
+			[mreq setValue:did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
+			if (md[@"X-Apple-I-MD-LU"] != nil) {
+				[mreq setValue:md[@"X-Apple-I-MD-LU"] forHTTPHeaderField:@"X-Apple-I-MD-LU"];
+			}
+			[mreq setValue:md[@"X-Apple-I-MD"] forHTTPHeaderField:@"X-Apple-MD"];
+			[mreq setValue:md[@"X-Apple-I-MD-M"] forHTTPHeaderField:@"X-Apple-MD-M"];
+			[mreq setValue:md[@"X-Apple-I-MD"] forHTTPHeaderField:@"X-Apple-I-MD"];
+			[mreq setValue:md[@"X-Apple-I-MD-M"] forHTTPHeaderField:@"X-Apple-I-MD-M"];
+			[mreq setValue:md[@"X-Apple-I-MD-RINFO"] forHTTPHeaderField:@"X-Apple-I-MD-RINFO"];
+			say("hakios: anisette[%s]: aligned setup.icloud.com%s\n", getprogname(), path.UTF8String);
+			return mreq;
+		}
+		return req;
+	}
+
 	if (!g_is_akd || !is_gsa_host(host)) {
 		return req;
 	}
@@ -1149,7 +1177,7 @@ try_install_hooks(void)
 		    false, (IMP)hook_aias_req, (IMP *)&g_orig_aias_req, "AIASSession requestWithURL:");
 	}
 
-	if (g_is_akd || g_is_accountsd) {
+	if (g_is_akd || g_is_accountsd || g_is_preferences) {
 		Class sess = objc_getClass("NSURLSession");
 		swizzle_once(&g_hook_nsurl_cb, sess, "dataTaskWithRequest:completionHandler:",
 		    false, (IMP)hook_dt_cb, (IMP *)&g_orig_dt_cb, "NSURLSession dataTaskWithRequest:cb:");
@@ -1190,6 +1218,7 @@ hakios_anisette_init(void)
 	}
 	g_is_akd = (strcmp(prog, "akd") == 0);
 	g_is_accountsd = (strcmp(prog, "accountsd") == 0);
+	g_is_preferences = (strcmp(prog, "Preferences") == 0);
 	try_install_hooks();
 	_dyld_register_func_for_add_image(on_image_added);
 }
