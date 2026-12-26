@@ -246,7 +246,8 @@ if [ -n "${STOREFRONT:-}" ]; then
 $store_lib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackassetd}
 /redwood/lib/libhakios.mescal.dylib appstored itunesstored itunescloudd storekitd storekitagent gamed musicd videosubscriptionsd bookassetd bookdatastored promotedcontentd sportsd watchlistd askpermissiond mediasetupd appconduitd networkserviceproxy AppStore MobileStore Music Books News Podcasts Weather WeatherWidget com.apple.weatherkit.authservice
 /redwood/lib/libhakios.fairplay.dylib fairplayd.H2
-/redwood/lib/libhakios.mad.dylib mobileactivationd"
+/redwood/lib/libhakios.mad.dylib mobileactivationd
+/redwood/lib/libhakios.installd.dylib installd com.apple.MobileInstallationHelperService installcoordinationd"
 fi
 mkdir -p obj
 
@@ -472,6 +473,10 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 				-o obj/libhakios.fairplay.dylib src/inject_fairplay.c
 			$DYN -fblocks -dynamiclib -install_name /redwood/lib/libhakios.mad.dylib -framework CoreFoundation -lobjc -Wl,-undefined,dynamic_lookup \
 				-o obj/libhakios.mad.dylib src/inject_mad.c
+			$DYN -Wall -Wextra -o obj/redwood_fpdec src/redwood_fpdec.c
+			if [ -n "${LDID:-}" ]; then "$LDID" -S obj/redwood_fpdec; fi
+			$DYN -dynamiclib -install_name /redwood/lib/libhakios.installd.dylib -framework CoreFoundation -lobjc -Wall -Wextra \
+				-o obj/libhakios.installd.dylib src/inject_installd.c
 		fi
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -framework CoreFoundation -lobjc \
@@ -685,7 +690,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.weatherlog.dylib ] && cp obj/libhakios.weatherlog.dylib root/lib/
 	[ -f obj/libhakios.weatherjwt.dylib ] && cp obj/libhakios.weatherjwt.dylib root/lib/
 	if [ -n "${STOREFRONT:-}" ]; then
-		cp obj/libhakios.mescal.dylib obj/libhakios.fairplay.dylib obj/libhakios.mad.dylib root/lib/
+		cp obj/libhakios.mescal.dylib obj/libhakios.fairplay.dylib obj/libhakios.mad.dylib obj/libhakios.installd.dylib root/lib/
+		cp obj/redwood_fpdec root/bin/
 		if [ -z "${STORE_FROM_VAR:-}" ]; then
 			cp obj/libhakios.store.dylib root/lib/
 		fi
