@@ -823,8 +823,30 @@ fetch_store_amd_headers(bool reprov)
 	return result;
 }
 
-static NSData *
-fetch_kbsync_data(NSString *dsid, NSString *hwHex)
+static void
+read_kbsync_mode(bool *enableKb, bool *useHw6, bool *skipSig)
+{
+	*enableKb = false;
+	*useHw6 = false;
+	*skipSig = false;
+	int fd = open("/private/var/tmp/hakios_kbsync_mode", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return;
+	}
+	char buf[32];
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) {
+		return;
+	}
+	buf[n] = '\0';
+	*useHw6 = (strstr(buf, "hw6") != NULL);
+	*enableKb = (strstr(buf, "on") != NULL || *useHw6);
+	*skipSig = (strstr(buf, "nosig") != NULL);
+}
+
+static NSString *
+fetch_kbsync_b64(NSString *dsid, NSString *hwHex)
 {
 	if (g_in_fetch || dsid.length == 0 || dsid.length > 20) {
 		return nil;
@@ -858,7 +880,7 @@ fetch_kbsync_data(NSString *dsid, NSString *hwHex)
 	                                               timeoutInterval:14.0];
 	req.HTTPMethod = @"GET";
 
-	__block NSData *result = nil;
+	__block NSString *result = nil;
 	__block long status = 0;
 	__block NSError *reqErr = nil;
 	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
@@ -874,7 +896,7 @@ fetch_kbsync_data(NSString *dsid, NSString *hwHex)
 			    if ([obj isKindOfClass:[NSDictionary class]]) {
 				    id b64 = ((NSDictionary *)obj)[@"kbsync"];
 				    if ([b64 isKindOfClass:[NSString class]] && [(NSString *)b64 length] > 0) {
-					    result = [[NSData alloc] initWithBase64EncodedString:(NSString *)b64 options:0];
+					    result = [(NSString *)b64 copy];
 				    }
 			    }
 		    }
@@ -1063,19 +1085,87 @@ hook_ams_sync(id self, SEL _cmd)
 	return g_orig_ams_sync != NULL ? g_orig_ams_sync(self, _cmd) : nil;
 }
 
+/* --- appstored: bypass AMSKeybag AMSErrorDomain 505 (no FairPlay hardware info) --- */
+
+static BOOL
+bypass_kb_err505(SEL _cmd, NSData *data, NSError *localErr, NSError **err)
+{
+	if (localErr != nil && [localErr.domain isEqualToString:@"AMSErrorDomain"] && localErr.code == 505) {
+		if (err != NULL) {
+			*err = nil;
+		}
+		say("hakios: anisette[%s]: AMSKeybag %s bypassed AMSError 505 (len=%lu) -> YES\n",
+		    getprogname(), sel_getName(_cmd), (unsigned long)data.length);
+		return YES;
+	}
+	if (err != NULL) {
+		*err = localErr;
+	}
+	return NO;
+}
+
+static BOOL (*g_orig_kb_import_with_data)(id, SEL, NSData *, NSError **);
+static BOOL
+hook_kb_import_with_data(id self, SEL _cmd, NSData *data, NSError **err)
+{
+	NSError *localErr = nil;
+	BOOL ok = g_orig_kb_import_with_data != NULL ? g_orig_kb_import_with_data(self, _cmd, data, &localErr) : NO;
+	if (!ok) {
+		return bypass_kb_err505(_cmd, data, localErr, err);
+	}
+	if (err != NULL) {
+		*err = localErr;
+	}
+	return ok;
+}
+
+static BOOL (*g_orig_kb_import_data_out)(id, SEL, NSData *, NSError **);
+static BOOL
+hook_kb_import_data_out(id self, SEL _cmd, NSData *data, NSError **err)
+{
+	NSError *localErr = nil;
+	BOOL ok = g_orig_kb_import_data_out != NULL ? g_orig_kb_import_data_out(self, _cmd, data, &localErr) : NO;
+	if (!ok) {
+		return bypass_kb_err505(_cmd, data, localErr, err);
+	}
+	if (err != NULL) {
+		*err = localErr;
+	}
+	return ok;
+}
+
+static BOOL (*g_orig_kb_import_div)(id, SEL, NSData *, NSError **);
+static BOOL
+hook_kb_import_div(id self, SEL _cmd, NSData *data, NSError **err)
+{
+	NSError *localErr = nil;
+	BOOL ok = g_orig_kb_import_div != NULL ? g_orig_kb_import_div(self, _cmd, data, &localErr) : NO;
+	if (!ok) {
+		return bypass_kb_err505(_cmd, data, localErr, err);
+	}
+	if (err != NULL) {
+		*err = localErr;
+	}
+	return ok;
+}
+
 /* --- appstored: log sanitized non-200 buyProduct response bodies --- */
 
-static void (*g_orig_ams_did_data)(id, SEL, id, id, NSData *);
-static void
-hook_ams_did_data(id self, SEL _cmd, id session, id dataTask, NSData *data)
+static id (*g_orig_ams_decode_result)(id, SEL, id, NSError **);
+static id
+hook_ams_decode_result(id self, SEL _cmd, id result, NSError **err)
 {
-	if (g_is_appstored && dataTask != nil && [dataTask respondsToSelector:@selector(response)]) {
-		id resp = ((id (*)(id, SEL))objc_msgSend)(dataTask, @selector(response));
+	if (g_is_appstored && result != nil &&
+	    [result respondsToSelector:sel_registerName("response")] &&
+	    [result respondsToSelector:sel_registerName("data")]) {
+		id resp = ((id (*)(id, SEL))objc_msgSend)(result, sel_registerName("response"));
 		if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
 			NSHTTPURLResponse *hresp = (NSHTTPURLResponse *)resp;
 			long st = hresp.statusCode;
 			NSString *path = hresp.URL.path ?: @"";
 			if (st != 200 && [path hasSuffix:@"/buyProduct"]) {
+				id dataObj = ((id (*)(id, SEL))objc_msgSend)(result, sel_registerName("data"));
+				NSData *data = [dataObj isKindOfClass:[NSData class]] ? (NSData *)dataObj : nil;
 				NSDictionary *hdrs = hresp.allHeaderFields;
 				id ctObj = dict_get_key_ci(hdrs, @"Content-Type");
 				const char *ct = [ctObj isKindOfClass:[NSString class]] ? [(NSString *)ctObj UTF8String] : "";
@@ -1106,9 +1196,7 @@ hook_ams_did_data(id self, SEL _cmd, id session, id dataTask, NSData *data)
 			}
 		}
 	}
-	if (g_orig_ams_did_data != NULL) {
-		g_orig_ams_did_data(self, _cmd, session, dataTask, data);
-	}
+	return g_orig_ams_decode_result != NULL ? g_orig_ams_decode_result(self, _cmd, result, err) : nil;
 }
 
 static void
@@ -1674,6 +1762,8 @@ rewrite_outbound_request(NSURLRequest *req)
 		    [dict_get_key_ci(hdrs, @"X-Apple-I-MD-M") isKindOfClass:[NSString class]] &&
 		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-I-MD-M") length] > 0) ? 1 : 0;
 		NSString *dsidStr = [xdObj isKindOfClass:[NSString class]] ? (NSString *)xdObj : nil;
+		bool enableKb = false, useHw6 = false, skipSig = false;
+		read_kbsync_mode(&enableKb, &useHw6, &skipSig);
 		int inj_xtoken = 0;
 		int had_kbsync = 0;
 		int inj_kbsync = 0;
@@ -1717,10 +1807,10 @@ rewrite_outbound_request(NSURLRequest *req)
 						}
 					}
 				}
-				if (!had_kbsync && dsidStr.length > 0) {
-					NSData *kbData = fetch_kbsync_data(dsidStr, guid);
-					if (kbData.length > 0) {
-						root[@"kbsync"] = kbData;
+				if (enableKb && !had_kbsync && dsidStr.length > 0) {
+					NSString *kbB64 = fetch_kbsync_b64(dsidStr, useHw6 ? nil : guid);
+					if (kbB64.length > 0) {
+						root[@"kbsync"] = kbB64;
 						NSData *newBody = [NSPropertyListSerialization dataWithPropertyList:root
 						                                                             format:NSPropertyListXMLFormat_v1_0
 						                                                            options:0
@@ -1740,7 +1830,7 @@ rewrite_outbound_request(NSURLRequest *req)
 		}
 		NSData *finalBody = (mreq != nil && mreq.HTTPBody != nil) ? mreq.HTTPBody : body;
 		int inj_sig = 0;
-		if (finalBody.length > 0) {
+		if (!skipSig && finalBody.length > 0) {
 			NSString *sigB64 = fetch_sapd_signature_b64(finalBody);
 			if (sigB64.length > 0) {
 				if (mreq == nil) {
@@ -1981,7 +2071,10 @@ static int g_hook_ctrl_legacy;
 static int g_hook_ams_hdrs;
 static int g_hook_ams_prov;
 static int g_hook_ams_sync;
-static int g_hook_ams_did_data;
+static int g_hook_ams_decode;
+static int g_hook_kb_import1;
+static int g_hook_kb_import2;
+static int g_hook_kb_import3;
 static int g_hook_amsprom_finish;
 static int g_hook_amsmprom_finish;
 static int g_hook_amsmprom_cfinish_log;
@@ -2101,10 +2194,20 @@ try_install_hooks(void)
 	swizzle_once(&g_hook_ams_sync, amsSync, "performSync",
 	    false, (IMP)hook_ams_sync, (IMP *)&g_orig_ams_sync, "AMSAnisetteSyncTask performSync");
 	if (g_is_appstored) {
-		Class amsSess = objc_getClass("AMSURLSession");
-		swizzle_once(&g_hook_ams_did_data, amsSess, "URLSession:dataTask:didReceiveData:",
-		    false, (IMP)hook_ams_did_data, (IMP *)&g_orig_ams_did_data,
-		    "AMSURLSession didReceiveData:");
+		Class amsDec = objc_getClass("AMSURLResponseDecoder");
+		swizzle_once(&g_hook_ams_decode, amsDec, "resultFromResult:error:",
+		    false, (IMP)hook_ams_decode_result, (IMP *)&g_orig_ams_decode_result,
+		    "AMSURLResponseDecoder resultFromResult:error:");
+		Class amsKb = objc_getClass("AMSKeybag");
+		swizzle_once(&g_hook_kb_import1, amsKb, "importKeybagWithData:error:",
+		    false, (IMP)hook_kb_import_with_data, (IMP *)&g_orig_kb_import_with_data,
+		    "AMSKeybag importKeybagWithData:error:");
+		swizzle_once(&g_hook_kb_import2, amsKb, "importKeybagData:outError:",
+		    false, (IMP)hook_kb_import_data_out, (IMP *)&g_orig_kb_import_data_out,
+		    "AMSKeybag importKeybagData:outError:");
+		swizzle_once(&g_hook_kb_import3, amsKb, "importDiversityBagWithData:error:",
+		    false, (IMP)hook_kb_import_div, (IMP *)&g_orig_kb_import_div,
+		    "AMSKeybag importDiversityBagWithData:error:");
 	}
 	if (g_is_store_auth) {
 		Class amsProm = objc_getClass("AMSPromise");
