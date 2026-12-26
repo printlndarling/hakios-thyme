@@ -553,8 +553,10 @@ pat_image_added(const struct mach_header *header, __unused intptr_t slide)
 	const struct load_command *command;
 	const char *name = NULL, *base;
 
-	if ((pat_hooked && __atomic_load_n(&g_mescal_hooked, __ATOMIC_ACQUIRE) != 0) ||
-	    header == NULL || header->magic != MH_MAGIC_64) {
+	if (__atomic_load_n(&g_mescal_hooked, __ATOMIC_ACQUIRE) == 0) {
+		hook_mescal_classes();
+	}
+	if (pat_hooked || header == NULL || header->magic != MH_MAGIC_64) {
 		return;
 	}
 	command = (const struct load_command *)((const struct mach_header_64 *)(const void *)header + 1);
@@ -566,12 +568,7 @@ pat_image_added(const struct mach_header *header, __unused intptr_t slide)
 		command = (const struct load_command *)(const void *)((const char *)command + command->cmdsize);
 	}
 	base = name != NULL ? strrchr(name, '/') : NULL;
-	if (base == NULL) {
-		return;
-	}
-	if (strcmp(base + 1, "AppleMediaServices") == 0) {
-		hook_mescal_classes();
-	} else if (strcmp(base + 1, "NetworkServiceProxy") == 0) {
+	if (base != NULL && strcmp(base + 1, "NetworkServiceProxy") == 0) {
 		hook_pat_fetcher();
 	}
 }
