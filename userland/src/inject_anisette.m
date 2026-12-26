@@ -2,12 +2,14 @@
  * libhakios.anisette.dylib: routes AuthKit (akd / AKAnisetteProvisioningService /
  * AKNativeAnisetteService / AKAnisetteProvisioningController) and AppleMediaServices
  * (AMSAnisette) Anisette requests to the local loopback daemon redwood_anisetted
- * (http://127.0.0.1:6969/), aligns GSA headers + Request.cpd (AIASSession & NSURLSession),
- * guards AKAppleIDPushHelperService _publicAPSToken against 30s APNs timeout, and rewrites
- * accountsd POST auth.itunes.apple.com/auth/v1/native -> /auth/v1/native/fast.
+ * (http://127.0.0.1:6969/), aligns GSA headers + Request.cpd (AIASSession, NSURLSession,
+ * ak_addClientInfoHeader, ak_addDeviceUDIDHeader), breaks infinite erase/reprovision loops,
+ * guards AKAppleIDPushHelperService _publicAPSToken against 30s APNs timeout, logs sanitized
+ * GSA Response.Status.ec inside akd, and rewrites accountsd POST
+ * auth.itunes.apple.com/auth/v1/native -> /auth/v1/native/fast.
  *
  * Links only Foundation, libobjc, and libSystem (zero PrivateFramework hard links).
- * Never logs passwords, emails, OTPs, MIDs, or device identifiers.
+ * Never logs passwords, emails, OTPs, MIDs, tokens, or device identifiers.
  */
 #import <Foundation/Foundation.h>
 #include <dispatch/dispatch.h>
@@ -15,6 +17,7 @@
 #include <mach-o/dyld.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,9 +25,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+#define HAKIOS_ANISETTE_BASE_URL      "http://127.0.0.1:6969"
 #define HAKIOS_ANISETTE_URL           "http://127.0.0.1:6969/"
+#define HAKIOS_ANISETTE_REPROV_URL    "http://127.0.0.1:6969/reprovision"
 #define HAKIOS_ANISETTE_DEFAULT_RINFO 17106176ULL
 #define HAKIOS_ANISETTE_LOG_PATH      "/private/var/tmp/hakios_anisette.log"
 
@@ -33,6 +39,22 @@ static bool g_is_accountsd;
 static __thread int g_in_fetch;
 static __thread int g_in_aias;
 static __thread int g_in_aps_probe;
+static __thread int g_in_plist;
+
+static pthread_mutex_t g_reprov_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_reprov_last_ms;
+static int64_t g_reprov_window_start_ms;
+static int g_reprov_window_count;
+static uint32_t g_cpd_key_log_cnt;
+static uint32_t g_status_log_cnt;
+
+static int64_t
+monotonic_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
+}
 
 static void
 say(const char *fmt, ...)
@@ -159,14 +181,14 @@ anisette_session(void)
 }
 
 static NSDictionary *
-fetch_anisette_dict(void)
+fetch_anisette_url(const char *urlStr, const char *label)
 {
 	if (g_in_fetch) {
 		return nil;
 	}
 	g_in_fetch = 1;
 
-	NSURL *url = [NSURL URLWithString:@HAKIOS_ANISETTE_URL];
+	NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:urlStr]];
 	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
 	                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
 	                                               timeoutInterval:20.0];
@@ -203,14 +225,63 @@ fetch_anisette_dict(void)
 
 	if (waited != 0) {
 		[task cancel];
-		say("hakios: anisette[%s]: loopback timeout\n", getprogname());
+		say("hakios: anisette[%s]: %s timeout\n", getprogname(), label);
 		return nil;
 	}
 	if (result == nil) {
-		say("hakios: anisette[%s]: loopback failed status=%ld err=%ld\n",
-		    getprogname(), status, reqErr ? (long)reqErr.code : 0L);
+		say("hakios: anisette[%s]: %s failed status=%ld err=%ld\n",
+		    getprogname(), label, status, reqErr ? (long)reqErr.code : 0L);
 	}
 	return result;
+}
+
+static NSDictionary *
+fetch_anisette_dict(void)
+{
+	return fetch_anisette_url(HAKIOS_ANISETTE_URL, "loopback");
+}
+
+static bool
+trigger_anisette_reprovision(const char *reason)
+{
+	int64_t now = monotonic_ms();
+	bool allowed = false;
+	bool capped = false;
+	bool cooled = false;
+
+	pthread_mutex_lock(&g_reprov_mu);
+	if (g_reprov_window_start_ms == 0 || (now - g_reprov_window_start_ms) >= 30000LL) {
+		g_reprov_window_start_ms = now;
+		g_reprov_window_count = 0;
+	}
+	if (g_reprov_window_count >= 2) {
+		capped = true;
+	} else if (g_reprov_last_ms != 0 && (now - g_reprov_last_ms) < 15000LL) {
+		cooled = true;
+	} else {
+		g_reprov_last_ms = now;
+		g_reprov_window_count++;
+		allowed = true;
+	}
+	pthread_mutex_unlock(&g_reprov_mu);
+
+	if (capped) {
+		say("hakios: anisette[%s]: reprovision capped (%s), returning NO to break loop\n",
+		    getprogname(), reason);
+		return false;
+	}
+	if (cooled) {
+		say("hakios: anisette[%s]: reprovision cooldown (%s), reusing current ADI\n",
+		    getprogname(), reason);
+		return fetch_anisette_dict() != nil;
+	}
+	if (!allowed) {
+		return false;
+	}
+	NSDictionary *res = fetch_anisette_url(HAKIOS_ANISETTE_REPROV_URL, "reprovision");
+	say("hakios: anisette[%s]: /reprovision (%s) -> ok=%d\n",
+	    getprogname(), reason, res != nil ? 1 : 0);
+	return res != nil;
 }
 
 static NSDictionary *
@@ -247,6 +318,18 @@ standard_md_headers(NSDictionary *hdrs)
 static void
 align_cpd_dict(NSMutableDictionary *mCpd, NSDictionary *raw, NSDictionary *md)
 {
+	if (__atomic_fetch_add(&g_cpd_key_log_cnt, 1, __ATOMIC_RELAXED) < 4) {
+		NSArray *origKeys = [[mCpd allKeys] sortedArrayUsingSelector:@selector(compare:)];
+		NSMutableArray *names = [NSMutableArray arrayWithCapacity:origKeys.count];
+		for (id k in origKeys) {
+			if ([k isKindOfClass:[NSString class]]) {
+				[names addObject:k];
+			}
+		}
+		say("hakios: anisette[akd]: cpd keys=[%s]\n",
+		    [[names componentsJoinedByString:@","] UTF8String]);
+	}
+
 	id gsaCi = raw[@"X-Redwood-GSA-Client-Info"];
 	id gsaDevId = raw[@"X-Redwood-GSA-Device-Id"];
 	if ([gsaDevId isKindOfClass:[NSString class]] && [(NSString *)gsaDevId length] > 0) {
@@ -335,14 +418,15 @@ fulfill_ak_data_async(ak_data_completion_t completion, const char *label)
 }
 
 static void
-fulfill_ak_bool_async(ak_bool_completion_t completion, const char *label, bool require_daemon)
+fulfill_ak_bool_async(ak_bool_completion_t completion, const char *label, bool is_erase)
 {
 	if (completion == nil) {
 		return;
 	}
 	ak_bool_completion_t cb = [completion copy];
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		if (!require_daemon || fetch_anisette_dict() != nil) {
+		bool ok = is_erase ? trigger_anisette_reprovision(label) : (fetch_anisette_dict() != nil);
+		if (ok) {
 			say("hakios: anisette[%s]: %s OK\n", getprogname(), label);
 			cb(YES, nil);
 		} else {
@@ -385,7 +469,7 @@ static void
 hook_svc_prov_ctx(id self, SEL _cmd, id ctx, ak_bool_completion_t completion)
 {
 	if (completion != nil) {
-		fulfill_ak_bool_async(completion, "svc_prov_ctx", true);
+		fulfill_ak_bool_async(completion, "svc_prov_ctx", false);
 		return;
 	}
 	if (g_orig_svc_prov_ctx != NULL) {
@@ -398,7 +482,7 @@ static void
 hook_svc_sync_ctx(id self, SEL _cmd, id ctx, id simData, ak_bool_completion_t completion)
 {
 	if (completion != nil) {
-		fulfill_ak_bool_async(completion, "svc_sync_ctx", true);
+		fulfill_ak_bool_async(completion, "svc_sync_ctx", false);
 		return;
 	}
 	if (g_orig_svc_sync_ctx != NULL) {
@@ -411,7 +495,7 @@ static void
 hook_svc_erase_ctx(id self, SEL _cmd, id ctx, ak_bool_completion_t completion)
 {
 	if (completion != nil) {
-		fulfill_ak_bool_async(completion, "svc_erase_ctx", false);
+		fulfill_ak_bool_async(completion, "svc_erase_ctx", true);
 		return;
 	}
 	if (g_orig_svc_erase_ctx != NULL) {
@@ -452,7 +536,7 @@ static void
 hook_nat_prov(id self, SEL _cmd, ak_bool_completion_t completion)
 {
 	if (completion != nil) {
-		fulfill_ak_bool_async(completion, "nat_prov", true);
+		fulfill_ak_bool_async(completion, "nat_prov", false);
 		return;
 	}
 	if (g_orig_nat_prov != NULL) {
@@ -465,7 +549,7 @@ static void
 hook_nat_sync(id self, SEL _cmd, id simData, ak_bool_completion_t completion)
 {
 	if (completion != nil) {
-		fulfill_ak_bool_async(completion, "nat_sync", true);
+		fulfill_ak_bool_async(completion, "nat_sync", false);
 		return;
 	}
 	if (g_orig_nat_sync != NULL) {
@@ -478,7 +562,7 @@ static void
 hook_nat_erase(id self, SEL _cmd, ak_bool_completion_t completion)
 {
 	if (completion != nil) {
-		fulfill_ak_bool_async(completion, "nat_erase", false);
+		fulfill_ak_bool_async(completion, "nat_erase", true);
 		return;
 	}
 	if (g_orig_nat_erase != NULL) {
@@ -576,6 +660,88 @@ hook_ams_headers(id self, SEL _cmd, id req, id account, NSInteger type, id bag)
 	return nil;
 }
 
+/* --- akd only: NSMutableURLRequest ak_addClientInfoHeader / ak_addDeviceUDIDHeader --- */
+
+static void (*g_orig_ak_add_ci)(id, SEL);
+static void
+hook_ak_add_ci(id self, SEL _cmd)
+{
+	if (g_orig_ak_add_ci != NULL) {
+		g_orig_ak_add_ci(self, _cmd);
+	}
+	if (g_is_akd && !g_in_fetch && [self isKindOfClass:[NSMutableURLRequest class]]) {
+		NSMutableURLRequest *mreq = (NSMutableURLRequest *)self;
+		if (is_gsa_host(mreq.URL.host)) {
+			NSDictionary *raw = fetch_anisette_dict();
+			id ci = raw[@"X-Redwood-GSA-Client-Info"];
+			if ([ci isKindOfClass:[NSString class]] && [(NSString *)ci length] > 0) {
+				[mreq setValue:(NSString *)ci forHTTPHeaderField:@"X-MMe-Client-Info"];
+			}
+		}
+	}
+}
+
+static void (*g_orig_ak_add_udid)(id, SEL);
+static void
+hook_ak_add_udid(id self, SEL _cmd)
+{
+	if (g_orig_ak_add_udid != NULL) {
+		g_orig_ak_add_udid(self, _cmd);
+	}
+	if (g_is_akd && !g_in_fetch && [self isKindOfClass:[NSMutableURLRequest class]]) {
+		NSMutableURLRequest *mreq = (NSMutableURLRequest *)self;
+		if (is_gsa_host(mreq.URL.host)) {
+			NSDictionary *raw = fetch_anisette_dict();
+			id did = raw[@"X-Redwood-GSA-Device-Id"];
+			if ([did isKindOfClass:[NSString class]] && [(NSString *)did length] > 0) {
+				[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Mme-Device-Id"];
+				[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
+			}
+		}
+	}
+}
+
+/* --- akd only: log sanitized GSA Response.Status.ec without personal data --- */
+
+static id (*g_orig_plist_with_data)(id, SEL, NSData *, NSPropertyListReadOptions, NSPropertyListFormat *, NSError **);
+static id
+hook_plist_with_data(id self, SEL _cmd, NSData *data, NSPropertyListReadOptions opt,
+    NSPropertyListFormat *fmt, NSError **err)
+{
+	id obj = g_orig_plist_with_data != NULL ? g_orig_plist_with_data(self, _cmd, data, opt, fmt, err) : nil;
+	if (!g_is_akd || g_in_plist || g_in_fetch || ![obj isKindOfClass:[NSDictionary class]]) {
+		return obj;
+	}
+	g_in_plist = 1;
+	NSDictionary *root = (NSDictionary *)obj;
+	id resp = root[@"Response"];
+	if ([resp isKindOfClass:[NSDictionary class]]) {
+		id st = ((NSDictionary *)resp)[@"Status"];
+		if ([st isKindOfClass:[NSDictionary class]]) {
+			id ec = ((NSDictionary *)st)[@"ec"];
+			if ([ec isKindOfClass:[NSNumber class]]) {
+				id hsc = ((NSDictionary *)st)[@"hsc"];
+				long ecVal = [(NSNumber *)ec longValue];
+				long hscVal = [hsc isKindOfClass:[NSNumber class]] ? [(NSNumber *)hsc longValue] : 0L;
+				id em = ((NSDictionary *)st)[@"em"];
+				const char *emStr = "";
+				if ([em isKindOfClass:[NSString class]]) {
+					NSString *ems = (NSString *)em;
+					if (ems.length > 0 && ems.length < 160 && ![ems containsString:@"@"]) {
+						emStr = ems.UTF8String;
+					}
+				}
+				if (__atomic_fetch_add(&g_status_log_cnt, 1, __ATOMIC_RELAXED) < 32) {
+					say("hakios: anisette[akd]: GSA Status ec=%ld hsc=%ld em=%s\n",
+					    ecVal, hscVal, emStr);
+				}
+			}
+		}
+	}
+	g_in_plist = 0;
+	return obj;
+}
+
 /* --- akd only: AIASSession GsService2 identity + cpd alignment --- */
 
 static id (*g_orig_aias_req)(id, SEL, id, id, id, id, id, id, id, id);
@@ -605,9 +771,7 @@ hook_aias_req(id self, SEL _cmd, id url, id data, id clientInfo,
 			}
 			if ([gsaDevId isKindOfClass:[NSString class]] && [(NSString *)gsaDevId length] > 0) {
 				dict_set_key_ci(mHdrs, @"X-Mme-Device-Id", gsaDevId);
-				if (dict_get_key_ci(mHdrs, @"X-Apple-I-Provisioning-Device-Id") != nil) {
-					dict_set_key_ci(mHdrs, @"X-Apple-I-Provisioning-Device-Id", gsaDevId);
-				}
+				dict_set_key_ci(mHdrs, @"X-Apple-I-Provisioning-Device-Id", gsaDevId);
 			}
 			for (NSString *k in md) {
 				dict_set_key_ci(mHdrs, k, md[k]);
@@ -692,18 +856,18 @@ rewrite_outbound_request(NSURLRequest *req)
 	id did = raw[@"X-Redwood-GSA-Device-Id"];
 	if ([did isKindOfClass:[NSString class]] && [(NSString *)did length] > 0) {
 		[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Mme-Device-Id"];
-		if ([mreq valueForHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"] != nil) {
-			[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
-		}
+		[mreq setValue:(NSString *)did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
 	}
 
 	int hasCpd = 0;
 	NSData *body = req.HTTPBody;
 	if (body.length > 0 && body.length < 65536) {
+		g_in_plist = 1;
 		id pl = [NSPropertyListSerialization propertyListWithData:body
 		                                                  options:NSPropertyListMutableContainersAndLeaves
 		                                                   format:NULL
 		                                                    error:nil];
+		g_in_plist = 0;
 		if ([pl isKindOfClass:[NSMutableDictionary class]]) {
 			NSMutableDictionary *root = (NSMutableDictionary *)pl;
 			NSMutableDictionary *reqDict = [root[@"Request"] isKindOfClass:[NSMutableDictionary class]]
@@ -774,6 +938,9 @@ static int g_hook_nat_prov;
 static int g_hook_nat_sync;
 static int g_hook_nat_erase;
 static int g_hook_ak_aps;
+static int g_hook_ak_ci;
+static int g_hook_ak_udid;
+static int g_hook_plist;
 static int g_hook_aias;
 static int g_hook_ctrl_sync;
 static int g_hook_ctrl_comp;
@@ -838,6 +1005,16 @@ try_install_hooks(void)
 		Class pushSvc = objc_getClass("AKAppleIDPushHelperService");
 		swizzle_once(&g_hook_ak_aps, pushSvc, "_publicAPSToken",
 		    false, (IMP)hook_ak_aps_token, (IMP *)&g_orig_ak_aps_token, "AKAppleIDPushHelperService _publicAPSToken");
+
+		Class mreqCls = objc_getClass("NSMutableURLRequest");
+		swizzle_once(&g_hook_ak_ci, mreqCls, "ak_addClientInfoHeader",
+		    false, (IMP)hook_ak_add_ci, (IMP *)&g_orig_ak_add_ci, "NSMutableURLRequest ak_addClientInfoHeader");
+		swizzle_once(&g_hook_ak_udid, mreqCls, "ak_addDeviceUDIDHeader",
+		    false, (IMP)hook_ak_add_udid, (IMP *)&g_orig_ak_add_udid, "NSMutableURLRequest ak_addDeviceUDIDHeader");
+
+		Class plistCls = objc_getClass("NSPropertyListSerialization");
+		swizzle_once(&g_hook_plist, plistCls, "propertyListWithData:options:format:error:",
+		    true, (IMP)hook_plist_with_data, (IMP *)&g_orig_plist_with_data, "NSPropertyListSerialization propertyListWithData:");
 
 		Class aias = objc_getClass("AIASSession");
 		swizzle_once(&g_hook_aias, aias, "requestWithURL:data:clientInfo:proxiedClientInfo:companionClientInfo:teamId:clientId:additionalHeaders:",
