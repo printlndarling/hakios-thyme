@@ -833,7 +833,25 @@ static id
 hook_ams_headers(id self, SEL _cmd, id req, id account, NSInteger type, id bag)
 {
 	Class promiseCls = objc_getClass("AMSPromise");
-	if (type == 2) {
+	if (type == 0) {
+		NSDictionary *md = standard_md_headers(fetch_anisette_dict());
+		NSDictionary *amd = fetch_store_amd_headers(false);
+		if ((md != nil || amd != nil) && promiseCls != Nil) {
+			NSMutableDictionary *merged = [NSMutableDictionary dictionaryWithCapacity:8];
+			if (md != nil) {
+				[merged addEntriesFromDictionary:md];
+			}
+			if (amd != nil) {
+				[merged addEntriesFromDictionary:amd];
+			}
+			id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), [merged copy]);
+			if (p != nil) {
+				const char *kind = (md != nil && amd != nil) ? "MD+AMD" : (amd != nil ? "AMD" : "MD");
+				say("hakios: anisette[%s]: AMSAnisette headers(type=0 %s) OK\n", getprogname(), kind);
+				return p;
+			}
+		}
+	} else if (type == 2) {
 		NSDictionary *amd = fetch_store_amd_headers(false);
 		if (amd != nil && promiseCls != Nil) {
 			id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), amd);

@@ -216,11 +216,11 @@ new_fp_initType2(id self, SEL _cmd, NSInteger type, NSError **error)
 		return result;
 	}
 	if (error != NULL) {
-		*error = nil;
+		*error = e;
 	}
-	say("hakios: mescal[%s]: AMSMescalFairPlay initWithMescalType:error: failed (SAPInit); a bare signer stands in for sapd\n",
+	say("hakios: mescal[%s]: AMSMescalFairPlay initWithMescalType:error: failed (propagating nil; no bare signer)\n",
 	    getprogname());
-	return class_createInstance(objc_getClass("AMSMescalFairPlay"), 0);
+	return nil;
 }
 
 static id (*old_sig_sync_bag)(id, SEL, id, NSInteger, id, NSError **);
