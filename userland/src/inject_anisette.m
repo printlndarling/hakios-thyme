@@ -944,8 +944,10 @@ rewrite_outbound_request(NSURLRequest *req)
 			if (newURL != nil) {
 				NSMutableURLRequest *mreq = [req mutableCopy];
 				mreq.URL = newURL;
-				say("hakios: anisette[%s]: rewrite /auth/v1/native -> /auth/v1/native/fast\n",
-				    getprogname());
+				int has_sig = ([mreq valueForHTTPHeaderField:@"X-Apple-ActionSignature"].length > 0) ? 1 : 0;
+				int has_gs = ([mreq valueForHTTPHeaderField:@"X-Apple-GS-Token"].length > 0) ? 1 : 0;
+				say("hakios: anisette[%s]: rewrite /auth/v1/native -> /auth/v1/native/fast has_sig=%d has_gs=%d\n",
+				    getprogname(), has_sig, has_gs);
 				return mreq;
 			}
 		}

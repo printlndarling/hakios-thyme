@@ -244,7 +244,7 @@ if [ -n "${STOREFRONT:-}" ]; then
 	[ -n "${STORE_FROM_VAR:-}" ] && store_lib=/var/hakios/libhakios.store.dylib
 	INJECT="$INJECT
 $store_lib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackassetd}
-/redwood/lib/libhakios.mescal.dylib appstored itunesstored itunescloudd storekitd storekitagent gamed musicd videosubscriptionsd bookassetd bookdatastored promotedcontentd sportsd watchlistd askpermissiond mediasetupd appconduitd networkserviceproxy AppStore MobileStore Music Books News Podcasts Weather WeatherWidget com.apple.weatherkit.authservice
+/redwood/lib/libhakios.mescal.dylib accountsd amsaccountsd appstored itunesstored itunescloudd storekitd storekitagent gamed musicd videosubscriptionsd bookassetd bookdatastored promotedcontentd sportsd watchlistd askpermissiond mediasetupd appconduitd networkserviceproxy AppStore MobileStore Music Books News Podcasts Weather WeatherWidget com.apple.weatherkit.authservice
 /redwood/lib/libhakios.fairplay.dylib fairplayd.H2
 /redwood/lib/libhakios.mad.dylib mobileactivationd
 /redwood/lib/libhakios.installd.dylib installd com.apple.MobileInstallationHelperService installcoordinationd"
