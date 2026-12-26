@@ -32,6 +32,8 @@
 #define HAKIOS_ANISETTE_BASE_URL      "http://127.0.0.1:6969"
 #define HAKIOS_ANISETTE_URL           "http://127.0.0.1:6969/"
 #define HAKIOS_ANISETTE_REPROV_URL    "http://127.0.0.1:6969/reprovision"
+#define HAKIOS_ANISETTE_STORE_URL     "http://127.0.0.1:6969/store"
+#define HAKIOS_ANISETTE_STORE_REPROV_URL "http://127.0.0.1:6969/store?reprovision=1"
 #define HAKIOS_ANISETTE_DEFAULT_RINFO 17106176ULL
 #define HAKIOS_ANISETTE_GSA_UA        "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
 #define HAKIOS_ANISETTE_LOG_PATH      "/private/var/tmp/hakios_anisette.log"
@@ -747,26 +749,167 @@ hook_ctrl_legacy(id self, SEL _cmd, id dsid, ak_data_completion_t completion)
 	fulfill_ak_data_async(completion, "ctrl_legacy");
 }
 
+static NSDictionary *
+fetch_store_amd_headers(bool reprov)
+{
+	if (g_in_fetch) {
+		return nil;
+	}
+	g_in_fetch = 1;
+
+	const char *urlStr = reprov ? HAKIOS_ANISETTE_STORE_REPROV_URL : HAKIOS_ANISETTE_STORE_URL;
+	NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:urlStr]];
+	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+	                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+	                                               timeoutInterval:20.0];
+	req.HTTPMethod = @"GET";
+
+	__block NSDictionary *result = nil;
+	__block long status = 0;
+	__block NSError *reqErr = nil;
+	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+
+	NSURLSessionDataTask *task = [anisette_session() dataTaskWithRequest:req
+	    completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+		    if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			    status = ((NSHTTPURLResponse *)resp).statusCode;
+		    }
+		    reqErr = err;
+		    if (status == 200 && data.length > 0) {
+			    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+			    if ([obj isKindOfClass:[NSDictionary class]]) {
+				    NSDictionary *d = (NSDictionary *)obj;
+				    id otp = d[@"X-Apple-AMD"];
+				    id mid = d[@"X-Apple-AMD-M"];
+				    if ([otp isKindOfClass:[NSString class]] && [(NSString *)otp length] > 0 &&
+				        [mid isKindOfClass:[NSString class]] && [(NSString *)mid length] > 0) {
+					    NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:3];
+					    out[@"X-Apple-AMD"] = otp;
+					    out[@"X-Apple-AMD-M"] = mid;
+					    id rinfo = d[@"X-Apple-AMD-RINFO"];
+					    if ([rinfo isKindOfClass:[NSString class]] && [(NSString *)rinfo length] > 0) {
+						    out[@"X-Apple-AMD-RINFO"] = rinfo;
+					    } else if ([rinfo isKindOfClass:[NSNumber class]]) {
+						    out[@"X-Apple-AMD-RINFO"] = [(NSNumber *)rinfo stringValue];
+					    } else {
+						    out[@"X-Apple-AMD-RINFO"] = [NSString stringWithFormat:@"%llu", HAKIOS_ANISETTE_DEFAULT_RINFO];
+					    }
+					    result = [out copy];
+				    }
+			    }
+		    }
+		    dispatch_semaphore_signal(sem);
+	    }];
+	[task resume];
+	long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 22 * NSEC_PER_SEC));
+	g_in_fetch = 0;
+
+	if (waited != 0) {
+		[task cancel];
+		say("hakios: anisette[%s]: store AMD timeout\n", getprogname());
+		return nil;
+	}
+	if (result == nil) {
+		say("hakios: anisette[%s]: store AMD failed status=%ld err=%ld\n",
+		    getprogname(), status, reqErr ? (long)reqErr.code : 0L);
+	}
+	return result;
+}
+
+static id
+ams_binary_promise_success(void)
+{
+	Class bpCls = objc_getClass("AMSBinaryPromise");
+	if (bpCls == Nil) {
+		return nil;
+	}
+	return ((id (*)(id, SEL))objc_msgSend)((id)bpCls, sel_registerName("promiseWithSuccess"));
+}
+
 /* --- AppleMediaServices: +[AMSAnisette headersForRequest:account:type:bag:] --- */
 
 static id (*g_orig_ams_headers)(id, SEL, id, id, NSInteger, id);
 static id
 hook_ams_headers(id self, SEL _cmd, id req, id account, NSInteger type, id bag)
 {
-	NSDictionary *raw = fetch_anisette_dict();
-	NSDictionary *md = standard_md_headers(raw);
 	Class promiseCls = objc_getClass("AMSPromise");
-	if (md != nil && promiseCls != Nil) {
-		id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), md);
-		if (p != nil) {
-			say("hakios: anisette[%s]: AMSAnisette headers OK\n", getprogname());
-			return p;
+	if (type == 2) {
+		NSDictionary *amd = fetch_store_amd_headers(false);
+		if (amd != nil && promiseCls != Nil) {
+			id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), amd);
+			if (p != nil) {
+				say("hakios: anisette[%s]: AMSAnisette headers(type=2 AMD) OK\n", getprogname());
+				return p;
+			}
+		}
+	} else {
+		NSDictionary *raw = fetch_anisette_dict();
+		NSDictionary *md = standard_md_headers(raw);
+		if (md != nil && promiseCls != Nil) {
+			id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), md);
+			if (p != nil) {
+				say("hakios: anisette[%s]: AMSAnisette headers(type=%ld MD) OK\n", getprogname(), (long)type);
+				return p;
+			}
 		}
 	}
 	if (g_orig_ams_headers != NULL) {
 		return g_orig_ams_headers(self, _cmd, req, account, type, bag);
 	}
 	return nil;
+}
+
+/* --- AppleMediaServices: AMSAnisetteProvisionTask & AMSAnisetteSyncTask --- */
+
+static id (*g_orig_ams_prov)(id, SEL);
+static id
+hook_ams_provision(id self, SEL _cmd)
+{
+	NSInteger type = 0;
+	if (self != nil && [self respondsToSelector:sel_registerName("type")]) {
+		type = ((NSInteger (*)(id, SEL))objc_msgSend)(self, sel_registerName("type"));
+	}
+	if (type == 2) {
+		NSDictionary *amd = fetch_store_amd_headers(false);
+		if (amd == nil) {
+			static int64_t s_store_reprov_last_ms;
+			int64_t now = monotonic_ms();
+			if (s_store_reprov_last_ms == 0 || (now - s_store_reprov_last_ms) >= 15000LL) {
+				s_store_reprov_last_ms = now;
+				amd = fetch_store_amd_headers(true);
+			}
+		}
+		if (amd != nil) {
+			id p = ams_binary_promise_success();
+			if (p != nil) {
+				say("hakios: anisette[%s]: AMSAnisetteProvisionTask(type=2) -> success\n", getprogname());
+				return p;
+			}
+		}
+	} else {
+		id p = ams_binary_promise_success();
+		if (p != nil) {
+			say("hakios: anisette[%s]: AMSAnisetteProvisionTask(type=%ld) -> success\n", getprogname(), (long)type);
+			return p;
+		}
+	}
+	return g_orig_ams_prov != NULL ? g_orig_ams_prov(self, _cmd) : nil;
+}
+
+static id (*g_orig_ams_sync)(id, SEL);
+static id
+hook_ams_sync(id self, SEL _cmd)
+{
+	NSInteger type = 0;
+	if (self != nil && [self respondsToSelector:sel_registerName("type")]) {
+		type = ((NSInteger (*)(id, SEL))objc_msgSend)(self, sel_registerName("type"));
+	}
+	id p = ams_binary_promise_success();
+	if (p != nil) {
+		say("hakios: anisette[%s]: AMSAnisetteSyncTask(type=%ld) -> success\n", getprogname(), (long)type);
+		return p;
+	}
+	return g_orig_ams_sync != NULL ? g_orig_ams_sync(self, _cmd) : nil;
 }
 
 /* --- akd only: NSMutableURLRequest ak_addClientInfoHeader / ak_addDeviceUDIDHeader --- */
@@ -963,8 +1106,12 @@ rewrite_outbound_request(NSURLRequest *req)
 				mreq.URL = newURL;
 				int has_sig = ([mreq valueForHTTPHeaderField:@"X-Apple-ActionSignature"].length > 0) ? 1 : 0;
 				int has_gs = ([mreq valueForHTTPHeaderField:@"X-Apple-GS-Token"].length > 0) ? 1 : 0;
-				say("hakios: anisette[%s]: rewrite /auth/v1/native -> /auth/v1/native/fast has_sig=%d has_gs=%d\n",
-				    getprogname(), has_sig, has_gs);
+				int has_amd = ([mreq valueForHTTPHeaderField:@"X-Apple-AMD"].length > 0 &&
+				    [mreq valueForHTTPHeaderField:@"X-Apple-AMD-M"].length > 0) ? 1 : 0;
+				int has_md = ([mreq valueForHTTPHeaderField:@"X-Apple-I-MD"].length > 0 &&
+				    [mreq valueForHTTPHeaderField:@"X-Apple-I-MD-M"].length > 0) ? 1 : 0;
+				say("hakios: anisette[%s]: rewrite /auth/v1/native -> /auth/v1/native/fast has_sig=%d has_gs=%d has_amd=%d has_md=%d\n",
+				    getprogname(), has_sig, has_gs, has_amd, has_md);
 				return mreq;
 			}
 		}
@@ -1138,6 +1285,8 @@ static int g_hook_ctrl_comp;
 static int g_hook_ctrl_fetch;
 static int g_hook_ctrl_legacy;
 static int g_hook_ams_hdrs;
+static int g_hook_ams_prov;
+static int g_hook_ams_sync;
 static int g_hook_nsurl_cb;
 static int g_hook_nsurl;
 
@@ -1235,6 +1384,12 @@ try_install_hooks(void)
 	Class ams = objc_getClass("AMSAnisette");
 	swizzle_once(&g_hook_ams_hdrs, ams, "headersForRequest:account:type:bag:",
 	    true, (IMP)hook_ams_headers, (IMP *)&g_orig_ams_headers, "AMSAnisette headersForRequest:");
+	Class amsProv = objc_getClass("AMSAnisetteProvisionTask");
+	swizzle_once(&g_hook_ams_prov, amsProv, "performProvisioning",
+	    false, (IMP)hook_ams_provision, (IMP *)&g_orig_ams_prov, "AMSAnisetteProvisionTask performProvisioning");
+	Class amsSync = objc_getClass("AMSAnisetteSyncTask");
+	swizzle_once(&g_hook_ams_sync, amsSync, "performSync",
+	    false, (IMP)hook_ams_sync, (IMP *)&g_orig_ams_sync, "AMSAnisetteSyncTask performSync");
 }
 
 static void
