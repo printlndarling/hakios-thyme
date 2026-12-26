@@ -30,8 +30,10 @@
 #include <unistd.h>
 
 #define SAPD_URL "http://127.0.0.1:8099/sign"   /* sapd runs on the phone itself (tools/sapd, rc.jobs); no host */
+#define HAKIOS_MESCAL_LOG_PATH "/private/var/tmp/hakios_mescal.log"
 
 static bool ours;
+static int g_mescal_hooked;
 
 static void
 say(const char *format, ...)
@@ -43,15 +45,23 @@ say(const char *format, ...)
 	va_start(ap, format);
 	n = vsnprintf(line, sizeof(line), format, ap);
 	va_end(ap);
+	if (n <= 0) {
+		return;
+	}
 	if (n > (int)sizeof(line) - 1) {
 		n = (int)sizeof(line) - 1;
 	}
-	fd = open("/dev/console", O_WRONLY);
+	fd = open("/dev/console", O_WRONLY | O_CLOEXEC);
 	if (fd >= 0) {
-		write(fd, line, (size_t)n);
+		(void)write(fd, line, (size_t)n);
 		close(fd);
 	}
-	write(2, line, (size_t)n);
+	fd = open(HAKIOS_MESCAL_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		(void)write(fd, line, (size_t)n);
+		close(fd);
+	}
+	(void)write(STDERR_FILENO, line, (size_t)n);
 }
 
 /* POST the bytes to sapd and wait for the signature; a straight line, so it blocks on the reply */
@@ -314,69 +324,38 @@ hook_pat_fetcher(void)
 	say("hakios: mescal: -[NSPPrivateAccessTokenFetcher fetchTokenWithQueue:completionHandler:] refuses at once\n");
 }
 
-/*
- * NetworkServiceProxy is soft-linked by AMS, so it usually arrives after this library. Its image is told by
- * its own name, read from its header: this runs under dyld's loader lock, and nothing that could want
- * another lock (no class lookup, no os_log) happens before the one image that matters is here.
- */
 static void
-pat_image_added(const struct mach_header *header, __unused intptr_t slide)
-{
-	const struct load_command *command;
-	const char *name = NULL, *base;
-
-	if (pat_hooked || header == NULL || header->magic != MH_MAGIC_64) {
-		return;
-	}
-	command = (const struct load_command *)((const struct mach_header_64 *)(const void *)header + 1);
-	for (uint32_t i = 0; i < header->ncmds; i++) {
-		if (command->cmd == LC_ID_DYLIB) {
-			name = (const char *)command + ((const struct dylib_command *)(const void *)command)->dylib.name.offset;
-			break;
-		}
-		command = (const struct load_command *)(const void *)((const char *)command + command->cmdsize);
-	}
-	base = name != NULL ? strrchr(name, '/') : NULL;
-	if (base != NULL && strcmp(base + 1, "NetworkServiceProxy") == 0) {
-		hook_pat_fetcher();
-	}
-}
-
-__attribute__((constructor))
-static void
-hakios_mescal_init(void)
+hook_mescal_classes(void)
 {
 	const char *name = getprogname();
 	Class cls;
 	Method method;
+	int expect = 0;
 
-	/*
-	 * Any process that has the AMS Mescal classes signs the way the App Store and Weather do -- its CoreFP
-	 * returns -42184 here, so its signature is wrong and its authenticated request is refused -- and all of
-	 * them want the same thing: sapd's signature in X-Apple-ActionSignature. So this activates wherever those
-	 * classes are present (the kernel is told to insert the library into the store/media/account processes,
-	 * etc.; see etc/inject.conf), not for a fixed list of names. A process without AMS (the library may be
-	 * inserted broadly) has none of the classes, every hook below is skipped, and it does nothing.
-	 *
-	 * (Weather is one of these: WeatherDataService signs every forecast request with the same Mescal session
-	 * ("Error while creating local signature ... Mescal Failed"), and an unsigned request is never sent -- the
-	 * app shows its cities with no weather at all. The widget extension asks the same way.)
-	 */
-	ours = objc_getClass("AMSMescalSession") != Nil || objc_getClass("AMSMescal") != Nil ||
-	    objc_getClass("AMSMescalFairPlay") != Nil;
-	say("hakios: mescal: ours is in, loaded by \"%s\"%s\n", name != NULL ? name : "(null)",
-	    ours ? "" : " (no AMS Mescal here, watching nothing)");
-	if (!ours) {
+	if (__atomic_load_n(&g_mescal_hooked, __ATOMIC_ACQUIRE) != 0) {
 		return;
 	}
+	if (objc_getClass("AMSMescalSession") == Nil &&
+	    objc_getClass("AMSMescal") == Nil &&
+	    objc_getClass("AMSMescalFairPlay") == Nil) {
+		return;
+	}
+	if (!__atomic_compare_exchange_n(&g_mescal_hooked, &expect, 1, false,
+	    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		return;
+	}
+	ours = true;
+	say("hakios: mescal[%s]: hooking AMSMescal classes\n", name != NULL ? name : "(null)");
 	cls = objc_getClass("AMSMescalSession");
 	method = cls != NULL ? class_getInstanceMethod(cls, sel_registerName("signData:bag:error:")) : NULL;
 	if (method != NULL) {
 		old_signData = (id (*)(id, SEL, id, id, NSError **))method_getImplementation(method);
 		method_setImplementation(method, (IMP)new_signData);
-		say("hakios: mescal: -[AMSMescalSession signData:bag:error:] now delegates to sapd at " SAPD_URL "\n");
+		say("hakios: mescal[%s]: -[AMSMescalSession signData:bag:error:] now delegates to sapd at " SAPD_URL "\n",
+		    name != NULL ? name : "(null)");
 	} else {
-		say("hakios: mescal: AMSMescalSession -signData:bag:error: not found (will rely on the promise hook)\n");
+		say("hakios: mescal[%s]: AMSMescalSession -signData:bag:error: not found (will rely on the promise hook)\n",
+		    name != NULL ? name : "(null)");
 	}
 	/* the one that matters on iOS 27: the whole-signature class method, hooked to answer sapd's bytes */
 	{
@@ -387,10 +366,11 @@ hakios_mescal_init(void)
 		if (cm != NULL) {
 			old_sig_from_data = (id (*)(id, SEL, id, NSInteger, id))method_getImplementation(cm);
 			method_setImplementation(cm, (IMP)new_sig_from_data);
-			say("hakios: mescal: +[AMSMescal signaturePromiseFromData:type:bag:] now returns sapd's "
-			    "signature (bypasses the FairPlay SAP session)\n");
+			say("hakios: mescal[%s]: +[AMSMescal signaturePromiseFromData:type:bag:] now returns sapd's "
+			    "signature (bypasses the FairPlay SAP session)\n", name != NULL ? name : "(null)");
 		} else {
-			say("hakios: mescal: +[AMSMescal signaturePromiseFromData:type:bag:] not found\n");
+			say("hakios: mescal[%s]: +[AMSMescal signaturePromiseFromData:type:bag:] not found\n",
+			    name != NULL ? name : "(null)");
 		}
 	}
 	/* the primitive that actually runs the FairPlay crypto -- replacing it is what makes amp-api authorise */
@@ -401,9 +381,11 @@ hakios_mescal_init(void)
 		if (fpm != NULL) {
 			old_fp_signData = (id (*)(id, SEL, id, NSError **))method_getImplementation(fpm);
 			method_setImplementation(fpm, (IMP)new_fp_signData);
-			say("hakios: mescal: -[AMSMescalFairPlay signData:error:] now delegates to sapd (bypasses FairPlay crypto)\n");
+			say("hakios: mescal[%s]: -[AMSMescalFairPlay signData:error:] now delegates to sapd (bypasses FairPlay crypto)\n",
+			    name != NULL ? name : "(null)");
 		} else {
-			say("hakios: mescal: -[AMSMescalFairPlay signData:error:] not found\n");
+			say("hakios: mescal[%s]: -[AMSMescalFairPlay signData:error:] not found\n",
+			    name != NULL ? name : "(null)");
 		}
 		/* let the signer be created and look ready despite the FairPlay SAP init failing */
 		if (fp != Nil) {
@@ -413,12 +395,14 @@ hakios_mescal_init(void)
 			if (im != NULL) {
 				old_fp_initType = (id (*)(id, SEL, NSInteger, id, NSError **))method_getImplementation(im);
 				method_setImplementation(im, (IMP)new_fp_initType);
-				say("hakios: mescal: -[AMSMescalFairPlay initWithMescalType:logKey:error:] survives SAPInit failure\n");
+				say("hakios: mescal[%s]: -[AMSMescalFairPlay initWithMescalType:logKey:error:] survives SAPInit failure\n",
+				    name != NULL ? name : "(null)");
 			}
 			if (cm2 != NULL) {
 				old_fp_isComplete = (char (*)(id, SEL))method_getImplementation(cm2);
 				method_setImplementation(cm2, (IMP)new_fp_isComplete);
-				say("hakios: mescal: -[AMSMescalFairPlay isComplete] now answers YES\n");
+				say("hakios: mescal[%s]: -[AMSMescalFairPlay isComplete] now answers YES\n",
+				    name != NULL ? name : "(null)");
 			}
 			{
 				Method em = class_getInstanceMethod(fp, sel_registerName("exchangeData:error:"));
@@ -438,10 +422,60 @@ hakios_mescal_init(void)
 		if (sm != NULL) {
 			old_session_signData = (id (*)(id, SEL, id, id))method_getImplementation(sm);
 			method_setImplementation(sm, (IMP)new_session_signData);
-			say("hakios: mescal: -[AMSMescalSession signData:bag:] now delegates to sapd\n");
+			say("hakios: mescal[%s]: -[AMSMescalSession signData:bag:] now delegates to sapd\n",
+			    name != NULL ? name : "(null)");
 		} else {
-			say("hakios: mescal: -[AMSMescalSession signData:bag:] not found\n");
+			say("hakios: mescal[%s]: -[AMSMescalSession signData:bag:] not found\n",
+			    name != NULL ? name : "(null)");
 		}
+	}
+}
+
+/*
+ * AppleMediaServices and NetworkServiceProxy may be dlopened lazily (e.g. inside accountsd when
+ * AMSAccountAuthenticationPlugin loads). Match each added image's LC_ID_DYLIB name under dyld's
+ * loader lock before calling Objective-C runtime helpers.
+ */
+static void
+pat_image_added(const struct mach_header *header, __unused intptr_t slide)
+{
+	const struct load_command *command;
+	const char *name = NULL, *base;
+
+	if ((pat_hooked && __atomic_load_n(&g_mescal_hooked, __ATOMIC_ACQUIRE) != 0) ||
+	    header == NULL || header->magic != MH_MAGIC_64) {
+		return;
+	}
+	command = (const struct load_command *)((const struct mach_header_64 *)(const void *)header + 1);
+	for (uint32_t i = 0; i < header->ncmds; i++) {
+		if (command->cmd == LC_ID_DYLIB) {
+			name = (const char *)command + ((const struct dylib_command *)(const void *)command)->dylib.name.offset;
+			break;
+		}
+		command = (const struct load_command *)(const void *)((const char *)command + command->cmdsize);
+	}
+	base = name != NULL ? strrchr(name, '/') : NULL;
+	if (base == NULL) {
+		return;
+	}
+	if (strcmp(base + 1, "AppleMediaServices") == 0) {
+		hook_mescal_classes();
+	} else if (strcmp(base + 1, "NetworkServiceProxy") == 0) {
+		hook_pat_fetcher();
+	}
+}
+
+__attribute__((constructor))
+static void
+hakios_mescal_init(void)
+{
+	const char *name = getprogname();
+
+	hook_mescal_classes();
+	if (ours) {
+		hook_pat_fetcher();
+	} else {
+		say("hakios: mescal[%s]: waiting for lazy AppleMediaServices load\n", name != NULL ? name : "(null)");
 	}
 	_dyld_register_func_for_add_image(pat_image_added);    /* also called for every image already there */
 }
