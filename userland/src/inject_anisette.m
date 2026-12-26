@@ -58,6 +58,8 @@ static pthread_mutex_t g_reprov_mu = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_reprov_last_ms;
 static int64_t g_reprov_window_start_ms;
 static int g_reprov_window_count;
+static pthread_mutex_t g_gsa_pace_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_gsa_last_ms;
 static uint32_t g_cpd_key_log_cnt;
 static uint32_t g_status_log_cnt;
 
@@ -833,7 +835,7 @@ static id
 hook_ams_headers(id self, SEL _cmd, id req, id account, NSInteger type, id bag)
 {
 	Class promiseCls = objc_getClass("AMSPromise");
-	if (type == 0) {
+	if (type == 0 || type == 1) {
 		NSDictionary *md = standard_md_headers(fetch_anisette_dict());
 		NSDictionary *amd = fetch_store_amd_headers(false);
 		if ((md != nil || amd != nil) && promiseCls != Nil) {
@@ -847,7 +849,7 @@ hook_ams_headers(id self, SEL _cmd, id req, id account, NSInteger type, id bag)
 			id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), [merged copy]);
 			if (p != nil) {
 				const char *kind = (md != nil && amd != nil) ? "MD+AMD" : (amd != nil ? "AMD" : "MD");
-				say("hakios: anisette[%s]: AMSAnisette headers(type=0 %s) OK\n", getprogname(), kind);
+				say("hakios: anisette[%s]: AMSAnisette headers(type=%ld %s) OK\n", getprogname(), (long)type, kind);
 				return p;
 			}
 		}
@@ -888,19 +890,23 @@ hook_ams_provision(id self, SEL _cmd)
 		type = ((NSInteger (*)(id, SEL))objc_msgSend)(self, sel_registerName("type"));
 	}
 	if (type == 2) {
-		NSDictionary *amd = fetch_store_amd_headers(false);
+		static int64_t s_store_reprov_last_ms;
+		int64_t now = monotonic_ms();
+		int did_reprov = 0;
+		NSDictionary *amd = nil;
+		if (s_store_reprov_last_ms == 0 || (now - s_store_reprov_last_ms) >= 15000LL) {
+			s_store_reprov_last_ms = now;
+			did_reprov = 1;
+			amd = fetch_store_amd_headers(true);
+		}
 		if (amd == nil) {
-			static int64_t s_store_reprov_last_ms;
-			int64_t now = monotonic_ms();
-			if (s_store_reprov_last_ms == 0 || (now - s_store_reprov_last_ms) >= 15000LL) {
-				s_store_reprov_last_ms = now;
-				amd = fetch_store_amd_headers(true);
-			}
+			amd = fetch_store_amd_headers(false);
 		}
 		if (amd != nil) {
 			id p = ams_binary_promise_success();
 			if (p != nil) {
-				say("hakios: anisette[%s]: AMSAnisetteProvisionTask(type=2) -> success\n", getprogname());
+				say("hakios: anisette[%s]: AMSAnisetteProvisionTask(type=2 reprov=%d) -> success\n",
+				    getprogname(), did_reprov);
 				return p;
 			}
 		}
@@ -1170,6 +1176,55 @@ hook_aias_req(id self, SEL _cmd, id url, id data, id clientInfo,
 	    : nil;
 }
 
+static void (*g_orig_aias_did_data)(id, SEL, id, id, NSData *);
+static void
+hook_aias_did_data(id self, SEL _cmd, id session, id dataTask, NSData *data)
+{
+	if (g_is_akd && dataTask != nil && [dataTask respondsToSelector:@selector(response)]) {
+		id resp = ((id (*)(id, SEL))objc_msgSend)(dataTask, @selector(response));
+		if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			NSHTTPURLResponse *hresp = (NSHTTPURLResponse *)resp;
+			long st = hresp.statusCode;
+			if (st != 200) {
+				NSDictionary *hdrs = hresp.allHeaderFields;
+				id ctObj = dict_get_key_ci(hdrs, @"Content-Type");
+				id srvObj = dict_get_key_ci(hdrs, @"Server");
+				id raObj = dict_get_key_ci(hdrs, @"Retry-After");
+				const char *ct = [ctObj isKindOfClass:[NSString class]] ? [(NSString *)ctObj UTF8String] : "";
+				const char *srv = [srvObj isKindOfClass:[NSString class]] ? [(NSString *)srvObj UTF8String] : "";
+				const char *ra = [raObj isKindOfClass:[NSString class]] ? [(NSString *)raObj UTF8String] : "";
+				char preview[184];
+				size_t len = data.length;
+				size_t n = len < 180 ? len : 180;
+				const uint8_t *bytes = (const uint8_t *)data.bytes;
+				int has_at = 0;
+				for (size_t i = 0; i < n && bytes != NULL; i++) {
+					uint8_t c = bytes[i];
+					if (c == '@') {
+						has_at = 1;
+					}
+					if (c == '\r' || c == '\n') {
+						preview[i] = ' ';
+					} else if (c >= 0x20 && c <= 0x7e) {
+						preview[i] = (char)c;
+					} else {
+						preview[i] = '.';
+					}
+				}
+				preview[bytes != NULL ? n : 0] = '\0';
+				if (has_at) {
+					strlcpy(preview, "<REDACTED>", sizeof(preview));
+				}
+				say("hakios: anisette[akd]: AIASSession http=%ld len=%lu ct=%.40s srv=%.32s ra=%.16s body=[%s]\n",
+				    st, (unsigned long)len, ct, srv, ra, preview);
+			}
+		}
+	}
+	if (g_orig_aias_did_data != NULL) {
+		g_orig_aias_did_data(self, _cmd, session, dataTask, data);
+	}
+}
+
 /* --- akd GSA header+cpd alignment & accountsd /auth/v1/native/fast rewrite --- */
 
 static NSURLRequest *
@@ -1241,6 +1296,68 @@ rewrite_outbound_request(NSURLRequest *req)
 		return req;
 	}
 
+	NSMutableDictionary *root = nil;
+	NSMutableDictionary *reqDict = nil;
+	int hasCpd = 0;
+	const char *opStr = "?";
+	char reqKeysBuf[192];
+	reqKeysBuf[0] = '\0';
+	bool is_complete = false;
+	NSData *body = req.HTTPBody;
+	if (body.length > 0 && body.length < 65536) {
+		g_in_plist = 1;
+		id pl = [NSPropertyListSerialization propertyListWithData:body
+		                                                  options:NSPropertyListMutableContainersAndLeaves
+		                                                   format:NULL
+		                                                    error:nil];
+		g_in_plist = 0;
+		if ([pl isKindOfClass:[NSMutableDictionary class]]) {
+			root = (NSMutableDictionary *)pl;
+			reqDict = [root[@"Request"] isKindOfClass:[NSMutableDictionary class]]
+			    ? (NSMutableDictionary *)root[@"Request"] : nil;
+			if (g_is_akd && reqDict != nil) {
+				id opObj = reqDict[@"o"];
+				if ([opObj isKindOfClass:[NSString class]]) {
+					NSString *op = (NSString *)opObj;
+					if ([op isEqualToString:@"complete"]) {
+						is_complete = true;
+					}
+					if (op.length > 0 && op.length < 48 && ![op containsString:@"@"]) {
+						opStr = op.UTF8String;
+					}
+				}
+				NSArray *rk = [[reqDict allKeys] sortedArrayUsingSelector:@selector(compare:)];
+				NSMutableArray *knames = [NSMutableArray arrayWithCapacity:rk.count];
+				for (id k in rk) {
+					if ([k isKindOfClass:[NSString class]]) {
+						[knames addObject:k];
+					}
+				}
+				strlcpy(reqKeysBuf, [[knames componentsJoinedByString:@","] UTF8String], sizeof(reqKeysBuf));
+			}
+		}
+	}
+
+	if (g_is_akd) {
+		int64_t sleep_ms = 0;
+		pthread_mutex_lock(&g_gsa_pace_mu);
+		int64_t now = monotonic_ms();
+		if (is_complete && g_gsa_last_ms != 0) {
+			int64_t elapsed = now - g_gsa_last_ms;
+			if (elapsed < 4000LL) {
+				sleep_ms = 4000LL - elapsed;
+			}
+		}
+		pthread_mutex_unlock(&g_gsa_pace_mu);
+		if (sleep_ms > 0) {
+			say("hakios: anisette[akd]: pacing op=complete sleep=%lldms\n", (long long)sleep_ms);
+			usleep((useconds_t)(sleep_ms * 1000LL));
+		}
+		pthread_mutex_lock(&g_gsa_pace_mu);
+		g_gsa_last_ms = monotonic_ms();
+		pthread_mutex_unlock(&g_gsa_pace_mu);
+	}
+
 	NSDictionary *raw = fetch_anisette_dict();
 	NSDictionary *md = standard_md_headers(raw);
 	if (raw == nil || md == nil) {
@@ -1276,42 +1393,34 @@ rewrite_outbound_request(NSURLRequest *req)
 		[mreq setValue:did forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
 	}
 
-	int hasCpd = 0;
-	NSData *body = req.HTTPBody;
-	if (body.length > 0 && body.length < 65536) {
-		g_in_plist = 1;
-		id pl = [NSPropertyListSerialization propertyListWithData:body
-		                                                  options:NSPropertyListMutableContainersAndLeaves
-		                                                   format:NULL
-		                                                    error:nil];
-		g_in_plist = 0;
-		if ([pl isKindOfClass:[NSMutableDictionary class]]) {
-			NSMutableDictionary *root = (NSMutableDictionary *)pl;
-			NSMutableDictionary *reqDict = [root[@"Request"] isKindOfClass:[NSMutableDictionary class]]
-			    ? (NSMutableDictionary *)root[@"Request"] : nil;
-			NSMutableDictionary *cpd = nil;
-			if (reqDict != nil && [reqDict[@"cpd"] isKindOfClass:[NSMutableDictionary class]]) {
-				cpd = (NSMutableDictionary *)reqDict[@"cpd"];
-			} else if ([root[@"cpd"] isKindOfClass:[NSMutableDictionary class]]) {
-				cpd = (NSMutableDictionary *)root[@"cpd"];
-			}
-			if (cpd != nil) {
-				hasCpd = 1;
-				align_cpd_dict(cpd, raw, md);
-				NSData *newBody = [NSPropertyListSerialization dataWithPropertyList:root
-				                                                             format:NSPropertyListXMLFormat_v1_0
-				                                                            options:0
-				                                                              error:nil];
-				if (newBody.length > 0) {
-					mreq.HTTPBody = newBody;
-					[mreq setValue:[NSString stringWithFormat:@"%lu", (unsigned long)newBody.length]
-					    forHTTPHeaderField:@"Content-Length"];
-				}
+	if (root != nil) {
+		NSMutableDictionary *cpd = nil;
+		if (reqDict != nil && [reqDict[@"cpd"] isKindOfClass:[NSMutableDictionary class]]) {
+			cpd = (NSMutableDictionary *)reqDict[@"cpd"];
+		} else if ([root[@"cpd"] isKindOfClass:[NSMutableDictionary class]]) {
+			cpd = (NSMutableDictionary *)root[@"cpd"];
+		}
+		if (cpd != nil) {
+			hasCpd = 1;
+			align_cpd_dict(cpd, raw, md);
+			NSData *newBody = [NSPropertyListSerialization dataWithPropertyList:root
+			                                                             format:NSPropertyListXMLFormat_v1_0
+			                                                            options:0
+			                                                              error:nil];
+			if (newBody.length > 0) {
+				mreq.HTTPBody = newBody;
+				[mreq setValue:[NSString stringWithFormat:@"%lu", (unsigned long)newBody.length]
+				    forHTTPHeaderField:@"Content-Length"];
 			}
 		}
 	}
 
-	say("hakios: anisette[%s]: aligned %s%s has_cpd=%d\n", getprogname(), host.UTF8String, path.UTF8String, hasCpd);
+	if (g_is_akd) {
+		say("hakios: anisette[akd]: aligned %s%s has_cpd=%d op=%s req_keys=[%s] body=%lu\n",
+		    host.UTF8String, path.UTF8String, hasCpd, opStr, reqKeysBuf, (unsigned long)mreq.HTTPBody.length);
+	} else {
+		say("hakios: anisette[%s]: aligned %s%s has_cpd=%d\n", getprogname(), host.UTF8String, path.UTF8String, hasCpd);
+	}
 	return mreq;
 }
 
@@ -1371,6 +1480,7 @@ static int g_hook_ak_ci;
 static int g_hook_ak_udid;
 static int g_hook_plist;
 static int g_hook_aias;
+static int g_hook_aias_data;
 static int g_hook_ctrl_sync;
 static int g_hook_ctrl_comp;
 static int g_hook_ctrl_fetch;
@@ -1448,6 +1558,8 @@ try_install_hooks(void)
 		Class aias = objc_getClass("AIASSession");
 		swizzle_once(&g_hook_aias, aias, "requestWithURL:data:clientInfo:proxiedClientInfo:companionClientInfo:teamId:clientId:additionalHeaders:",
 		    false, (IMP)hook_aias_req, (IMP *)&g_orig_aias_req, "AIASSession requestWithURL:");
+		swizzle_once(&g_hook_aias_data, aias, "URLSession:dataTask:didReceiveData:",
+		    false, (IMP)hook_aias_did_data, (IMP *)&g_orig_aias_did_data, "AIASSession didReceiveData:");
 	}
 
 	if (is_auth_ui_proc()) {
