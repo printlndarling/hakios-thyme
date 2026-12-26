@@ -248,6 +248,11 @@ $store_lib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackasset
 /redwood/lib/libhakios.fairplay.dylib fairplayd.H2
 /redwood/lib/libhakios.mad.dylib mobileactivationd
 /redwood/lib/libhakios.installd.dylib installd com.apple.MobileInstallationHelperService installcoordinationd"
+	if [ -s "${ANI_DEPS:-/home/darling/hakios-build/anisette-deps}/arm64/libapple_auth_adi_arm64.a" ] && \
+	   [ -s "${ANI_DEPS:-/home/darling/hakios-build/anisette-deps}/arm64/libmbedcrypto_arm64.a" ]; then
+		INJECT="$INJECT
+/redwood/lib/libhakios.anisette.dylib akd accountsd amsaccountsd AppStore appstored Preferences itunesstored"
+	fi
 fi
 mkdir -p obj
 
@@ -477,6 +482,19 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			if [ -n "${LDID:-}" ]; then "$LDID" -S obj/redwood_fpdec; fi
 			$DYN -dynamiclib -install_name /redwood/lib/libhakios.installd.dylib -framework CoreFoundation -lobjc -Wall -Wextra \
 				-o obj/libhakios.installd.dylib src/inject_installd.c
+			ANI_DEPS=${ANI_DEPS:-/home/darling/hakios-build/anisette-deps}
+			if [ -s "$ANI_DEPS/arm64/libapple_auth_adi_arm64.a" ] && [ -s "$ANI_DEPS/arm64/libmbedcrypto_arm64.a" ]; then
+				${DYN/xnu-clang/xnu-clang++} -miphoneos-version-min=16.5 -std=c++20 -fobjc-arc -Wall -Wextra \
+					-I"$ANI_DEPS/apple-auth/include" -I"$ANI_DEPS/arm64/aa_inc" -I"$ANI_DEPS/mbedtls/include" \
+					src/redwood_anisetted.mm \
+					"$ANI_DEPS/arm64/libapple_auth_adi_arm64.a" \
+					"$ANI_DEPS/arm64/libmbedcrypto_arm64.a" \
+					-framework Foundation -framework Security \
+					-o obj/redwood_anisetted
+				if [ -n "${LDID:-}" ]; then "$LDID" -S obj/redwood_anisetted; fi
+				$DYN -dynamiclib -install_name /redwood/lib/libhakios.anisette.dylib -framework Foundation -lobjc -fobjc-arc -Wall -Wextra \
+					-o obj/libhakios.anisette.dylib src/inject_anisette.m
+			fi
 		fi
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -framework CoreFoundation -lobjc \
@@ -692,6 +710,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	if [ -n "${STOREFRONT:-}" ]; then
 		cp obj/libhakios.mescal.dylib obj/libhakios.fairplay.dylib obj/libhakios.mad.dylib obj/libhakios.installd.dylib root/lib/
 		cp obj/redwood_fpdec root/bin/
+		[ -f obj/libhakios.anisette.dylib ] && cp obj/libhakios.anisette.dylib root/lib/
 		if [ -z "${STORE_FROM_VAR:-}" ]; then
 			cp obj/libhakios.store.dylib root/lib/
 		fi
@@ -814,6 +833,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	fi
 	if [ -n "${STOREFRONT:-}" ]; then
 		install -m 0644 com.hakios.sapd.plist root/LaunchDaemons/
+		if [ -f obj/redwood_anisetted ]; then
+			install -m 0644 com.hakios.anisetted.plist root/LaunchDaemons/
+		fi
 	fi
 	VOLUME=""
 	[ -n "$FLASHBOOT" ] && [ -f $DARWIN/rootfs.slt ] && VOLUME="--root-volume $DARWIN/rootfs.slt"
