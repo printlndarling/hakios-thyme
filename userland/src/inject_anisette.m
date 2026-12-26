@@ -34,6 +34,9 @@
 #define HAKIOS_ANISETTE_REPROV_URL    "http://127.0.0.1:6969/reprovision"
 #define HAKIOS_ANISETTE_STORE_URL     "http://127.0.0.1:6969/store"
 #define HAKIOS_ANISETTE_STORE_REPROV_URL "http://127.0.0.1:6969/store?reprovision=1"
+#define HAKIOS_ANISETTE_KBSYNC_URL    "http://127.0.0.1:6969/kbsync"
+#define HAKIOS_SAPD_SIGN_URL          "http://127.0.0.1:8099/sign"
+#define HAKIOS_STORE_XTOKEN_PATH      "/private/var/tmp/hakios_store_xtoken"
 #define HAKIOS_ANISETTE_DEFAULT_RINFO 17106176ULL
 #define HAKIOS_ANISETTE_GSA_UA        "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
 #define HAKIOS_ANISETTE_LOG_PATH      "/private/var/tmp/hakios_anisette.log"
@@ -41,6 +44,7 @@
 static bool g_is_akd;
 static bool g_is_accountsd;
 static bool g_is_appstore;
+static bool g_is_appstored;
 static bool g_is_store_auth;
 static bool g_is_preferences;
 
@@ -818,6 +822,128 @@ fetch_store_amd_headers(bool reprov)
 	return result;
 }
 
+static NSData *
+fetch_kbsync_data(NSString *dsid, NSString *hwHex)
+{
+	if (g_in_fetch || dsid.length == 0 || dsid.length > 20) {
+		return nil;
+	}
+	for (NSUInteger i = 0; i < dsid.length; i++) {
+		unichar c = [dsid characterAtIndex:i];
+		if (c < '0' || c > '9') {
+			return nil;
+		}
+	}
+	NSMutableString *urlStr = [NSMutableString stringWithFormat:@"%s?dsid=%@",
+	    HAKIOS_ANISETTE_KBSYNC_URL, dsid];
+	if (hwHex.length == 12 || hwHex.length == 40) {
+		bool okHex = true;
+		for (NSUInteger i = 0; i < hwHex.length; i++) {
+			unichar c = [hwHex characterAtIndex:i];
+			if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+				okHex = false;
+				break;
+			}
+		}
+		if (okHex) {
+			[urlStr appendFormat:@"&hw=%@", hwHex];
+		}
+	}
+
+	g_in_fetch = 1;
+	NSURL *url = [NSURL URLWithString:urlStr];
+	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+	                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+	                                               timeoutInterval:14.0];
+	req.HTTPMethod = @"GET";
+
+	__block NSData *result = nil;
+	__block long status = 0;
+	__block NSError *reqErr = nil;
+	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+
+	NSURLSessionDataTask *task = [anisette_session() dataTaskWithRequest:req
+	    completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+		    if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			    status = ((NSHTTPURLResponse *)resp).statusCode;
+		    }
+		    reqErr = err;
+		    if (status == 200 && data.length > 0) {
+			    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+			    if ([obj isKindOfClass:[NSDictionary class]]) {
+				    id b64 = ((NSDictionary *)obj)[@"kbsync"];
+				    if ([b64 isKindOfClass:[NSString class]] && [(NSString *)b64 length] > 0) {
+					    result = [[NSData alloc] initWithBase64EncodedString:(NSString *)b64 options:0];
+				    }
+			    }
+		    }
+		    dispatch_semaphore_signal(sem);
+	    }];
+	[task resume];
+	long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
+	g_in_fetch = 0;
+
+	if (waited != 0) {
+		[task cancel];
+		say("hakios: anisette[%s]: kbsync timeout\n", getprogname());
+		return nil;
+	}
+	if (result.length == 0) {
+		say("hakios: anisette[%s]: kbsync failed status=%ld err=%ld\n",
+		    getprogname(), status, reqErr ? (long)reqErr.code : 0L);
+		return nil;
+	}
+	return result;
+}
+
+static NSString *
+fetch_sapd_signature_b64(NSData *body)
+{
+	if (g_in_fetch || body.length == 0) {
+		return nil;
+	}
+	g_in_fetch = 1;
+	NSURL *url = [NSURL URLWithString:@HAKIOS_SAPD_SIGN_URL];
+	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+	                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+	                                               timeoutInterval:14.0];
+	req.HTTPMethod = @"POST";
+	req.HTTPBody = body;
+	[req setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+
+	__block NSData *sig = nil;
+	__block long status = 0;
+	__block NSError *reqErr = nil;
+	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+
+	NSURLSessionDataTask *task = [anisette_session() dataTaskWithRequest:req
+	    completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+		    if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			    status = ((NSHTTPURLResponse *)resp).statusCode;
+		    }
+		    reqErr = err;
+		    if (status == 200 && data.length > 0) {
+			    sig = data;
+		    }
+		    dispatch_semaphore_signal(sem);
+	    }];
+	[task resume];
+	long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
+	g_in_fetch = 0;
+
+	if (waited != 0) {
+		[task cancel];
+		say("hakios: anisette[%s]: sapd sign timeout\n", getprogname());
+		return nil;
+	}
+	if (sig.length == 0) {
+		say("hakios: anisette[%s]: sapd sign failed status=%ld err=%ld\n",
+		    getprogname(), status, reqErr ? (long)reqErr.code : 0L);
+		return nil;
+	}
+	return [sig base64EncodedStringWithOptions:0];
+}
+
 static id
 ams_binary_promise_success(void)
 {
@@ -1059,7 +1185,193 @@ hook_ak_add_udid(id self, SEL _cmd)
 	}
 }
 
-/* --- akd only: log sanitized GSA Response.Status.ec without personal data --- */
+/* --- accountsd -> appstored: capture passwordToken (never logged) for buyProduct X-Token --- */
+
+static void
+maybe_capture_store_xtoken(id obj)
+{
+	if (!g_is_accountsd || ![obj isKindOfClass:[NSDictionary class]]) {
+		return;
+	}
+	NSDictionary *dict = (NSDictionary *)obj;
+	id tokObj = dict[@"passwordToken"];
+	if (![tokObj isKindOfClass:[NSString class]]) {
+		return;
+	}
+	NSString *tok = (NSString *)tokObj;
+	if (tok.length < 8 || tok.length >= 2048 || [tok containsString:@"\n"] || [tok containsString:@"\r"]) {
+		return;
+	}
+	id dsidObj = dict[@"dsPersonId"];
+	if (dsidObj == nil && [dict[@"accountInfo"] isKindOfClass:[NSDictionary class]]) {
+		dsidObj = ((NSDictionary *)dict[@"accountInfo"])[@"dsPersonId"];
+	}
+	NSString *dsidStr = nil;
+	if ([dsidObj isKindOfClass:[NSString class]]) {
+		dsidStr = (NSString *)dsidObj;
+	} else if ([dsidObj isKindOfClass:[NSNumber class]]) {
+		dsidStr = [(NSNumber *)dsidObj stringValue];
+	}
+	if (dsidStr.length == 0 || dsidStr.length > 20) {
+		return;
+	}
+	for (NSUInteger i = 0; i < dsidStr.length; i++) {
+		unichar c = [dsidStr characterAtIndex:i];
+		if (c < '0' || c > '9') {
+			return;
+		}
+	}
+	char buf[2112];
+	int n = snprintf(buf, sizeof(buf), "%s\n%s\n", dsidStr.UTF8String, tok.UTF8String);
+	if (n <= 0 || n >= (int)sizeof(buf)) {
+		return;
+	}
+	char tmpPath[128];
+	snprintf(tmpPath, sizeof(tmpPath), "%s.tmp.%d", HAKIOS_STORE_XTOKEN_PATH, (int)getpid());
+	int fd = open(tmpPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		return;
+	}
+	ssize_t wr = write(fd, buf, (size_t)n);
+	int rc_chmod = fchmod(fd, 0600);
+	close(fd);
+	if (wr != n || rc_chmod != 0 || rename(tmpPath, HAKIOS_STORE_XTOKEN_PATH) != 0) {
+		unlink(tmpPath);
+		return;
+	}
+	NSMutableArray *topKeys = [NSMutableArray array];
+	for (id k in [[dict allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		if ([k isKindOfClass:[NSString class]]) {
+			[topKeys addObject:k];
+		}
+	}
+	char keysBuf[160];
+	strlcpy(keysBuf, [[topKeys componentsJoinedByString:@","] UTF8String], sizeof(keysBuf));
+	say("hakios: anisette[accountsd]: captured store passwordToken (len=%lu) keys=[%.140s]\n",
+	    (unsigned long)tok.length, keysBuf);
+}
+
+static const char *
+safe_short_tag(id obj, char *buf, size_t cap)
+{
+	if (buf == NULL || cap == 0) {
+		return "";
+	}
+	buf[0] = '\0';
+	if ([obj isKindOfClass:[NSNumber class]]) {
+		snprintf(buf, cap, "%ld", [(NSNumber *)obj longValue]);
+		return buf;
+	}
+	if ([obj isKindOfClass:[NSString class]]) {
+		NSString *s = (NSString *)obj;
+		if (s.length == 0 || s.length >= cap || [s containsString:@"@"] || [s containsString:@"://"]) {
+			return "";
+		}
+		strlcpy(buf, s.UTF8String, cap);
+	}
+	return buf;
+}
+
+static void
+maybe_log_appstored_store_resp(id obj)
+{
+	if (!g_is_appstored || ![obj isKindOfClass:[NSDictionary class]]) {
+		return;
+	}
+	NSDictionary *dict = (NSDictionary *)obj;
+	if (dict[@"dialog"] == nil && dict[@"failureType"] == nil &&
+	    dict[@"songList"] == nil && dict[@"jingleDocType"] == nil &&
+	    dict[@"action"] == nil) {
+		return;
+	}
+	NSMutableArray *topKeys = [NSMutableArray array];
+	for (id k in [[dict allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		if ([k isKindOfClass:[NSString class]]) {
+			[topKeys addObject:k];
+		}
+	}
+	char keysBuf[96];
+	strlcpy(keysBuf, [[topKeys componentsJoinedByString:@","] UTF8String], sizeof(keysBuf));
+	char ftBuf[24], jingleBuf[32], dlgIdBuf[48], dlgKindBuf[24], okKindBuf[24], dlgKeysBuf[80];
+	dlgIdBuf[0] = '\0';
+	dlgKindBuf[0] = '\0';
+	okKindBuf[0] = '\0';
+	dlgKeysBuf[0] = '\0';
+	safe_short_tag(dict[@"failureType"], ftBuf, sizeof(ftBuf));
+	safe_short_tag(dict[@"jingleDocType"], jingleBuf, sizeof(jingleBuf));
+	unsigned long songs = [dict[@"songList"] isKindOfClass:[NSArray class]]
+	    ? (unsigned long)[(NSArray *)dict[@"songList"] count] : 0UL;
+	if ([dict[@"dialog"] isKindOfClass:[NSDictionary class]]) {
+		NSDictionary *dlg = (NSDictionary *)dict[@"dialog"];
+		safe_short_tag(dlg[@"dialogId"] ?: dlg[@"id"], dlgIdBuf, sizeof(dlgIdBuf));
+		safe_short_tag(dlg[@"kind"], dlgKindBuf, sizeof(dlgKindBuf));
+		if ([dlg[@"okButtonAction"] isKindOfClass:[NSDictionary class]]) {
+			safe_short_tag(((NSDictionary *)dlg[@"okButtonAction"])[@"kind"], okKindBuf, sizeof(okKindBuf));
+		}
+		NSMutableArray *dk = [NSMutableArray array];
+		for (id k in [[dlg allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+			if ([k isKindOfClass:[NSString class]]) {
+				[dk addObject:k];
+			}
+		}
+		strlcpy(dlgKeysBuf, [[dk componentsJoinedByString:@","] UTF8String], sizeof(dlgKeysBuf));
+	}
+	say("hakios: anisette[appstored]: store_resp ft=%s jingle=%s songs=%lu dlg_id=%s dlg_kind=%s ok_kind=%s keys=[%.80s] dlg_keys=[%.70s]\n",
+	    ftBuf, jingleBuf, songs, dlgIdBuf, dlgKindBuf, okKindBuf, keysBuf, dlgKeysBuf);
+}
+
+static NSString *
+load_store_xtoken_for_dsid(NSString *dsidStr)
+{
+	if (dsidStr.length == 0 || dsidStr.length > 20) {
+		return nil;
+	}
+	int fd = open(HAKIOS_STORE_XTOKEN_PATH, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return nil;
+	}
+	char buf[2112];
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) {
+		return nil;
+	}
+	buf[n] = '\0';
+	char *nl = strchr(buf, '\n');
+	if (nl == NULL) {
+		return nil;
+	}
+	*nl = '\0';
+	if (strcmp(buf, dsidStr.UTF8String) != 0) {
+		return nil;
+	}
+	char *tok = nl + 1;
+	size_t tlen = strlen(tok);
+	while (tlen > 0 && (tok[tlen - 1] == '\r' || tok[tlen - 1] == '\n')) {
+		tok[--tlen] = '\0';
+	}
+	if (tlen < 8 || tlen >= 2048) {
+		return nil;
+	}
+	return [NSString stringWithUTF8String:tok];
+}
+
+/* --- akd: log sanitized GSA Response.Status.ec; accountsd: capture store passwordToken --- */
+
+static id (*g_orig_json_with_data)(id, SEL, NSData *, NSJSONReadingOptions, NSError **);
+static id
+hook_json_with_data(id self, SEL _cmd, NSData *data, NSJSONReadingOptions opt, NSError **err)
+{
+	id obj = g_orig_json_with_data != NULL ? g_orig_json_with_data(self, _cmd, data, opt, err) : nil;
+	if ((g_is_accountsd || g_is_appstored) && !g_in_fetch && [obj isKindOfClass:[NSDictionary class]]) {
+		if (g_is_accountsd) {
+			maybe_capture_store_xtoken(obj);
+		} else {
+			maybe_log_appstored_store_resp(obj);
+		}
+	}
+	return obj;
+}
 
 static id (*g_orig_plist_with_data)(id, SEL, NSData *, NSPropertyListReadOptions, NSPropertyListFormat *, NSError **);
 static id
@@ -1067,7 +1379,19 @@ hook_plist_with_data(id self, SEL _cmd, NSData *data, NSPropertyListReadOptions 
     NSPropertyListFormat *fmt, NSError **err)
 {
 	id obj = g_orig_plist_with_data != NULL ? g_orig_plist_with_data(self, _cmd, data, opt, fmt, err) : nil;
-	if (!g_is_akd || g_in_plist || g_in_fetch || ![obj isKindOfClass:[NSDictionary class]]) {
+	if ((!g_is_akd && !g_is_accountsd && !g_is_appstored) || g_in_plist || g_in_fetch || ![obj isKindOfClass:[NSDictionary class]]) {
+		return obj;
+	}
+	if (g_is_accountsd) {
+		g_in_plist = 1;
+		maybe_capture_store_xtoken(obj);
+		g_in_plist = 0;
+		return obj;
+	}
+	if (g_is_appstored) {
+		g_in_plist = 1;
+		maybe_log_appstored_store_resp(obj);
+		g_in_plist = 0;
 		return obj;
 	}
 	g_in_plist = 1;
@@ -1262,6 +1586,107 @@ rewrite_outbound_request(NSURLRequest *req)
 			}
 		}
 		return req;
+	}
+
+	if (g_is_store_auth &&
+	    [req.HTTPMethod.uppercaseString isEqualToString:@"POST"] &&
+	    [path hasSuffix:@"/buyProduct"]) {
+		NSDictionary *hdrs = req.allHTTPHeaderFields;
+		id xtObj = dict_get_key_ci(hdrs, @"X-Token");
+		id xdObj = dict_get_key_ci(hdrs, @"X-Dsid");
+		int has_xtoken = ([xtObj isKindOfClass:[NSString class]] && [(NSString *)xtObj length] > 0) ? 1 : 0;
+		int has_xdsid = ([xdObj isKindOfClass:[NSString class]] && [(NSString *)xdObj length] > 0) ? 1 : 0;
+		int has_sig = ([dict_get_key_ci(hdrs, @"X-Apple-ActionSignature") isKindOfClass:[NSString class]] &&
+		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-ActionSignature") length] > 0) ? 1 : 0;
+		int has_amd = ([dict_get_key_ci(hdrs, @"X-Apple-AMD") isKindOfClass:[NSString class]] &&
+		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-AMD") length] > 0 &&
+		    [dict_get_key_ci(hdrs, @"X-Apple-AMD-M") isKindOfClass:[NSString class]] &&
+		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-AMD-M") length] > 0) ? 1 : 0;
+		int has_md = ([dict_get_key_ci(hdrs, @"X-Apple-I-MD") isKindOfClass:[NSString class]] &&
+		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-I-MD") length] > 0 &&
+		    [dict_get_key_ci(hdrs, @"X-Apple-I-MD-M") isKindOfClass:[NSString class]] &&
+		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-I-MD-M") length] > 0) ? 1 : 0;
+		NSString *dsidStr = [xdObj isKindOfClass:[NSString class]] ? (NSString *)xdObj : nil;
+		int inj_xtoken = 0;
+		int had_kbsync = 0;
+		int inj_kbsync = 0;
+		char keysBuf[160];
+		keysBuf[0] = '\0';
+		NSMutableURLRequest *mreq = nil;
+		if (!has_xtoken && dsidStr.length > 0) {
+			NSString *xt = load_store_xtoken_for_dsid(dsidStr);
+			if (xt.length > 0) {
+				mreq = [req mutableCopy];
+				[mreq setValue:xt forHTTPHeaderField:@"X-Token"];
+				inj_xtoken = 1;
+			}
+		}
+		NSData *body = req.HTTPBody;
+		if (body.length > 0 && body.length < 65536) {
+			g_in_plist = 1;
+			id pl = [NSPropertyListSerialization propertyListWithData:body
+			                                                  options:NSPropertyListMutableContainersAndLeaves
+			                                                   format:NULL
+			                                                    error:nil];
+			g_in_plist = 0;
+			if ([pl isKindOfClass:[NSMutableDictionary class]]) {
+				NSMutableDictionary *root = (NSMutableDictionary *)pl;
+				NSArray *rk = [[root allKeys] sortedArrayUsingSelector:@selector(compare:)];
+				NSMutableArray *knames = [NSMutableArray arrayWithCapacity:rk.count];
+				for (id k in rk) {
+					if ([k isKindOfClass:[NSString class]]) {
+						[knames addObject:k];
+					}
+				}
+				strlcpy(keysBuf, [[knames componentsJoinedByString:@","] UTF8String], sizeof(keysBuf));
+				had_kbsync = (root[@"kbsync"] != nil) ? 1 : 0;
+				NSString *guid = [root[@"guid"] isKindOfClass:[NSString class]] ? (NSString *)root[@"guid"] : nil;
+				if (guid.length == 0) {
+					NSURLComponents *comps = [NSURLComponents componentsWithURL:req.URL resolvingAgainstBaseURL:NO];
+					for (NSURLQueryItem *qi in comps.queryItems) {
+						if ([qi.name isEqualToString:@"guid"] && qi.value.length > 0) {
+							guid = qi.value;
+							break;
+						}
+					}
+				}
+				if (!had_kbsync && dsidStr.length > 0) {
+					NSData *kbData = fetch_kbsync_data(dsidStr, guid);
+					if (kbData.length > 0) {
+						root[@"kbsync"] = kbData;
+						NSData *newBody = [NSPropertyListSerialization dataWithPropertyList:root
+						                                                             format:NSPropertyListXMLFormat_v1_0
+						                                                            options:0
+						                                                              error:nil];
+						if (newBody.length > 0) {
+							if (mreq == nil) {
+								mreq = [req mutableCopy];
+							}
+							mreq.HTTPBody = newBody;
+							[mreq setValue:[NSString stringWithFormat:@"%lu", (unsigned long)newBody.length]
+							    forHTTPHeaderField:@"Content-Length"];
+							inj_kbsync = 1;
+						}
+					}
+				}
+			}
+		}
+		NSData *finalBody = (mreq != nil && mreq.HTTPBody != nil) ? mreq.HTTPBody : body;
+		int inj_sig = 0;
+		if (finalBody.length > 0) {
+			NSString *sigB64 = fetch_sapd_signature_b64(finalBody);
+			if (sigB64.length > 0) {
+				if (mreq == nil) {
+					mreq = [req mutableCopy];
+				}
+				[mreq setValue:sigB64 forHTTPHeaderField:@"X-Apple-ActionSignature"];
+				inj_sig = 1;
+			}
+		}
+		unsigned long bodyLen = (unsigned long)finalBody.length;
+		say("hakios: anisette[%s]: buyProduct has_xtoken=%d inj_xtoken=%d has_xdsid=%d has_sig=%d inj_sig=%d has_amd=%d has_md=%d had_kbsync=%d inj_kbsync=%d keys=[%.120s] body=%lu\n",
+		    getprogname(), has_xtoken, inj_xtoken, has_xdsid, has_sig, inj_sig, has_amd, has_md, had_kbsync, inj_kbsync, keysBuf, bodyLen);
+		return mreq != nil ? mreq : req;
 	}
 
 	if ((g_is_accountsd || g_is_preferences) &&
@@ -1479,6 +1904,7 @@ static int g_hook_ak_aps;
 static int g_hook_ak_ci;
 static int g_hook_ak_udid;
 static int g_hook_plist;
+static int g_hook_json;
 static int g_hook_aias;
 static int g_hook_aias_data;
 static int g_hook_ctrl_sync;
@@ -1562,6 +1988,15 @@ try_install_hooks(void)
 		    false, (IMP)hook_aias_did_data, (IMP *)&g_orig_aias_did_data, "AIASSession didReceiveData:");
 	}
 
+	if (g_is_accountsd || g_is_appstored) {
+		Class plistCls = objc_getClass("NSPropertyListSerialization");
+		swizzle_once(&g_hook_plist, plistCls, "propertyListWithData:options:format:error:",
+		    true, (IMP)hook_plist_with_data, (IMP *)&g_orig_plist_with_data, "NSPropertyListSerialization propertyListWithData:");
+		Class jsonCls = objc_getClass("NSJSONSerialization");
+		swizzle_once(&g_hook_json, jsonCls, "JSONObjectWithData:options:error:",
+		    true, (IMP)hook_json_with_data, (IMP *)&g_orig_json_with_data, "NSJSONSerialization JSONObjectWithData:");
+	}
+
 	if (is_auth_ui_proc()) {
 		Class mreqCls = objc_getClass("NSMutableURLRequest");
 		swizzle_once(&g_hook_ak_ci, mreqCls, "ak_addClientInfoHeader",
@@ -1636,6 +2071,7 @@ hakios_anisette_init(void)
 	g_is_akd = (strcmp(prog, "akd") == 0);
 	g_is_accountsd = (strcmp(prog, "accountsd") == 0);
 	g_is_appstore = (strcmp(prog, "AppStore") == 0);
+	g_is_appstored = (strcmp(prog, "appstored") == 0);
 	g_is_store_auth = g_is_accountsd ||
 	    strcmp(prog, "amsaccountsd") == 0 ||
 	    strcmp(prog, "AppStore") == 0 ||
