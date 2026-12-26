@@ -12,6 +12,7 @@
  * Never logs passwords, emails, OTPs, MIDs, tokens, or device identifiers.
  */
 #import <Foundation/Foundation.h>
+#include <Security/Security.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
@@ -1062,6 +1063,54 @@ hook_ams_sync(id self, SEL _cmd)
 	return g_orig_ams_sync != NULL ? g_orig_ams_sync(self, _cmd) : nil;
 }
 
+/* --- appstored: log sanitized non-200 buyProduct response bodies --- */
+
+static void (*g_orig_ams_did_data)(id, SEL, id, id, NSData *);
+static void
+hook_ams_did_data(id self, SEL _cmd, id session, id dataTask, NSData *data)
+{
+	if (g_is_appstored && dataTask != nil && [dataTask respondsToSelector:@selector(response)]) {
+		id resp = ((id (*)(id, SEL))objc_msgSend)(dataTask, @selector(response));
+		if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			NSHTTPURLResponse *hresp = (NSHTTPURLResponse *)resp;
+			long st = hresp.statusCode;
+			NSString *path = hresp.URL.path ?: @"";
+			if (st != 200 && [path hasSuffix:@"/buyProduct"]) {
+				NSDictionary *hdrs = hresp.allHeaderFields;
+				id ctObj = dict_get_key_ci(hdrs, @"Content-Type");
+				const char *ct = [ctObj isKindOfClass:[NSString class]] ? [(NSString *)ctObj UTF8String] : "";
+				char preview[260];
+				size_t len = data.length;
+				size_t n = len < 256 ? len : 256;
+				const uint8_t *bytes = (const uint8_t *)data.bytes;
+				int has_at = 0;
+				for (size_t i = 0; i < n && bytes != NULL; i++) {
+					uint8_t c = bytes[i];
+					if (c == '@') {
+						has_at = 1;
+					}
+					if (c == '\r' || c == '\n') {
+						preview[i] = ' ';
+					} else if (c >= 0x20 && c <= 0x7e) {
+						preview[i] = (char)c;
+					} else {
+						preview[i] = '.';
+					}
+				}
+				preview[bytes != NULL ? n : 0] = '\0';
+				if (has_at) {
+					strlcpy(preview, "<REDACTED>", sizeof(preview));
+				}
+				say("hakios: anisette[appstored]: buyProduct http=%ld len=%lu ct=%.40s body=[%s]\n",
+				    st, (unsigned long)len, ct, preview);
+			}
+		}
+	}
+	if (g_orig_ams_did_data != NULL) {
+		g_orig_ams_did_data(self, _cmd, session, dataTask, data);
+	}
+}
+
 static void
 sanitize_ams_finish(id *resultPtr, NSError **errorPtr, const char *where)
 {
@@ -1595,7 +1644,25 @@ rewrite_outbound_request(NSURLRequest *req)
 		id xtObj = dict_get_key_ci(hdrs, @"X-Token");
 		id xdObj = dict_get_key_ci(hdrs, @"X-Dsid");
 		int has_xtoken = ([xtObj isKindOfClass:[NSString class]] && [(NSString *)xtObj length] > 0) ? 1 : 0;
+		unsigned long xt_len = [xtObj isKindOfClass:[NSString class]] ? (unsigned long)[(NSString *)xtObj length] : 0UL;
 		int has_xdsid = ([xdObj isKindOfClass:[NSString class]] && [(NSString *)xdObj length] > 0) ? 1 : 0;
+		int has_cookie = ([dict_get_key_ci(hdrs, @"Cookie") isKindOfClass:[NSString class]] &&
+		    [(NSString *)dict_get_key_ci(hdrs, @"Cookie") length] > 0) ? 1 : 0;
+		int has_sf = ([dict_get_key_ci(hdrs, @"X-Apple-Store-Front") isKindOfClass:[NSString class]] &&
+		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-Store-Front") length] > 0) ? 1 : 0;
+		char qkeysBuf[84];
+		qkeysBuf[0] = '\0';
+		NSURLComponents *urlComps = [NSURLComponents componentsWithURL:req.URL resolvingAgainstBaseURL:NO];
+		if (urlComps.queryItems.count > 0) {
+			NSMutableArray *qnames = [NSMutableArray arrayWithCapacity:urlComps.queryItems.count];
+			for (NSURLQueryItem *qi in urlComps.queryItems) {
+				if (qi.name.length > 0) {
+					[qnames addObject:qi.name];
+				}
+			}
+			[qnames sortUsingSelector:@selector(compare:)];
+			strlcpy(qkeysBuf, [[qnames componentsJoinedByString:@","] UTF8String], sizeof(qkeysBuf));
+		}
 		int has_sig = ([dict_get_key_ci(hdrs, @"X-Apple-ActionSignature") isKindOfClass:[NSString class]] &&
 		    [(NSString *)dict_get_key_ci(hdrs, @"X-Apple-ActionSignature") length] > 0) ? 1 : 0;
 		int has_amd = ([dict_get_key_ci(hdrs, @"X-Apple-AMD") isKindOfClass:[NSString class]] &&
@@ -1684,8 +1751,8 @@ rewrite_outbound_request(NSURLRequest *req)
 			}
 		}
 		unsigned long bodyLen = (unsigned long)finalBody.length;
-		say("hakios: anisette[%s]: buyProduct has_xtoken=%d inj_xtoken=%d has_xdsid=%d has_sig=%d inj_sig=%d has_amd=%d has_md=%d had_kbsync=%d inj_kbsync=%d keys=[%.120s] body=%lu\n",
-		    getprogname(), has_xtoken, inj_xtoken, has_xdsid, has_sig, inj_sig, has_amd, has_md, had_kbsync, inj_kbsync, keysBuf, bodyLen);
+		say("hakios: anisette[%s]: buyProduct has_xtoken=%d inj_xtoken=%d xt_len=%lu has_xdsid=%d has_sig=%d inj_sig=%d has_amd=%d has_md=%d had_kbsync=%d inj_kbsync=%d has_cookie=%d has_sf=%d qkeys=[%.80s] keys=[%.80s] body=%lu\n",
+		    getprogname(), has_xtoken, inj_xtoken, xt_len, has_xdsid, has_sig, inj_sig, has_amd, has_md, had_kbsync, inj_kbsync, has_cookie, has_sf, qkeysBuf, keysBuf, bodyLen);
 		return mreq != nil ? mreq : req;
 	}
 
@@ -1914,6 +1981,7 @@ static int g_hook_ctrl_legacy;
 static int g_hook_ams_hdrs;
 static int g_hook_ams_prov;
 static int g_hook_ams_sync;
+static int g_hook_ams_did_data;
 static int g_hook_amsprom_finish;
 static int g_hook_amsmprom_finish;
 static int g_hook_amsmprom_cfinish_log;
@@ -2032,6 +2100,12 @@ try_install_hooks(void)
 	Class amsSync = objc_getClass("AMSAnisetteSyncTask");
 	swizzle_once(&g_hook_ams_sync, amsSync, "performSync",
 	    false, (IMP)hook_ams_sync, (IMP *)&g_orig_ams_sync, "AMSAnisetteSyncTask performSync");
+	if (g_is_appstored) {
+		Class amsSess = objc_getClass("AMSURLSession");
+		swizzle_once(&g_hook_ams_did_data, amsSess, "URLSession:dataTask:didReceiveData:",
+		    false, (IMP)hook_ams_did_data, (IMP *)&g_orig_ams_did_data,
+		    "AMSURLSession didReceiveData:");
+	}
 	if (g_is_store_auth) {
 		Class amsProm = objc_getClass("AMSPromise");
 		swizzle_once(&g_hook_amsprom_finish, amsProm, "finishWithResult:error:",
@@ -2059,6 +2133,76 @@ on_image_added(const struct mach_header *mh, intptr_t slide)
 	(void)slide;
 	try_install_hooks();
 }
+
+/* --- Keychain access-control fallback without SEP/ACM --- */
+
+static CFMutableDictionaryRef
+strip_sep_access_control(CFDictionaryRef dict, bool addDefaultAccessible)
+{
+	if (dict == NULL) {
+		return NULL;
+	}
+	CFMutableDictionaryRef m = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, dict);
+	if (m == NULL) {
+		return NULL;
+	}
+	CFDictionaryRemoveValue(m, kSecAttrAccessControl);
+	CFDictionaryRemoveValue(m, kSecUseAuthenticationContext);
+	CFTypeRef acc = CFDictionaryGetValue(m, kSecAttrAccessible);
+	if (acc != NULL && CFEqual(acc, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly)) {
+		CFDictionarySetValue(m, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
+	} else if (addDefaultAccessible && acc == NULL) {
+		CFDictionarySetValue(m, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
+	}
+	return m;
+}
+
+static OSStatus
+hook_SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result)
+{
+	OSStatus rc = SecItemAdd(attributes, result);
+	if ((rc == errSecAuthFailed || rc == errSecInteractionNotAllowed) && attributes != NULL) {
+		CFMutableDictionaryRef m = strip_sep_access_control(attributes, true);
+		if (m != NULL) {
+			OSStatus rc2 = SecItemAdd(m, result);
+			CFRelease(m);
+			say("hakios: anisette[%s]: SecItemAdd rc=%d -> retry(strip_acl) rc=%d\n",
+			    getprogname(), (int)rc, (int)rc2);
+			return rc2;
+		}
+	}
+	return rc;
+}
+
+static OSStatus
+hook_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate)
+{
+	OSStatus rc = SecItemUpdate(query, attributesToUpdate);
+	if ((rc == errSecAuthFailed || rc == errSecInteractionNotAllowed) &&
+	    (query != NULL || attributesToUpdate != NULL)) {
+		CFMutableDictionaryRef mq = strip_sep_access_control(query, false);
+		CFMutableDictionaryRef ma = strip_sep_access_control(attributesToUpdate, false);
+		OSStatus rc2 = SecItemUpdate(mq != NULL ? mq : query, ma != NULL ? ma : attributesToUpdate);
+		if (mq != NULL) {
+			CFRelease(mq);
+		}
+		if (ma != NULL) {
+			CFRelease(ma);
+		}
+		say("hakios: anisette[%s]: SecItemUpdate rc=%d -> retry(strip_acl) rc=%d\n",
+		    getprogname(), (int)rc, (int)rc2);
+		return rc2;
+	}
+	return rc;
+}
+
+static const struct {
+	const void *replacement;
+	const void *replacee;
+} g_secitem_interpose[] __attribute__((used, section("__DATA,__interpose"))) = {
+	{ (const void *)hook_SecItemAdd, (const void *)SecItemAdd },
+	{ (const void *)hook_SecItemUpdate, (const void *)SecItemUpdate },
+};
 
 __attribute__((constructor))
 static void

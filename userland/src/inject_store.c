@@ -1088,10 +1088,32 @@ new_updateStorefront(id self, SEL cmd, void *account)
 	return NULL;
 }
 
+static bool
+is_real_signed_in_account(id account)
+{
+	if (account == NULL) {
+		return false;
+	}
+	SEL dsid_sel = sel_registerName("ams_DSID");
+	if (!((BOOL (*)(id, SEL, SEL))objc_msgSend)(account, sel_registerName("respondsToSelector:"), dsid_sel)) {
+		return false;
+	}
+	return ((id (*)(id, SEL))objc_msgSend)(account, dsid_sel) != NULL;
+}
+
 static void *(*old_addCookiesBlocking)(id, SEL, void *, void *, void *, void *);
 static void *
 new_addCookiesBlocking(id self, SEL cmd, void *account, void *client, void *bag, void *cleanup)
 {
+	if (is_real_signed_in_account((id)account) && old_addCookiesBlocking != NULL) {
+		static int passed;
+		if (passed < 4) {
+			passed++;
+			say("hakios: store(%s): ams_addCookiesForAccount: passed through for signed-in account\n",
+			    who_i_am());
+		}
+		return old_addCookiesBlocking(self, cmd, account, client, bag, cleanup);
+	}
 	(void)self;
 	(void)cmd;
 	(void)account;
@@ -6874,6 +6896,16 @@ new_active_account(id self, SEL cmd)
 	if (me != NULL && strcmp(me, "amsaccountsd") == 0) {
 		return old_active_account != NULL ? old_active_account(self, cmd) : NULL;
 	}
+	id real = old_active_account != NULL ? old_active_account(self, cmd) : NULL;
+	if (is_real_signed_in_account(real)) {
+		static int told_real;
+		if (told_real < 4) {
+			told_real++;
+			say("hakios: store(%s): ams_activeiTunesAccount returned real signed-in account\n",
+			    who_i_am());
+		}
+		return real;
+	}
 	(void)cmd;
 	return local_account_of(self, "ams_activeiTunesAccount");
 }
@@ -6885,6 +6917,16 @@ new_active_account_type(id self, SEL cmd, void *media_type)
 
 	if (me != NULL && strcmp(me, "amsaccountsd") == 0) {
 		return old_active_account_type != NULL ? old_active_account_type(self, cmd, media_type) : NULL;
+	}
+	id real = old_active_account != NULL ? old_active_account(self, sel_registerName("ams_activeiTunesAccount")) : NULL;
+	if (is_real_signed_in_account(real) && old_active_account_type != NULL) {
+		static int told_real_type;
+		if (told_real_type < 4) {
+			told_real_type++;
+			say("hakios: store(%s): ams_activeiTunesAccountForMediaType: passed through for signed-in account\n",
+			    who_i_am());
+		}
+		return old_active_account_type(self, cmd, media_type);
 	}
 	id account = local_account_of(self, "ams_activeiTunesAccountForMediaType:");
 	Class promise_class;

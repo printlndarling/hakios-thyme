@@ -492,7 +492,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 					-framework Foundation -framework Security \
 					-o obj/redwood_anisetted
 				if [ -n "${LDID:-}" ]; then "$LDID" -S obj/redwood_anisetted; fi
-				$DYN -dynamiclib -install_name /redwood/lib/libhakios.anisette.dylib -framework Foundation -lobjc -fobjc-arc -Wall -Wextra \
+				$DYN -dynamiclib -install_name /redwood/lib/libhakios.anisette.dylib -framework Foundation -framework Security -lobjc -fobjc-arc -Wall -Wextra \
 					-o obj/libhakios.anisette.dylib src/inject_anisette.m
 			fi
 		fi
