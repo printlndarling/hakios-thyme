@@ -32,6 +32,7 @@
 #define HAKIOS_ANISETTE_URL           "http://127.0.0.1:6969/"
 #define HAKIOS_ANISETTE_REPROV_URL    "http://127.0.0.1:6969/reprovision"
 #define HAKIOS_ANISETTE_DEFAULT_RINFO 17106176ULL
+#define HAKIOS_ANISETTE_GSA_UA        "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
 #define HAKIOS_ANISETTE_LOG_PATH      "/private/var/tmp/hakios_anisette.log"
 
 static bool g_is_akd;
@@ -144,6 +145,21 @@ dict_set_key_ci(NSMutableDictionary *dict, NSString *key, id value)
 		}
 	}
 	dict[key] = value;
+}
+
+static void
+dict_remove_key_ci(NSMutableDictionary *dict, NSString *key)
+{
+	if (dict == nil || key == nil) {
+		return;
+	}
+	NSArray *keys = [dict allKeys];
+	for (id k in keys) {
+		if ([k isKindOfClass:[NSString class]] &&
+		    [(NSString *)k caseInsensitiveCompare:key] == NSOrderedSame) {
+			[dict removeObjectForKey:k];
+		}
+	}
 }
 
 static id
@@ -328,6 +344,12 @@ align_cpd_dict(NSMutableDictionary *mCpd, NSDictionary *raw, NSDictionary *md)
 		}
 		say("hakios: anisette[akd]: cpd keys=[%s]\n",
 		    [[names componentsJoinedByString:@","] UTF8String]);
+	}
+
+	dict_remove_key_ci(mCpd, @"X-Apple-I-SRL-NO");
+	id ctime = raw[@"X-Apple-I-Client-Time"];
+	if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
+		dict_set_key_ci(mCpd, @"X-Apple-I-Client-Time", ctime);
 	}
 
 	id gsaCi = raw[@"X-Redwood-GSA-Client-Info"];
@@ -774,7 +796,16 @@ hook_aias_req(id self, SEL _cmd, id url, id data, id clientInfo,
 				dict_set_key_ci(mHdrs, @"X-Apple-I-Provisioning-Device-Id", gsaDevId);
 			}
 			for (NSString *k in md) {
+				if ([k isEqualToString:@"X-Apple-I-SRL-NO"]) {
+					continue;
+				}
 				dict_set_key_ci(mHdrs, k, md[k]);
+			}
+			dict_remove_key_ci(mHdrs, @"X-Apple-I-SRL-NO");
+			dict_set_key_ci(mHdrs, @"User-Agent", @HAKIOS_ANISETTE_GSA_UA);
+			id ctime = raw[@"X-Apple-I-Client-Time"];
+			if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
+				dict_set_key_ci(mHdrs, @"X-Apple-I-Client-Time", ctime);
 			}
 			effHdrs = [mHdrs copy];
 
@@ -847,7 +878,16 @@ rewrite_outbound_request(NSURLRequest *req)
 	}
 	NSMutableURLRequest *mreq = [req mutableCopy];
 	for (NSString *k in md) {
+		if ([k isEqualToString:@"X-Apple-I-SRL-NO"]) {
+			continue;
+		}
 		[mreq setValue:md[k] forHTTPHeaderField:k];
+	}
+	[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
+	[mreq setValue:@HAKIOS_ANISETTE_GSA_UA forHTTPHeaderField:@"User-Agent"];
+	id ctime = raw[@"X-Apple-I-Client-Time"];
+	if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
+		[mreq setValue:(NSString *)ctime forHTTPHeaderField:@"X-Apple-I-Client-Time"];
 	}
 	id ci = raw[@"X-Redwood-GSA-Client-Info"];
 	if ([ci isKindOfClass:[NSString class]] && [(NSString *)ci length] > 0) {

@@ -1527,11 +1527,9 @@ struct AnisetteState {
 
 	bool provision_locked(bool force_reset) {
 		if (force_reset) {
-			profile.reset();
-			unlink(prof_path().c_str());
 			rw_ani_backoff_on_success(&gsa_backoff);
 		}
-		if (profile) return true;
+		if (!force_reset && profile) return true;
 		int64_t now_ms = rw_ani_monotonic_ms();
 		if (!force_reset && rw_ani_backoff_is_open(&gsa_backoff, now_ms)) {
 			return false;
@@ -1559,7 +1557,7 @@ struct AnisetteState {
 		if (st != 200 || !bagData.length) {
 			int64_t dms = rw_ani_backoff_on_failure(&gsa_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
 			fprintf(stderr, "[redwood_anisetted] lookup failed http=%ld (backoff=%lldms)\n", st, (long long)dms);
-			return false;
+			return profile != nullptr;
 		}
 		NSDictionary *bagPl = [NSPropertyListSerialization propertyListWithData:bagData options:0 format:NULL error:nil];
 		NSDictionary *urls = [bagPl isKindOfClass:[NSDictionary class]] ? bagPl[@"urls"] : nil;
@@ -1569,7 +1567,7 @@ struct AnisetteState {
 		    ![endUrl isKindOfClass:[NSString class]] || !endUrl.length) {
 			(void)rw_ani_backoff_on_failure(&gsa_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
 			fprintf(stderr, "[redwood_anisetted] lookup missing provisioning URLs\n");
-			return false;
+			return profile != nullptr;
 		}
 
 		hdrs[@"X-Apple-I-Client-Time"] = rw_safe_nsstr(iso_utc_now().c_str(), @"");
@@ -1579,8 +1577,9 @@ struct AnisetteState {
 		NSData *spimResp = https_apple_ipv4(@"POST", startUrl, hdrs, [startXml dataUsingEncoding:NSUTF8StringEncoding], &st);
 		if (st != 200 || !spimResp.length) {
 			(void)rw_ani_backoff_on_failure(&gsa_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
-			fprintf(stderr, "[redwood_anisetted] midStartProvisioning failed http=%ld\n", st);
-			return false;
+			fprintf(stderr, "[redwood_anisetted] midStartProvisioning failed http=%ld (keeping old=%d)\n",
+			    st, profile != nullptr ? 1 : 0);
+			return profile != nullptr;
 		}
 		NSDictionary *spimPl = [NSPropertyListSerialization propertyListWithData:spimResp options:0 format:NULL error:nil];
 		NSDictionary *spimRespDict = [spimPl isKindOfClass:[NSDictionary class]] ? spimPl[@"Response"] : nil;
@@ -1642,8 +1641,9 @@ struct AnisetteState {
 			return true;
 		} catch (const std::exception &e) {
 			(void)rw_ani_backoff_on_failure(&gsa_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
-			fprintf(stderr, "[redwood_anisetted] provision exception: %s\n", e.what());
-			return false;
+			fprintf(stderr, "[redwood_anisetted] provision exception: %s (keeping old=%d)\n",
+			    e.what(), profile != nullptr ? 1 : 0);
+			return profile != nullptr;
 		}
 	}
 
