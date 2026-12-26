@@ -38,8 +38,15 @@
 
 static bool g_is_akd;
 static bool g_is_accountsd;
+static bool g_is_appstore;
 static bool g_is_store_auth;
 static bool g_is_preferences;
+
+static bool
+is_auth_ui_proc(void)
+{
+	return g_is_akd || g_is_appstore || g_is_preferences;
+}
 static __thread int g_in_fetch;
 static __thread int g_in_aias;
 static __thread int g_in_aps_probe;
@@ -113,7 +120,8 @@ is_gsa_host(NSString *host)
 	NSString *h = host.lowercaseString;
 	return [h isEqualToString:@"gsa.apple.com"] ||
 	    [h isEqualToString:@"gsas.apple.com"] ||
-	    [h isEqualToString:@"idmsa.apple.com"];
+	    [h isEqualToString:@"idmsa.apple.com"] ||
+	    [h isEqualToString:@"appleid.apple.com"];
 }
 
 static unsigned long long
@@ -763,6 +771,15 @@ hook_ams_headers(id self, SEL _cmd, id req, id account, NSInteger type, id bag)
 
 /* --- akd only: NSMutableURLRequest ak_addClientInfoHeader / ak_addDeviceUDIDHeader --- */
 
+static bool
+is_apple_auth_host_or_nil(NSString *host)
+{
+	if (host == nil) {
+		return true;
+	}
+	return is_gsa_host(host) || [host.lowercaseString hasSuffix:@".apple.com"];
+}
+
 static void (*g_orig_ak_add_ci)(id, SEL);
 static void
 hook_ak_add_ci(id self, SEL _cmd)
@@ -770,9 +787,9 @@ hook_ak_add_ci(id self, SEL _cmd)
 	if (g_orig_ak_add_ci != NULL) {
 		g_orig_ak_add_ci(self, _cmd);
 	}
-	if (g_is_akd && !g_in_fetch && [self isKindOfClass:[NSMutableURLRequest class]]) {
+	if (is_auth_ui_proc() && !g_in_fetch && [self isKindOfClass:[NSMutableURLRequest class]]) {
 		NSMutableURLRequest *mreq = (NSMutableURLRequest *)self;
-		if (is_gsa_host(mreq.URL.host)) {
+		if (is_apple_auth_host_or_nil(mreq.URL.host)) {
 			NSDictionary *raw = fetch_anisette_dict();
 			NSString *ci = gsa_client_info_from_raw(raw);
 			if (ci != nil) {
@@ -789,9 +806,9 @@ hook_ak_add_udid(id self, SEL _cmd)
 	if (g_orig_ak_add_udid != NULL) {
 		g_orig_ak_add_udid(self, _cmd);
 	}
-	if (g_is_akd && !g_in_fetch && [self isKindOfClass:[NSMutableURLRequest class]]) {
+	if (is_auth_ui_proc() && !g_in_fetch && [self isKindOfClass:[NSMutableURLRequest class]]) {
 		NSMutableURLRequest *mreq = (NSMutableURLRequest *)self;
-		if (is_gsa_host(mreq.URL.host)) {
+		if (is_apple_auth_host_or_nil(mreq.URL.host)) {
 			NSDictionary *raw = fetch_anisette_dict();
 			NSString *did = gsa_device_id_from_raw(raw);
 			if (did != nil) {
@@ -982,7 +999,7 @@ rewrite_outbound_request(NSURLRequest *req)
 		return req;
 	}
 
-	if (!g_is_akd || !is_gsa_host(host)) {
+	if (!is_auth_ui_proc() || !is_gsa_host(host)) {
 		return req;
 	}
 
@@ -1004,7 +1021,9 @@ rewrite_outbound_request(NSURLRequest *req)
 	} else {
 		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
 	}
-	[mreq setValue:@HAKIOS_ANISETTE_GSA_UA forHTTPHeaderField:@"User-Agent"];
+	if (g_is_akd) {
+		[mreq setValue:@HAKIOS_ANISETTE_GSA_UA forHTTPHeaderField:@"User-Agent"];
+	}
 	id ctime = raw[@"X-Apple-I-Client-Time"];
 	if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
 		[mreq setValue:(NSString *)ctime forHTTPHeaderField:@"X-Apple-I-Client-Time"];
@@ -1054,7 +1073,7 @@ rewrite_outbound_request(NSURLRequest *req)
 		}
 	}
 
-	say("hakios: anisette[akd]: aligned %s%s has_cpd=%d\n", host.UTF8String, path.UTF8String, hasCpd);
+	say("hakios: anisette[%s]: aligned %s%s has_cpd=%d\n", getprogname(), host.UTF8String, path.UTF8String, hasCpd);
 	return mreq;
 }
 
@@ -1064,13 +1083,13 @@ hook_dt_cb(id self, SEL _cmd, NSURLRequest *req, void (^cb)(NSData *, NSURLRespo
 {
 	NSURLRequest *eff = rewrite_outbound_request(req);
 	if (cb != nil && eff.URL != nil && eff.URL.host != nil) {
-		if (g_is_akd && is_gsa_host(eff.URL.host)) {
+		if (is_auth_ui_proc() && is_gsa_host(eff.URL.host)) {
 			NSString *path = eff.URL.path ?: @"?";
 			void (^origCb)(NSData *, NSURLResponse *, NSError *) = [cb copy];
 			return g_orig_dt_cb(self, _cmd, eff, ^(NSData *data, NSURLResponse *resp, NSError *err) {
 				long st = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
-				say("hakios: anisette[akd]: GSA resp %s http=%ld bytes=%lu err=%ld\n",
-				    path.UTF8String, st, (unsigned long)data.length, err ? (long)err.code : 0L);
+				say("hakios: anisette[%s]: GSA resp %s http=%ld bytes=%lu err=%ld\n",
+				    getprogname(), path.UTF8String, st, (unsigned long)data.length, err ? (long)err.code : 0L);
 				origCb(data, resp, err);
 			});
 		}
@@ -1178,12 +1197,6 @@ try_install_hooks(void)
 		swizzle_once(&g_hook_ak_aps, pushSvc, "_publicAPSToken",
 		    false, (IMP)hook_ak_aps_token, (IMP *)&g_orig_ak_aps_token, "AKAppleIDPushHelperService _publicAPSToken");
 
-		Class mreqCls = objc_getClass("NSMutableURLRequest");
-		swizzle_once(&g_hook_ak_ci, mreqCls, "ak_addClientInfoHeader",
-		    false, (IMP)hook_ak_add_ci, (IMP *)&g_orig_ak_add_ci, "NSMutableURLRequest ak_addClientInfoHeader");
-		swizzle_once(&g_hook_ak_udid, mreqCls, "ak_addDeviceUDIDHeader",
-		    false, (IMP)hook_ak_add_udid, (IMP *)&g_orig_ak_add_udid, "NSMutableURLRequest ak_addDeviceUDIDHeader");
-
 		Class plistCls = objc_getClass("NSPropertyListSerialization");
 		swizzle_once(&g_hook_plist, plistCls, "propertyListWithData:options:format:error:",
 		    true, (IMP)hook_plist_with_data, (IMP *)&g_orig_plist_with_data, "NSPropertyListSerialization propertyListWithData:");
@@ -1191,6 +1204,14 @@ try_install_hooks(void)
 		Class aias = objc_getClass("AIASSession");
 		swizzle_once(&g_hook_aias, aias, "requestWithURL:data:clientInfo:proxiedClientInfo:companionClientInfo:teamId:clientId:additionalHeaders:",
 		    false, (IMP)hook_aias_req, (IMP *)&g_orig_aias_req, "AIASSession requestWithURL:");
+	}
+
+	if (is_auth_ui_proc()) {
+		Class mreqCls = objc_getClass("NSMutableURLRequest");
+		swizzle_once(&g_hook_ak_ci, mreqCls, "ak_addClientInfoHeader",
+		    false, (IMP)hook_ak_add_ci, (IMP *)&g_orig_ak_add_ci, "NSMutableURLRequest ak_addClientInfoHeader");
+		swizzle_once(&g_hook_ak_udid, mreqCls, "ak_addDeviceUDIDHeader",
+		    false, (IMP)hook_ak_add_udid, (IMP *)&g_orig_ak_add_udid, "NSMutableURLRequest ak_addDeviceUDIDHeader");
 	}
 
 	if (g_is_akd || g_is_store_auth || g_is_preferences) {
@@ -1234,6 +1255,7 @@ hakios_anisette_init(void)
 	}
 	g_is_akd = (strcmp(prog, "akd") == 0);
 	g_is_accountsd = (strcmp(prog, "accountsd") == 0);
+	g_is_appstore = (strcmp(prog, "AppStore") == 0);
 	g_is_store_auth = g_is_accountsd ||
 	    strcmp(prog, "amsaccountsd") == 0 ||
 	    strcmp(prog, "AppStore") == 0 ||
