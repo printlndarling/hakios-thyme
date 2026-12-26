@@ -1909,13 +1909,15 @@ mhi_receive(struct mhi_channel *c, void *data, size_t *length, unsigned timeout_
 			return error;
 		}
 	}
-	for (unsigned ms = 0; ms < timeout_ms; ms++) {
+	unsigned next_report = 5000;
+	for (unsigned ms = 0; ms < timeout_ms; ) {
 		error = mhi_poll();
 		if (error) {
 			return error;
 		}
-		if (!c->rx_ready && timeout_ms >= 5000 && (ms % 5000) == 4999) {
-			hakios_tl("pcie2: MHI: channel %u: %u ms without a packet\n", c->id, ms + 1);
+		if (!c->rx_ready && timeout_ms >= 5000 && ms >= next_report) {
+			hakios_tl("pcie2: MHI: channel %u: %u ms without a packet\n", c->id, ms);
+			next_report += 5000;
 		}
 		if (c->rx_ready) {
 			if (c->rx_length > *length) {
@@ -1927,7 +1929,12 @@ mhi_receive(struct mhi_channel *c, void *data, size_t *length, unsigned timeout_
 			/* ready for the next message before this one is parsed */
 			return mhi_post(c, MHI_PACKET);
 		}
-		delay(1000);
+		unsigned step = ms < 10 ? 1 : 10;
+		if (step > timeout_ms - ms) {
+			step = timeout_ms - ms;
+		}
+		delay(step * 1000);
+		ms += step;
 	}
 	return ETIMEDOUT;
 }

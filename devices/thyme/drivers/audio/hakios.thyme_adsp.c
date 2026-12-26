@@ -3062,13 +3062,17 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	struct smp2p words, last;
 	struct glink_packet *packet;
 	bool gave_up = false;
+	unsigned quiet_polls = 0;
 
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
-		sleep_us(1000);
+		bool had_work = false;
+
+		sleep_us(quiet_polls < 20 ? 1000 : quiet_polls < 50 ? 5000 : 20000);
 		doorbells();
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
+			had_work = true;
 			last = words;
 			dsp_listen(&words);
 			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
@@ -3096,6 +3100,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			if (packet == NULL) {
 				break;
 			}
+			had_work = true;
 			if (from == CHANNEL_QRTR) {
 				qrtr_input(packet->data, packet->length);
 			} else if (from == CHANNEL_PMIC) {
@@ -3105,6 +3110,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			}
 			kfree_data(packet, sizeof(*packet) + packet->length);
 		}
+		quiet_polls = had_work ? 0 : (quiet_polls < 100 ? quiet_polls + 1 : quiet_polls);
 	}
 	link_runs = false;
 	thread_terminate(current_thread());

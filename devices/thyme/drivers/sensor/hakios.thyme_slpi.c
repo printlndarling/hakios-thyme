@@ -34,6 +34,7 @@
 #include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
+#include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <os/atomic_private.h>
@@ -5909,6 +5910,7 @@ fastrpc_response_deliver(uint64_t ctx, int32_t retval)
 		if (fastrpc_responses[i].claimed && fastrpc_responses[i].ctx == ctx && !fastrpc_responses[i].seen) {
 			fastrpc_responses[i].retval = retval;
 			__atomic_store_n(&fastrpc_responses[i].seen, true, __ATOMIC_RELEASE);
+			thread_wakeup((event_t)&fastrpc_responses[i]);
 			return;
 		}
 	}
@@ -6119,19 +6121,42 @@ fastrpc_call_as(uint32_t client_id, uint32_t tid, uint32_t handle, uint32_t sc, 
 		    context, physical, size);
 	}
 	bool fast_poll = fastrpc_early && fastrpc_registered_us == 0;
-	unsigned polls = fast_poll ? wait_ms * 5u : wait_ms;
 
-	for (unsigned i = 0; i < polls; i++) {
-		if (fastrpc_responses[slot].seen && fastrpc_responses[slot].ctx == context) {
-			break;
-		}
-		if (!link_runs && !fastrpc_listener_wanted) {
-			break;
-		}
-		if (fast_poll) {
+	if (fast_poll) {
+		unsigned polls = wait_ms * 5u;
+
+		for (unsigned i = 0; i < polls; i++) {
+			if (__atomic_load_n(&fastrpc_responses[slot].seen, __ATOMIC_ACQUIRE) &&
+			    fastrpc_responses[slot].ctx == context) {
+				break;
+			}
+			if (!link_runs && !fastrpc_listener_wanted) {
+				break;
+			}
 			sleep_us(200);
-		} else {
-			sleep_ms(1);
+		}
+	} else {
+		uint64_t deadline;
+
+		clock_interval_to_deadline(wait_ms, NSEC_PER_MSEC, &deadline);
+		while (!__atomic_load_n(&fastrpc_responses[slot].seen, __ATOMIC_ACQUIRE) &&
+		    (link_runs || fastrpc_listener_wanted)) {
+			uint64_t now = mach_absolute_time();
+
+			if (now >= deadline) {
+				break;
+			}
+			uint64_t step;
+
+			clock_interval_to_deadline(500, NSEC_PER_MSEC, &step);
+			assert_wait_deadline((event_t)&fastrpc_responses[slot], THREAD_UNINT,
+			    deadline < step ? deadline : step);
+			if (__atomic_load_n(&fastrpc_responses[slot].seen, __ATOMIC_ACQUIRE) ||
+			    (!link_runs && !fastrpc_listener_wanted)) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+				break;
+			}
+			thread_block(THREAD_CONTINUE_NULL);
 		}
 	}
 	if (!(fastrpc_responses[slot].seen && fastrpc_responses[slot].ctx == context)) {
@@ -10911,13 +10936,20 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	struct smp2p words, last;
 	struct glink_packet *packet;
 	bool gave_up = false;
+	unsigned quiet_polls = 0;
 
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
-		sleep_us(fastrpc_early && fastrpc_registered_us == 0 ? 200 : 1000);
+		if (fastrpc_early && fastrpc_registered_us == 0) {
+			sleep_us(200);
+		} else {
+			sleep_us(quiet_polls >= 20 ? 4000 : 1000);
+		}
+		bool had_work = false;
 		doorbells();
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
+			had_work = true;
 			last = words;
 			dsp_listen(&words);
 			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
@@ -10945,6 +10977,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			if (packet == NULL) {
 				break;
 			}
+			had_work = true;
 			if (from == CHANNEL_QRTR) {
 				qrtr_input(packet->data, packet->length);
 			} else if (from == CHANNEL_PMIC) {
@@ -10962,6 +10995,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		    (diag_mask_tries == 0 || now_us() - diag_asked_at >= (uint64_t)DIAG_ASK_MS * 1000)) {
 			diag_ask_mask();
 		}
+		quiet_polls = had_work ? 0 : (quiet_polls < 100 ? quiet_polls + 1 : quiet_polls);
 	}
 	link_runs = false;
 	thread_terminate(current_thread());
@@ -10973,6 +11007,9 @@ link_stop(void)
 	struct glink_packet *packet;
 
 	fastrpc_listener_wanted = false;
+	for (int i = 0; i < FASTRPC_RESPONSES; i++) {
+		thread_wakeup((event_t)&fastrpc_responses[i]);
+	}
 	if (link_runs) {
 		link_wanted = false;
 		for (unsigned ms = 0; ms < 2000 && link_runs; ms++) {

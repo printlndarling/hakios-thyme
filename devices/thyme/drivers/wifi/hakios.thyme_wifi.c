@@ -3101,9 +3101,9 @@ static volatile bool link_wanted, link_runs;
  * then blocks until the handler has seen a ring of the DSP's.
  */
 static void
-link_wait(void)
+link_wait(unsigned quiet_polls)
 {
-	sleep_us(1000);
+	sleep_us(quiet_polls < 20 ? 1000 : quiet_polls < 50 ? 5000 : 20000);
 }
 
 /* Everything the DSP says once it runs: its SMP2P item, its queue, and from that the datagrams, handed on from here. */
@@ -3113,13 +3113,17 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	struct smp2p words, last;
 	struct glink_packet *packet;
 	bool gave_up = false;
+	unsigned quiet_polls = 0;
 
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
-		link_wait();
+		bool had_work = false;
+
+		link_wait(quiet_polls);
 		doorbells();
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
+			had_work = true;
 			last = words;
 			dsp_listen(&words);
 			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
@@ -3140,6 +3144,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			if (packet == NULL) {
 				break;
 			}
+			had_work = true;
 			lck_mtx_lock(&qrtr_calling);
 			qrtr_input(packet->data, packet->length);
 			lck_mtx_unlock(&qrtr_calling);
@@ -3148,6 +3153,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		lck_mtx_lock(&qrtr_calling);
 		qrtr_fresh();
 		lck_mtx_unlock(&qrtr_calling);
+		quiet_polls = had_work ? 0 : (quiet_polls < 100 ? quiet_polls + 1 : quiet_polls);
 	}
 	/* This thread's handle is no longer one once it ends: a new thread at the same address must not be taken for it (qrtr_close()). */
 	link_thread_is = NULL;
