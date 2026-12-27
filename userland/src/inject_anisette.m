@@ -458,9 +458,21 @@ align_cpd_dict(NSMutableDictionary *mCpd, NSDictionary *raw, NSDictionary *md)
 			dict_set_key_ci(mCpd, @"X-Apple-I-Provisioning-Device-Id", gsaDevId);
 		}
 	}
-	if (gsaCi != nil &&
-	    dict_get_key_ci(mCpd, @"X-MMe-Client-Info") != nil) {
+	if (gsaCi != nil) {
 		dict_set_key_ci(mCpd, @"X-MMe-Client-Info", gsaCi);
+		/* Apple GSA rejects iOS App Store capp/cbid/papp/pbid under Mac ADI provisioning with ec=-29004. */
+		dict_remove_key_ci(mCpd, @"capp");
+		dict_remove_key_ci(mCpd, @"cbid");
+		dict_remove_key_ci(mCpd, @"papp");
+		dict_remove_key_ci(mCpd, @"pbid");
+	}
+	id tz = raw[@"X-Apple-I-TimeZone"];
+	if ([tz isKindOfClass:[NSString class]] && [(NSString *)tz length] > 0) {
+		dict_set_key_ci(mCpd, @"X-Apple-I-TimeZone", tz);
+	}
+	id loc = raw[@"X-Apple-Locale"];
+	if ([loc isKindOfClass:[NSString class]] && [(NSString *)loc length] > 0) {
+		dict_set_key_ci(mCpd, @"X-Apple-Locale", loc);
 	}
 	NSArray<NSString *> *mdKeys = @[
 		@"X-Apple-I-MD",
@@ -2494,6 +2506,179 @@ hook_ams_decode_result(id self, SEL _cmd, id result, NSError **err)
 	return g_orig_ams_decode_result != NULL ? g_orig_ams_decode_result(self, _cmd, result, err) : nil;
 }
 
+/* --- appstored: disable APSR reverse push hang & fallback PaymentSheet PKPassKit -1 -> AMSAuthenticateTask --- */
+
+static long (*g_orig_ams_reverse_push_enabled)(id, SEL);
+static long
+hook_ams_reverse_push_enabled(id self, SEL _cmd)
+{
+	if (g_is_store_auth) {
+		return 2L; /* AMSDefaultsReversePushDisabled */
+	}
+	return g_orig_ams_reverse_push_enabled != NULL ? g_orig_ams_reverse_push_enabled(self, _cmd) : 0L;
+}
+
+static BOOL (*g_orig_should_enable_reverse_push)(id, SEL, id);
+static BOOL
+hook_should_enable_reverse_push(id self, SEL _cmd, id task)
+{
+	if (g_is_store_auth) {
+		return NO;
+	}
+	return g_orig_should_enable_reverse_push != NULL ? g_orig_should_enable_reverse_push(self, _cmd, task) : NO;
+}
+
+static NSString *
+extract_pet_from_auth_result(id authRes)
+{
+	if (authRes == nil) {
+		return nil;
+	}
+	NSDictionary *resDict = [authRes respondsToSelector:@selector(authenticationResults)]
+	    ? ((id (*)(id, SEL))objc_msgSend)(authRes, sel_registerName("authenticationResults"))
+	    : nil;
+	if ([resDict isKindOfClass:[NSDictionary class]]) {
+		id idms = resDict[@"AKIDMSToken"];
+		if ([idms isKindOfClass:[NSDictionary class]]) {
+			id pet = ((NSDictionary *)idms)[@"com.apple.gs.idms.pet"];
+			if ([pet isKindOfClass:[NSString class]] && [(NSString *)pet length] > 0) {
+				return (NSString *)pet;
+			}
+		}
+		for (NSString *k in @[@"AKPassword", @"AKRawPassword"]) {
+			id v = resDict[k];
+			if ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0) {
+				return (NSString *)v;
+			}
+		}
+	}
+	id acct = [authRes respondsToSelector:@selector(account)]
+	    ? ((id (*)(id, SEL))objc_msgSend)(authRes, sel_registerName("account"))
+	    : nil;
+	if (acct != nil && [acct respondsToSelector:sel_registerName("ams_PET")]) {
+		id pet = ((id (*)(id, SEL))objc_msgSend)(acct, sel_registerName("ams_PET"));
+		if ([pet isKindOfClass:[NSString class]] && [(NSString *)pet length] > 0) {
+			return (NSString *)pet;
+		}
+	}
+	return nil;
+}
+
+static id (*g_orig_pst_perform)(id, SEL);
+static id
+hook_pst_perform(id self, SEL _cmd)
+{
+	id origProm = g_orig_pst_perform != NULL ? g_orig_pst_perform(self, _cmd) : nil;
+	if (!g_is_appstored || origProm == nil || ![origProm respondsToSelector:sel_registerName("catchWithBlock:")]) {
+		return origProm;
+	}
+	id (^catchBlk)(NSError *) = ^id(NSError *err) {
+		Class promCls = objc_getClass("AMSPromise");
+		if (err == nil || ![err.domain isEqualToString:@"AMSErrorDomain"] || err.code != 10) {
+			return ((id (*)(id, SEL, id))objc_msgSend)((id)promCls, sel_registerName("promiseWithError:"), err);
+		}
+		id req = [self respondsToSelector:sel_registerName("request")]
+		    ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("request")) : nil;
+		id pInfo = [self respondsToSelector:sel_registerName("purchaseInfo")]
+		    ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("purchaseInfo")) : nil;
+		id bag = [self respondsToSelector:sel_registerName("bag")]
+		    ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("bag")) : nil;
+		id acct = (req != nil && [req respondsToSelector:sel_registerName("account")])
+		    ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("account")) : nil;
+		if (acct == nil && pInfo != nil && [pInfo respondsToSelector:sel_registerName("account")]) {
+			acct = ((id (*)(id, SEL))objc_msgSend)(pInfo, sel_registerName("account"));
+		}
+		if (acct == nil) {
+			Class acStoreCls = objc_getClass("ACAccountStore");
+			if (acStoreCls != Nil && [acStoreCls respondsToSelector:sel_registerName("ams_sharedAccountStore")]) {
+				id store = ((id (*)(id, SEL))objc_msgSend)((id)acStoreCls, sel_registerName("ams_sharedAccountStore"));
+				if ([store respondsToSelector:sel_registerName("ams_activeiTunesAccount")]) {
+					acct = ((id (*)(id, SEL))objc_msgSend)(store, sel_registerName("ams_activeiTunesAccount"));
+				}
+			}
+		}
+		Class optsCls = objc_getClass("AMSAuthenticateOptions");
+		Class authCls = objc_getClass("AMSAuthenticateTask");
+		Class sheetResCls = objc_getClass("AMSPaymentSheetResult");
+		if (acct == nil || optsCls == Nil || authCls == Nil || sheetResCls == Nil) {
+			say("hakios: anisette[appstored]: PaymentSheet auth fallback skip (acct=%p)\n", acct);
+			return ((id (*)(id, SEL, id))objc_msgSend)((id)promCls, sel_registerName("promiseWithError:"), err);
+		}
+		id opts = [[optsCls alloc] init];
+		if ([opts respondsToSelector:sel_registerName("setAuthenticationType:")]) {
+			((void (*)(id, SEL, unsigned long))objc_msgSend)(opts, sel_registerName("setAuthenticationType:"), 2UL);
+		}
+		if ([opts respondsToSelector:sel_registerName("setAllowServerDialogs:")]) {
+			((void (*)(id, SEL, BOOL))objc_msgSend)(opts, sel_registerName("setAllowServerDialogs:"), YES);
+		}
+		if ([opts respondsToSelector:sel_registerName("setCanMakeAccountActive:")]) {
+			((void (*)(id, SEL, BOOL))objc_msgSend)(opts, sel_registerName("setCanMakeAccountActive:"), NO);
+		}
+		NSString *expl = (req != nil && [req respondsToSelector:sel_registerName("explanation")])
+		    ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("explanation")) : nil;
+		if (expl.length == 0 && req != nil && [req respondsToSelector:sel_registerName("message")]) {
+			expl = ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("message"));
+		}
+		if (expl.length > 0 && [opts respondsToSelector:sel_registerName("setReason:")]) {
+			((void (*)(id, SEL, id))objc_msgSend)(opts, sel_registerName("setReason:"), expl);
+		}
+		NSString *title = (req != nil && [req respondsToSelector:sel_registerName("title")])
+		    ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("title")) : nil;
+		if (title.length > 0 && [opts respondsToSelector:sel_registerName("setPromptTitle:")]) {
+			((void (*)(id, SEL, id))objc_msgSend)(opts, sel_registerName("setPromptTitle:"), title);
+		}
+		id authTask = ((id (*)(id, SEL, id, id, id))objc_msgSend)([authCls alloc],
+		    sel_registerName("initWithAccount:options:bag:"), acct, opts, bag);
+		if (authTask == nil) {
+			return ((id (*)(id, SEL, id))objc_msgSend)((id)promCls, sel_registerName("promiseWithError:"), err);
+		}
+		id activePT = (pInfo != nil && [pInfo respondsToSelector:sel_registerName("activePurchaseTask")])
+		    ? ((id (*)(id, SEL))objc_msgSend)(pInfo, sel_registerName("activePurchaseTask")) : nil;
+		if (activePT != nil && [authTask respondsToSelector:sel_registerName("setDelegate:")] &&
+		    [activePT respondsToSelector:sel_registerName("authenticateTask:handleDialogRequest:completion:")]) {
+			((void (*)(id, SEL, id))objc_msgSend)(authTask, sel_registerName("setDelegate:"), activePT);
+		}
+		say("hakios: anisette[appstored]: PaymentSheet PKPassKit fallback -> AMSAuthenticateTask (pt=%d bag=%d)\n",
+		    activePT != nil ? 1 : 0, bag != nil ? 1 : 0);
+		id authProm = ((id (*)(id, SEL))objc_msgSend)(authTask, sel_registerName("performAuthentication"));
+		if (authProm == nil || ![authProm respondsToSelector:sel_registerName("continueWithBlock:")]) {
+			return ((id (*)(id, SEL, id))objc_msgSend)((id)promCls, sel_registerName("promiseWithError:"), err);
+		}
+		id (^contBlk)(id, NSError *) = ^id(id authRes, NSError *authErr) {
+			if (authErr != nil || authRes == nil) {
+				say("hakios: anisette[appstored]: PaymentSheet auth fallback failed dom=%s code=%ld\n",
+				    authErr ? authErr.domain.UTF8String : "(nil)", authErr ? (long)authErr.code : -1L);
+				return ((id (*)(id, SEL, id))objc_msgSend)((id)promCls, sel_registerName("promiseWithError:"),
+				    authErr ?: err);
+			}
+			NSString *pet = extract_pet_from_auth_result(authRes);
+			NSDictionary *resDict = [authRes respondsToSelector:sel_registerName("authenticationResults")]
+			    ? ((id (*)(id, SEL))objc_msgSend)(authRes, sel_registerName("authenticationResults")) : nil;
+			char kbuf[128];
+			kbuf[0] = '\0';
+			if ([resDict isKindOfClass:[NSDictionary class]]) {
+				NSArray *ks = [[resDict allKeys] sortedArrayUsingSelector:@selector(compare:)];
+				strlcpy(kbuf, [[ks componentsJoinedByString:@","] UTF8String], sizeof(kbuf));
+			}
+			say("hakios: anisette[appstored]: PaymentSheet auth fallback OK pet_len=%lu keys=[%s]\n",
+			    (unsigned long)pet.length, kbuf);
+			if (pet.length == 0) {
+				return ((id (*)(id, SEL, id))objc_msgSend)((id)promCls, sel_registerName("promiseWithError:"), err);
+			}
+			id sheetRes = [[sheetResCls alloc] init];
+			if ([sheetRes respondsToSelector:sel_registerName("setPasswordEquivalentToken:")]) {
+				((void (*)(id, SEL, id))objc_msgSend)(sheetRes, sel_registerName("setPasswordEquivalentToken:"), pet);
+			}
+			if (pInfo != nil && [pInfo respondsToSelector:sel_registerName("setHasBeenAuthedForBuy:")]) {
+				((void (*)(id, SEL, BOOL))objc_msgSend)(pInfo, sel_registerName("setHasBeenAuthedForBuy:"), YES);
+			}
+			return ((id (*)(id, SEL, id))objc_msgSend)((id)promCls, sel_registerName("promiseWithResult:"), sheetRes);
+		};
+		return ((id (*)(id, SEL, id))objc_msgSend)(authProm, sel_registerName("continueWithBlock:"), contBlk);
+	};
+	return ((id (*)(id, SEL, id))objc_msgSend)(origProm, sel_registerName("catchWithBlock:"), catchBlk);
+}
+
 static void
 sanitize_ams_finish(id *resultPtr, NSError **errorPtr, const char *where)
 {
@@ -3259,8 +3444,20 @@ rewrite_outbound_request(NSURLRequest *req)
 	} else {
 		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
 	}
+	/* Preserve native iOS 16.5 akd User-Agent (Darwin/16.7.0 triggers GSA edge 503). */
 	if (g_is_akd) {
-		[mreq setValue:@HAKIOS_ANISETTE_GSA_UA forHTTPHeaderField:@"User-Agent"];
+		/* Apple GSA rejects iOS appstored client-app headers under Mac ADI provisioning with ec=-29004. */
+		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-Client-App-Name"];
+		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];
+		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-Proxied-Client-Info"];
+	}
+	id tz = raw[@"X-Apple-I-TimeZone"];
+	if ([tz isKindOfClass:[NSString class]] && [(NSString *)tz length] > 0) {
+		[mreq setValue:(NSString *)tz forHTTPHeaderField:@"X-Apple-I-TimeZone"];
+	}
+	id loc = raw[@"X-Apple-Locale"];
+	if ([loc isKindOfClass:[NSString class]] && [(NSString *)loc length] > 0) {
+		[mreq setValue:(NSString *)loc forHTTPHeaderField:@"X-Apple-Locale"];
 	}
 	id ctime = raw[@"X-Apple-I-Client-Time"];
 	if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
@@ -3385,6 +3582,9 @@ static int g_hook_kb_import2;
 static int g_hook_kb_import3;
 static int g_hook_app_dl_main;
 static int g_hook_app_inst_main;
+static int g_hook_ams_rev_push;
+static int g_hook_ams_should_rev_push;
+static int g_hook_pst_perform;
 static int g_hook_amsprom_finish;
 static int g_hook_amsmprom_finish;
 static int g_hook_amsmprom_cfinish_log;
@@ -3526,8 +3726,20 @@ try_install_hooks(void)
 		swizzle_once(&g_hook_app_inst_main, instTask, "main",
 		    false, (IMP)hook_app_inst_main, (IMP *)&g_orig_app_inst_main,
 		    "AppInstallInstallTask main");
+		Class pstCls = objc_getClass("AMSPaymentSheetTask");
+		swizzle_once(&g_hook_pst_perform, pstCls, "perform",
+		    false, (IMP)hook_pst_perform, (IMP *)&g_orig_pst_perform,
+		    "AMSPaymentSheetTask perform");
 	}
 	if (g_is_store_auth) {
+		Class amsDef = objc_getClass("AMSDefaults");
+		swizzle_once(&g_hook_ams_rev_push, amsDef, "reversePushEnabled",
+		    true, (IMP)hook_ams_reverse_push_enabled, (IMP *)&g_orig_ams_reverse_push_enabled,
+		    "+AMSDefaults reversePushEnabled");
+		Class amsProto = objc_getClass("AMSURLProtocolHandler");
+		swizzle_once(&g_hook_ams_should_rev_push, amsProto, "_shouldEnableReversePushForTask:",
+		    false, (IMP)hook_should_enable_reverse_push, (IMP *)&g_orig_should_enable_reverse_push,
+		    "AMSURLProtocolHandler _shouldEnableReversePushForTask:");
 		Class amsProm = objc_getClass("AMSPromise");
 		swizzle_once(&g_hook_amsprom_finish, amsProm, "finishWithResult:error:",
 		    false, (IMP)hook_amsprom_finish, (IMP *)&g_orig_amsprom_finish,
