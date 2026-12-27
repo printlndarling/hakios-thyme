@@ -64,7 +64,7 @@
 # `ramdisk` records who uploaded what, and how big it was, in $PHONE.ramdisk, and `run` prints that
 # when the last upload was not from this copy. The record starts empty -- an upload by a copy without
 # this change leaves none -- and `run` says so rather than assuming.
-cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
+cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
 # On a Mac: flock, GNU timeout and stat, and Android's platform-tools, from tools/macos-bin (see its README)
 [ "$(uname)" = Darwin ] && PATH=$PWD/tools/macos-bin:$PWD/tools/macos-bin/platform-tools:$PATH
 # the kernel and the loader built here, or else the ones that come with the repository
@@ -74,10 +74,10 @@ if [ -n "${XL_KERNEL:-}" ]; then
 elif [ ! -f "$K" ]; then
 	K=prebuilt/hakios-kernel
 fi
-L=${XL_LOADER:-xnuloader/loader.efi}
+L=${XL_LOADER:-kernel/xnuloader/loader.efi}
 if [ ! -f $L ]; then
 	L=prebuilt/loader.efi
-	echo "xl: no xnuloader/loader.efi: using prebuilt/loader.efi, which has no iPhone identity in it (Darwin will not start; make loader builds one from your own IPSW)" >&2
+	echo "xl: no kernel/xnuloader/loader.efi: using prebuilt/loader.efi, which has no iPhone identity in it (Darwin will not start; make loader builds one from your own IPSW)" >&2
 fi
 mkdir -p logs
 # There is one phone, whichever working copy (tools/new-workspace.sh) talks to it: the locks are
@@ -221,14 +221,14 @@ enter() {
 	if [ -n "$image" ]; then
 		[ -f "$image" ] || { echo "xl: boot image not found: $image"; return 1; }
 	else
-		xnuloader/mkpayload.py -o usb-payload.bin loader.efi=$L --usb >/dev/null || { echo "xl: payload build failed"; return 1; }
+		kernel/xnuloader/mkpayload.py -o usb-payload.bin loader.efi=$L --usb >/dev/null || { echo "xl: payload build failed"; return 1; }
 		local imgargs=(-d "${DEVICE:-redwood}")
 		[ -z "${XL_FD_BASE:-}" ] || imgargs+=(--fd-base "$XL_FD_BASE")
 		[ -z "${XL_FD_SIZE:-}" ] || imgargs+=(--fd-size "$XL_FD_SIZE")
 		[ -z "${XL_PAYLOAD_BASE:-}" ] || imgargs+=(--payload-base "$XL_PAYLOAD_BASE")
 		case "$(firmware)" in
 		u-boot) tools/mkubootimg.py -d "${DEVICE:-redwood}" -l $L -p usb-payload.bin -o xnu-usb.img >/dev/null ;;
-		*) ./scripts/mkxnuimg.py "${imgargs[@]}" -p usb-payload.bin -o xnu-usb.img >/dev/null ;;
+		*) ./tools/scripts/mkxnuimg.py "${imgargs[@]}" -p usb-payload.bin -o xnu-usb.img >/dev/null ;;
 		esac || { echo "xl: image build failed ($(firmware))"; return 1; }
 		image=xnu-usb.img
 	fi
@@ -299,7 +299,7 @@ build_run_payload() { # build_run_payload <output>
 		args="$args kernel_sha=$kernel_sha image_sha=$image_sha loader_sha=$loader_sha"
 	local entries=("kernel=$K")
 	[ -z "$rd" ] || entries+=("ramdisk=$rd")
-	xnuloader/mkpayload.py -o "$output" "${entries[@]}" --cmdline "loader_return_after=${XL_SECS:-8} epoch=$(date +%s) sb_delay=${XL_SB_DELAY:-8} $args" >/dev/null || return 1
+	kernel/xnuloader/mkpayload.py -o "$output" "${entries[@]}" --cmdline "loader_return_after=${XL_SECS:-8} epoch=$(date +%s) sb_delay=${XL_SB_DELAY:-8} $args" >/dev/null || return 1
 	if [ -n "${XL_MAX_PAYLOAD:-}" ]; then
 		local bytes
 		bytes=$(stat -c %s "$output") || return 1

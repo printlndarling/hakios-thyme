@@ -115,7 +115,8 @@ try:
     sd = run("savedefconfig", "--config", cfg)
     check("savedefconfig: drops what defconfig already has", "CONFIG_FIRMWARE=\"none\"" not in sd.stdout and "CONFIG_GPU=y" in sd.stdout, sd.stdout)
     fake = os.path.join(work, "root")
-    shutil.copytree(os.path.join(ROOT, "configs"), os.path.join(fake, "configs"))
+    src_configs = os.path.join(ROOT, "kernel", "configs") if os.path.isdir(os.path.join(ROOT, "kernel", "configs")) else os.path.join(ROOT, "configs")
+    shutil.copytree(src_configs, os.path.join(fake, "configs"))
     open(os.path.join(fake, "configs", "mine_defconfig"), "w").write(sd.stdout)
     shutil.copyfile(os.path.join(ROOT, "VERSION"), os.path.join(fake, "VERSION"))
     r = run("defconfig", "mine", "-o", os.path.join(work, "mine"), root=fake)
@@ -195,7 +196,7 @@ try:
     check("common_defconfig passes its own checks", r.returncode == 0, r.stdout + r.stderr)
     check("common names every symbol there is", run("complete", "common").returncode == 0, run("complete", "common").stdout)
     listed = run("listing", "common").stdout
-    with open(os.path.join(ROOT, "configs", "common_defconfig"), encoding="utf-8", newline="") as f:
+    with open(os.path.join(src_configs, "common_defconfig"), encoding="utf-8", newline="") as f:
         check("common_defconfig is what `listing common` makes of it (nothing edited by hand drifted)",
               f.read().replace("\r\n", "\n") == listed, "run: tools/hakios-config.py listing common -o configs/common_defconfig")
     check("the listing has hundreds of symbols, each with a comment above it",
@@ -255,7 +256,7 @@ try:
     check("a driver is y or not set", any("CONFIG_HAKIOS_GOODIX is a driver" in p for p in problems), problems)
     # a phone without that touch controller: a fragment in a root of its own (merge takes fragments of configs/)
     fake4 = os.path.join(work, "fake4")
-    shutil.copytree(os.path.join(ROOT, "configs"), os.path.join(fake4, "configs"))
+    shutil.copytree(src_configs, os.path.join(fake4, "configs"))
     with open(os.path.join(fake4, "configs", "nogoodix.config"), "w", encoding="utf-8", newline="\n") as f:
         f.write("# no Goodix here\n# CONFIG_HAKIOS_GOODIX is not set\n")
     nog = os.path.join(work, "nogoodix")

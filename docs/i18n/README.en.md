@@ -115,6 +115,6 @@ For the complete step-by-step guide (backup, RAM boot, UFS dual-boot, source bui
 
 ## 6. Legal & Credits
 
-- **Licenses**: XNU patches and derivatives are under [APSL 2.0](../LICENSE.APSL); original code is [MIT](../../LICENSE). See [NOTICE](../../NOTICE), [THIRD_PARTY_LICENSES.md](../legal/THIRD_PARTY_LICENSES.md), [COMPLIANCE.md](../legal/COMPLIANCE.md), and [LEGAL.md](../legal/LEGAL.md).
+- **Licenses**: XNU patches and derivatives are under [APSL 2.0](../LICENSE.APSL); original code is [MIT](../../LICENSE). See [NOTICE](../legal/NOTICE), [THIRD_PARTY_LICENSES.md](../legal/THIRD_PARTY_LICENSES.md), [COMPLIANCE.md](../legal/COMPLIANCE.md), and [LEGAL.md](../legal/LEGAL.md).
 - **Upstream & Inspiration**: Built on [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel); documentation and release structure inspired by [`iola1999/hackios-redmi-k90-annibale`](https://github.com/iola1999/hackios-redmi-k90-annibale).
 - **Disclaimer**: Independent technical research project, **not affiliated with or endorsed by Apple**.

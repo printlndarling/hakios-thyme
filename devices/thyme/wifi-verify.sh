@@ -20,7 +20,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 # both scenes open Sileo first (the jb system image), the one thing that keeps the display awake
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-out/thyme-boot/system-jb.apfs}
@@ -34,7 +34,7 @@ for scene in "$POWER_SCENE" "$DROP_SCENE"; do
 	}
 done
 
-STATE=$(./scripts/xl state)
+STATE=$(./tools/scripts/xl state)
 if [ "$STATE" != android ]; then
 	echo "wifi-verify: the phone is $STATE, not in Android; connect it and run this again" >&2
 	exit 1
@@ -54,7 +54,7 @@ run() { # run <scene> <seconds> <what it answers>
 	grep -n 'keepalive\|net_test: power\|net_test: leave\|joinfile: final\|waitaddr en0:\|resolve apt\|net: en0' "$LOG" | tail -40 || true
 	# the next run needs the phone back in Android; xl's own waits cover the loader, not this
 	for _ in $(seq 1 60); do
-		[ "$(./scripts/xl state)" = android ] && return 0
+		[ "$(./tools/scripts/xl state)" = android ] && return 0
 		sleep 2
 	done
 	echo "wifi-verify: the phone did not come back to Android in two minutes" >&2

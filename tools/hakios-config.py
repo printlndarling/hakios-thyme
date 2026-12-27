@@ -103,10 +103,15 @@ LAYER_OF = {}
 RELAXED = re.compile(r"[A-Za-z0-9_.,:/+@=\-]+")       # what a text value may hold: no space, no quote, no backslash
 
 
+def _kdir(root, sub):
+    k = os.path.join(root, "kernel", sub)
+    return k if os.path.isdir(k) else os.path.join(root, sub)
+
+
 def load_generated():
     """The symbols tools/boot-args.py made for the arguments the table above does not name (configs/symbols.tsv): one
     CONFIG_ symbol for each argument that is read anywhere in the source. Nothing if the file is not there."""
-    path = os.path.join(ROOT, "configs", "symbols.tsv")
+    path = os.path.join(_kdir(ROOT, "configs"), "symbols.tsv")
     rows = []
     if os.path.isfile(path):
         for line in open(path, encoding="utf-8"):
@@ -142,7 +147,7 @@ def layers(root):
     drivers/<subsystem>/conf) that `tools/hakios-device.py sync` clones into place, or that lives in this tree until it has a
     repository of its own."""
     out = [("common", "common", root)]
-    for kind, top, marker in (("soc", "socs", "soc.conf"), ("device", "devices", "device.conf")):
+    for kind, top, marker in (("soc", os.path.join("devices", "socs"), "soc.conf"), ("soc", "socs", "soc.conf"), ("device", "devices", "device.conf")):
         base = os.path.join(root, top)
         for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             if os.path.isfile(os.path.join(base, name, marker)):
@@ -201,6 +206,8 @@ class Driver:
 
     def source(self, path):
         """Where a file of it is kept: drivers/<subsystem>/<name>, in this repository or in its own."""
+        if self.origin is None and os.path.isdir(os.path.join(ROOT, "kernel", "drivers")):
+            return os.path.join("kernel", "drivers", self.sub, os.path.basename(path))
         return os.path.join(self.origin or "", "drivers", self.sub, os.path.basename(path))
 
     @property
@@ -226,7 +233,7 @@ def load_drivers(root):
     drivers, standard, seen_files = [], [], {}
     confs = []
     for kind, _name, top in layers(root):
-        base = os.path.join(top, "drivers")
+        base = _kdir(top, "drivers") if kind == "common" else os.path.join(top, "drivers")
         for sub in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             if os.path.isfile(os.path.join(base, sub, "conf")):
                 confs.append((kind, top, sub, os.path.join(base, sub, "conf")))
@@ -410,19 +417,24 @@ def split_args(text):
 
 def known_args(root=None):
     """The names the source reads, from configs/boot-args.lst (tools/boot-args.py --lst makes it); None if there is no list."""
-    path = os.path.join(root or os.path.dirname(HERE), "configs", "boot-args.lst")
+    path = os.path.join(_kdir(root or os.path.dirname(HERE), "configs"), "boot-args.lst")
     if not os.path.isfile(path):
         return None
     return {line.split("\t")[0].strip() for line in open(path, encoding="utf-8") if line.strip()}
 
 
 def config_dir(root):
-    return os.path.join(root, "configs")
+    return _kdir(root, "configs")
 
 
 def config_dirs(root):
     """configs/ of this repository, then of every SoC and device repository there is (layers())."""
-    return [os.path.join(top, "configs") for _kind, _name, top in layers(root) if os.path.isdir(os.path.join(top, "configs"))]
+    out = []
+    for kind, _name, top in layers(root):
+        d = _kdir(top, "configs") if kind == "common" else os.path.join(top, "configs")
+        if os.path.isdir(d):
+            out.append(d)
+    return out
 
 
 def find_config(root, name):

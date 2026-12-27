@@ -14,7 +14,7 @@ export PATH="$PATH:$HOME/hakios-tools:/usr/local/bin:/usr/bin:/bin"
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-userland/system.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-weather.apfs}
@@ -42,16 +42,16 @@ PHONE=${XDG_RUNTIME_DIR:-/tmp}/darwin-hakios-phone
 [ -f "$SYSTEM_IMAGE" ] || { echo "weather: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "weather: no scenario image: $SCENE" >&2; exit 1; }
 
-if [ "$(./scripts/xl state)" = loader ] && [ -f "$PHONE.ran" ]; then
+if [ "$(./tools/scripts/xl state)" = loader ] && [ -f "$PHONE.ran" ]; then
 	echo "weather: this loader session has already run a kernel; cold reboot first"
-	./scripts/xl reboot
+	./tools/scripts/xl reboot
 	for _ in $(seq 1 90); do
-		[ "$(./scripts/xl state)" = android ] && break
+		[ "$(./tools/scripts/xl state)" = android ] && break
 		sleep 2
 	done
 fi
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	# Stop well before the kernel's return: the loader's clock starts at its
@@ -64,7 +64,7 @@ fi
 	while [ "$elapsed" -lt $((SECS - 150)) ]; do
 		sleep "$STEP"
 		elapsed=$((elapsed + STEP))
-		./scripts/xl screenshot "logs/weather-${elapsed}.png" || true
+		./tools/scripts/xl screenshot "logs/weather-${elapsed}.png" || true
 	done
 ) &
 CAPTURE_PID=$!
@@ -82,7 +82,7 @@ XL_SECS="$SECS" \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./scripts/xl run 2>&1 | tee "$LOG"
+	./tools/scripts/xl run 2>&1 | tee "$LOG"
 kill "$CAPTURE_PID" 2>/dev/null || true
 trap - EXIT HUP INT TERM
 echo "weather: run's own output in $LOG"

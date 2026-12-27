@@ -14,7 +14,7 @@ export PATH="$PATH:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin"
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-devices/thyme/prebuilt/system.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-camera108.apfs}
@@ -29,14 +29,14 @@ ARGS=$(printf '%s\n' "$ARGS" | sed -E 's/(^| +)(cam|cam_real|cam_keep_mb)=[^ ]*/
 [ -f "$SYSTEM_IMAGE" ] || { echo "camera-still: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "camera-still: no scene: $SCENE (build it with SCENE=camera108 RC_JOBS=rc.jobs.camera108 devices/thyme/build-root.sh)" >&2; exit 1; }
 
-if [ "$(./scripts/xl state)" != android ]; then
+if [ "$(./tools/scripts/xl state)" != android ]; then
 	echo "camera-still: returning the phone to Android for a fresh loader session"
-	./scripts/xl reboot >/dev/null || true
+	./tools/scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./scripts/xl state)" = android ] && break
+		[ "$(./tools/scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./scripts/xl state)" = android ] || { echo "camera-still: Android did not come back" >&2; exit 1; }
+	[ "$(./tools/scripts/xl state)" = android ] || { echo "camera-still: Android did not come back" >&2; exit 1; }
 fi
 
 # Let Android finish booting before the loader takes the PMIC over SPMI.
@@ -45,8 +45,8 @@ for _ in $(seq 1 90); do
 	sleep 2
 done
 
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	elapsed=0
@@ -54,7 +54,7 @@ done
 		sleep "$SHOT_EVERY"
 		elapsed=$((elapsed + SHOT_EVERY))
 		if [ "$elapsed" -ge "$SHOT_FROM" ]; then
-			./scripts/xl screenshot "logs/camera108-${elapsed}.png" || true
+			./tools/scripts/xl screenshot "logs/camera108-${elapsed}.png" || true
 		fi
 	done
 ) &
@@ -69,10 +69,10 @@ LOG="logs/camera108-$(date +%H%M%S).log"
 XL_SECS="$SECS" \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS cam=5 cam_real=1 cam_keep_mb=48${EXTRA_ARGS:+ $EXTRA_ARGS}" \
-	./scripts/xl run 2>&1 | tee "$LOG"
+	./tools/scripts/xl run 2>&1 | tee "$LOG"
 kill "$CAPTURE_PID" 2>/dev/null || true
 trap - EXIT HUP INT TERM
-./scripts/xl reboot
+./tools/scripts/xl reboot
 echo "camera-still: session complete; run output in $LOG"
 
 RUNLOG=$(sed -n 's/.*\[\(logs\/[0-9]*-run\.log\)\].*/\1/p' "$LOG" | tail -1)

@@ -8,7 +8,7 @@ cd "$ROOT"
 export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-devices/thyme/prebuilt/system.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-wirelessfull.apfs}
@@ -196,7 +196,7 @@ case "${SOAK_GPU_WORK_DVFS:-1}" in
 *) echo "soak: SOAK_GPU_WORK_DVFS must be 0 or 1" >&2; exit 1 ;;
 esac
 python3 devices/thyme/ram-boot.py "$loader_check" "$XL_BOOT_IMAGE"
-./scripts/xl check-payload
+./tools/scripts/xl check-payload
 
 serial=$(python3 devices/thyme/ram-boot.py --preflight)
 if [ -n "${XL_ADB_SERIAL:-}" ] && [ "$XL_ADB_SERIAL" != "$serial" ]; then
@@ -224,8 +224,8 @@ cleanup() {
 		kill "$capture_pid" 2>/dev/null || true
 		wait "$capture_pid" 2>/dev/null || true
 	fi
-	if [ "$recover" = 1 ] && [ "$(timeout -k 2 15 ./scripts/xl state)" = loader ]; then
-		timeout -k 2 15 ./scripts/xl reboot >&2 || true
+	if [ "$recover" = 1 ] && [ "$(timeout -k 2 15 ./tools/scripts/xl state)" = loader ]; then
+		timeout -k 2 15 ./tools/scripts/xl reboot >&2 || true
 	fi
 }
 trap cleanup EXIT
@@ -233,28 +233,28 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
 # Always start from Android and upload the chosen system image for this run.
-./scripts/xl ramdisk "$SYSTEM_IMAGE" | tee "$evidence/ramdisk.log"
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE" | tee "$evidence/ramdisk.log"
 
 if [ "$XL_USB_HANDOFF" = 0 ] && [ "$cpu_profile" = default ]; then
 	(
 		for ((elapsed=SOAK_STEP; elapsed <= SOAK_SECS - 60; elapsed+=SOAK_STEP)); do
 			sleep "$SOAK_STEP" </dev/null >/dev/null 2>&1
-			./scripts/xl screenshot-live "$evidence/screen-$elapsed.png" || true
+			./tools/scripts/xl screenshot-live "$evidence/screen-$elapsed.png" || true
 		done
 	) &
 	capture_pid=$!
 fi
 
 run_status=0
-./scripts/xl run | tee "$evidence/host.log" || run_status=$?
+./tools/scripts/xl run | tee "$evidence/host.log" || run_status=$?
 
 # An authorized adb transport appears before Android has finished booting.
 for ((attempt=0; attempt<45; attempt++)); do
 	booted=$(timeout -k 2 3 adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
 	[ "$booted" = 1 ] && break
 	# Fix up a failed loader reboot before waiting out the full deadline.
-	if [ "$attempt" = 0 ] && [ "$(timeout -k 2 15 ./scripts/xl state)" = loader ]; then
-		timeout -k 2 15 ./scripts/xl reboot || true
+	if [ "$attempt" = 0 ] && [ "$(timeout -k 2 15 ./tools/scripts/xl state)" = loader ]; then
+		timeout -k 2 15 ./tools/scripts/xl reboot || true
 	fi
 	sleep 2
 done

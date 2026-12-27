@@ -30,7 +30,7 @@ HOSTOUT   = out/host$(if $(SAN),-$(SAN))
 # the hakios tree (HAKIOS=), named before the fragments: compiler.mk reads the iOS Mesa build's -D set from
 # $(HAKIOS)/xnu-deps/build/mesa at parse time, which an unset HAKIOS would turn into a silent empty set
 # (in the kernel's tree, hakios-metal/: that tree; beside it, HAKIOS= or the workspace of old)
-HAKIOS    ?= $(if $(wildcard ../xnu/apply.sh),..,../workspace)
+HAKIOS    ?= $(if $(wildcard ../../kernel/xnu/apply.sh),../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace))
 -include tools/kernels.mk
 -include tools/compiler.mk
 ifneq ($(strip $(MESA)),)
@@ -39,7 +39,7 @@ HOSTLIBS  += $(HAKIOS_METAL_MESA_LIBS)
 HOSTOUT   = out/host-mesa$(if $(SAN),-$(SAN))
 endif
 # the SDK as hakios lays it out: theos, or on macOS xnu-deps/theos-mac
-SDK       ?= $(abspath $(firstword $(wildcard $(THEOS)/sdks/iPhoneOS16.5.sdk $(HAKIOS)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
+SDK       ?= $(abspath $(firstword $(wildcard $(THEOS)/sdks/iPhoneOS16.5.sdk $(HAKIOS)/kernel/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HAKIOS)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
 ifeq ($(shell uname),Darwin)
 IOS_CXX   ?= xcrun clang++ -arch arm64 -isysroot $(SDK) -miphoneos-version-min=16.0
 IOS_AR    ?= ar rcs
@@ -47,7 +47,7 @@ else
 # On Linux the cross compiler is hakios's wrapper around clang and the cctools linker (xnu-deps/host/bin, laid out by
 # xnu-deps/setup.sh), and the archive must be in the form Apple's ld reads: with GNU ar's symbol table the probe failed
 # to link against every symbol of the library.
-IOS_CXX   ?= $(abspath $(HAKIOS))/xnu-deps/host/bin/xnu-clang++ -arch arm64 -isysroot $(SDK) -miphoneos-version-min=16.0
+IOS_CXX   ?= $(abspath $(HAKIOS))/kernel/xnu-deps/host/bin/xnu-clang++ -arch arm64 -isysroot $(SDK) -miphoneos-version-min=16.0
 IOS_AR    ?= llvm-ar --format=darwin rcs
 endif
 

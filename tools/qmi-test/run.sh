@@ -9,15 +9,15 @@
 set -e
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-K=$ROOT/xnu/files
+K=$ROOT/kernel/xnu/files
 target=${QMI_TARGET:-common}
 case "$target" in
-common) QMI=$ROOT/drivers/modem/hakios.qmi.c; target_flags= ;;
+common) QMI=$ROOT/kernel/drivers/modem/hakios.qmi.c; target_flags= ;;
 thyme) QMI=$ROOT/devices/thyme/drivers/wifi/hakios.thyme_qmi.c; target_flags=-DTEST_THYME ;;
 *) echo "qmi-test: expected QMI_TARGET=common or thyme" >&2; exit 1 ;;
 esac
-ATH=${ATH11K:-$ROOT/xnu-deps/build/ath11k/src/ath11k}
-B=$ROOT/xnu-deps/build/qmi-test/$target
+ATH=${ATH11K:-$ROOT/kernel/xnu-deps/build/ath11k/src/ath11k}
+B=$ROOT/kernel/xnu-deps/build/qmi-test/$target
 rm -rf "$B"
 mkdir -p "$B/inc/sys"
 ln -s "$K/bsd/sys/hakios.qmi.h" "$K/bsd/sys/hakios.qrtr.h" "$B/inc/sys/"

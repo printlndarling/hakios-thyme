@@ -119,13 +119,13 @@ def scan(root, keep=None):
         except OSError:
             continue
         base = os.path.basename(f)
-        if keep is not None and f != "xnu/hakios.patch":
+        if keep is not None and f not in ("xnu/hakios.patch", "kernel/xnu/hakios.patch"):
             keep[base] = text
-        if f == "xnu/hakios.patch":
+        if f in ("xnu/hakios.patch", "kernel/xnu/hakios.patch"):
             text = "\n".join(l[1:] for l in text.splitlines() if l.startswith("+") and not l.startswith("+++"))
             base = "(patch)"
-        # the kernel's side: where the drivers are kept (xnu/files/ until they moved to drivers/<subsystem>/) and the Linux layer
-        if f.startswith(("xnu/", "drivers/", "wifi/lx/src/")) or re.match(r"devices/[^/]+/drivers/", f):
+        # the kernel's side: where the drivers are kept (kernel/drivers/<subsystem>/) and the Linux layer
+        if f.startswith(("xnu/", "kernel/xnu/", "drivers/", "kernel/drivers/", "wifi/lx/src/", "kernel/wifi/lx/src/")) or re.match(r"devices/[^/]+/drivers/", f):
             for m in KERNEL.finditer(text):
                 found[m.group(1)]["kernel"].add(base)
             for m in STRING.finditer(text):
@@ -137,7 +137,7 @@ def scan(root, keep=None):
             if OPTION_DEF.search(text):             # a file that has its own option(name): its callers name arguments
                 for m in OPTION_CALL.finditer(text):
                     found[m.group(1)]["kernel"].add(base)
-        if f.startswith("xnuloader/") and f.endswith(".c"):
+        if f.startswith(("xnuloader/", "kernel/xnuloader/")) and f.endswith(".c"):
             for m in LOADER.finditer(text):
                 found[m.group(1)]["loader"].add(base)
         if f.startswith("userland/src/"):
@@ -316,8 +316,9 @@ def main():
         sys.stdout.write(lst(found))
     elif args.check:
         bad = 0
-        for rel, want in (("docs/boot-args.md", markdown(found, config)), ("configs/boot-args.lst", lst(found)),
-                          ("configs/symbols.tsv", tsv(rows))):
+        cfg_rel = "kernel/configs" if os.path.isdir(os.path.join(root, "kernel", "configs")) else "configs"
+        for rel, want in (("docs/boot-args.md", markdown(found, config)), (cfg_rel + "/boot-args.lst", lst(found)),
+                          (cfg_rel + "/symbols.tsv", tsv(rows))):
             path = os.path.join(root, rel)
             have = open(path, encoding="utf-8", newline="").read().replace("\r\n", "\n") if os.path.isfile(path) else None
             if have != want:

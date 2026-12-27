@@ -37,7 +37,7 @@ HAKIOS_METAL_MESA_LIBS = -Wl,--start-group $(MESA_BUILD)/src/compiler/air/libair
 # libair.a is not a target of the default build (nothing of libOSMesa links it):
 # `ninja -C <build> src/compiler/air/libair.a` once after mk-mesa.sh. Override
 # IOS_MESA_SRC and IOS_MESA_BUILD for a build elsewhere.
-IOS_MESA_ROOT  ?= $(abspath $(HAKIOS))/xnu-deps/build/mesa
+IOS_MESA_ROOT  ?= $(abspath $(HAKIOS))/kernel/xnu-deps/build/mesa
 IOS_MESA_SRC   ?= $(IOS_MESA_ROOT)/mesa-25.0.7
 IOS_MESA_BUILD ?= $(IOS_MESA_ROOT)/build-softpipe-freedreno
 

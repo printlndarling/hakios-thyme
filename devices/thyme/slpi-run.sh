@@ -15,7 +15,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-devices/thyme/prebuilt/system.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-wirelessfull.apfs}
@@ -32,15 +32,15 @@ echo "slpi-run: our kernel arguments are ${#ARGS} characters (about 420 fit befo
 # A loader that has just been booted has no system image staged, and there is no way to ask
 # it: entering is idempotent (it only boots the loader image when not already there) and the
 # upload costs about two minutes, so both are done for every run.
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 XL_SECS=${XL_SECS:-40} \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-0} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./scripts/xl run
+	./tools/scripts/xl run
 
 if [ "${1:-}" = "--reboot" ]; then
-	./scripts/xl reboot
+	./tools/scripts/xl reboot
 fi

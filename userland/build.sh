@@ -93,7 +93,7 @@ set -e
 # a copy of a tree that shares its files' data: hard links (Linux), clones of the files (macOS's APFS, whose cp has no -l)
 linkcopy() { if [ "$(uname)" = Darwin ]; then cp -cRp "$1" "$2"; else cp -al "$1" "$2"; fi; }
 cd "$(dirname "$(readlink -f "$0")")"
-source ../scripts/xnu-env.sh
+source ../tools/scripts/xnu-env.sh
 if [ -z "$PREBUILT" ] && ! command -v ld64 >/dev/null; then PREBUILT=1; fi
 power_scene=
 if [ "${RC_JOBS##*/}" = rc.jobs.power ]; then
@@ -129,7 +129,7 @@ fi
 CC="xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin -Wall -Wextra"
 LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
 DYN="xnu-clang -arch arm64 -isysroot ${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk -O1"
-DARWIN=../sysimage
+DARWIN=../tools/sysimage
 CACHE=$DARWIN/20F66__iPhone10,3_6
 flashboot_available=
 if [ -n "$FLASHBOOT" ] && [ -f "$CACHE/dyld_shared_cache_arm64" ]; then
@@ -526,7 +526,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# (out/ios/ since hakios-metal took vcvkk's history; out/darwin/ is where the older trees built it)
 		HM=${HAKIOS_METAL:-}
 		if [ -z "$HM" ]; then
-			HM=../hakios-metal
+			HM=./metal
 			[ -f $HM/out/ios/libhakios-metal.a ] || [ ! -f ../../hakios-metal/out/ios/libhakios-metal.a ] || HM=../../hakios-metal
 		fi
 		METAL_GPU=
@@ -536,7 +536,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 				# built with its compiler (make ios MESA=1): Mesa's archives of our iOS build too, as hakios-metal's
 				# tools/compiler.mk lists them (HAKIOS_METAL_IOS_MESA_LIBS)
 				if nm -g $HM_OUT/libhakios-metal.a 2>/dev/null | grep -q " U _air_"; then
-					MB=../xnu-deps/build/mesa/build-softpipe-freedreno
+					MB=../kernel/xnu-deps/build/mesa/build-softpipe-freedreno
 					for a in src/compiler/air/libair.a src/freedreno/ir3/libfreedreno_ir3.a src/freedreno/isa/libir3encode.a \
 					    src/freedreno/isa/libir3decode.a src/compiler/isaspec/libisaspec.a src/compiler/nir/libnir.a \
 					    src/compiler/libcompiler.a src/freedreno/fdl/libfreedreno_layout.a \
@@ -564,8 +564,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			echo "build.sh: HakiosMetal for CoreAnimation (src/HakiosMetalCA.m)"
 			# M2V=1: with UniXNU's Metal on Vulkan inside, the device boot-arg metal_m2v=1 gives the window server
 			M2V_OBJS=
-			if [ -n "${M2V:-}" ] && [ -f ../xnu-deps/build/m2v/out/frontend.o ]; then
-				M2V_OBJS="../xnu-deps/build/m2v/out/frontend.o ../xnu-deps/build/m2v/out/libadreno_metal_bridge.a -framework CoreFoundation -lc++ -Wl,-dead_strip"
+			if [ -n "${M2V:-}" ] && [ -f ../kernel/xnu-deps/build/m2v/out/frontend.o ]; then
+				M2V_OBJS="../kernel/xnu-deps/build/m2v/out/frontend.o ../kernel/xnu-deps/build/m2v/out/libadreno_metal_bridge.a -framework CoreFoundation -lc++ -Wl,-dead_strip"
 				echo "build.sh: with UniXNU's Metal on Vulkan (metal_m2v=1)"
 			fi
 			$DYN -bundle -framework Foundation -framework IOKit -framework IOSurface -framework Metal -lobjc \
@@ -579,7 +579,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		if [ -n "$GL" ]; then
 			# the OpenGL ES library, and the table of functions that hands CoreAnimation's calls to it
 			# (Mesa says beside the library what it was built from: one from other patches is built again)
-			M=../xnu-deps/build/mesa/out
+			M=../kernel/xnu-deps/build/mesa/out
 			[ "$(cat $M/built-from 2>/dev/null)" = "$(cat ../tools/mesa/*.patch ../tools/mesa/hakios-drm/* | sha256sum)" ] ||
 				../tools/mk-mesa.sh
 			./mkeagl.py src/eagl_slots.txt $M/gl.xml $M/exported-gl.txt src/eagl.c > obj/eagl_gen.h
@@ -599,12 +599,12 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		fi
 		if [ -n "${TURNIP:-}" ]; then
 			# Turnip and its smallest whole round (src/vk_test.c): built by tools/mk-turnip.sh into the Mesa tree's out/
-			M=../xnu-deps/build/mesa/out
+			M=../kernel/xnu-deps/build/mesa/out
 			[ -f $M/libvulkan_freedreno.dylib ] || ../tools/mk-turnip.sh
-			$DYN -I../xnu-deps/build/mesa/mesa-25.0.7/include -o obj/vk_test src/vk_test.c
+			$DYN -I../kernel/xnu-deps/build/mesa/mesa-25.0.7/include -o obj/vk_test src/vk_test.c
 			cp $M/libvulkan_freedreno.dylib obj/
 			if [ -n "${M2V:-}" ]; then
-				V=../xnu-deps/build/m2v/out
+				V=../kernel/xnu-deps/build/m2v/out
 				[ -f $V/frontend.o ] || ../tools/mk-m2v.sh
 				${DYN/xnu-clang/xnu-clang++} -fobjc-arc -o obj/m2v_test src/m2v_test.m $V/frontend.o $V/libadreno_metal_bridge.a \
 					-framework Foundation -framework Metal -framework IOSurface -framework CoreFoundation -lc++ -lobjc

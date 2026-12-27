@@ -22,7 +22,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-devices/thyme/prebuilt/system.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-battery.apfs}
@@ -34,27 +34,27 @@ CAPTURES=${CAPTURES:-"150 220 290 360"}
 [ -f "$SCENE" ] || { echo "battery-source: no scenario image: $SCENE" >&2; exit 1; }
 
 # A second kernel in one loader session is not reliable. Start from Android.
-if [ "$(./scripts/xl state)" != android ]; then
+if [ "$(./tools/scripts/xl state)" != android ]; then
 	echo "battery-source: returning the phone to Android for a fresh loader session"
-	./scripts/xl reboot >/dev/null || true
+	./tools/scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./scripts/xl state)" = android ] && break
+		[ "$(./tools/scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./scripts/xl state)" = android ] || { echo "battery-source: Android did not come back" >&2; exit 1; }
+	[ "$(./tools/scripts/xl state)" = android ] || { echo "battery-source: Android did not come back" >&2; exit 1; }
 fi
 
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 
-# Screenshots while the scene runs; the times are seconds after ./scripts/xl run, and
+# Screenshots while the scene runs; the times are seconds after ./tools/scripts/xl run, and
 # the kernel starts about 30 s into it (the scene's job starts about two
 # minutes into the kernel). Background only these subshells -- never the run.
 (
 	last=0
 	for t in $CAPTURES; do
 		sleep $((t - last))
-		./scripts/xl screenshot "logs/batterysrc-$t.png" || true
+		./tools/scripts/xl screenshot "logs/batterysrc-$t.png" || true
 		last=$t
 	done
 ) &
@@ -80,7 +80,7 @@ trap stop_capture EXIT HUP INT TERM
 
 XL_SECS=$XL_SECS XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} XL_RAMDISK="$SCENE" \
 	XL_CMDLINE="$ARGS" \
-	./scripts/xl run
+	./tools/scripts/xl run
 stop_capture
 wait "$CAPTURE" || true
 wait "$SNAPSHOT" || true

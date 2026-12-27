@@ -80,7 +80,7 @@ esac
 [ "$1" = devices ] || exit 1
 printf '%s' "$TEST_FASTBOOT"
 """)
-        self.program("scripts/xl", """
+        self.program("tools/scripts/xl", """
 case "$1" in
     check-payload) exit "$TEST_PAYLOAD_EXIT" ;;
     ramdisk) touch uploaded ;;
@@ -237,8 +237,8 @@ esac
         )
 
     def test_xl_state_requires_a_fastboot_reply(self):
-        (self.root / "scripts").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "scripts/xl", self.root / "scripts/xl")
+        (self.root / "tools/scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "tools/scripts/xl", self.root / "tools/scripts/xl")
         self.program("adb", """
 [ "$*" = get-state ] && [ "$TEST_ANDROID" = 1 ] && echo device
 """)
@@ -261,16 +261,16 @@ esac
             with self.subTest(product=product, android=android):
                 env = dict(self.env, XDG_RUNTIME_DIR=str(self.root),
                            TEST_PRODUCT_REPLY=product, TEST_ANDROID=android)
-                result = subprocess.run(["bash", "./scripts/xl", "state"], cwd=self.root, env=env,
+                result = subprocess.run(["bash", "./tools/scripts/xl", "state"], cwd=self.root, env=env,
                                         capture_output=True, text=True, timeout=10, check=True)
                 self.assertEqual(result.stdout.strip(), expected)
 
     def run_xl(self, case, command="selftest"):
-        (self.root / "scripts").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "scripts/xl", self.root / "scripts/xl")
+        (self.root / "tools/scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "tools/scripts/xl", self.root / "tools/scripts/xl")
         if command == "run":
-            (self.root / "xnuloader").mkdir()
-            self.program("xnuloader/mkpayload.py", 'test "$1" = -o && touch "$2"')
+            (self.root / "kernel/xnuloader").mkdir(parents=True)
+            self.program("kernel/xnuloader/mkpayload.py", 'test "$1" = -o && touch "$2"')
         self.program("adb", """
 [ "$*" = get-state ] || exit 1
 if [ -f rebooted ] || { [ "$TEST_CASE" = unacknowledged ] && [ -f dispatched ]; }; then
@@ -358,7 +358,7 @@ esac
         # Advance the parent's clock by the time a USB poll and sleep could have consumed.
         clock = 'sleep() { echo "sleep $1" >> usb-commands; SECONDS=$((SECONDS + 50)); }'
         result = subprocess.run(
-            ["bash", "-c", clock + '; source ./scripts/xl "$1"', "./scripts/xl", command],
+            ["bash", "-c", clock + '; source ./tools/scripts/xl "$1"', "./tools/scripts/xl", command],
             cwd=self.root, env=env, capture_output=True, text=True, timeout=10,
         )
         commands = (self.root / "usb-commands").read_text().splitlines()

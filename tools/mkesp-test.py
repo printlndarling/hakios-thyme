@@ -10,7 +10,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MKESP = os.path.join(HERE, "mkesp.py")
-MKPAYLOAD = os.path.join(ROOT, "xnuloader", "mkpayload.py")
+MKPAYLOAD = os.path.join(ROOT, "kernel", "xnuloader", "mkpayload.py")
 failures = []
 
 

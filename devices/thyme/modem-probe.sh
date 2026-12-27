@@ -31,7 +31,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-devices/thyme/prebuilt/system.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-modemprobe.apfs}
@@ -55,14 +55,14 @@ XL_SECS=${XL_SECS:-90}
 	echo "modem-probe: note: no fw-modem-sdx55m/sbl1.mbn here; the scene had better carry one"
 
 # A second kernel in one loader session is not reliable. Start from Android.
-if [ "$(./scripts/xl state)" != android ]; then
+if [ "$(./tools/scripts/xl state)" != android ]; then
 	echo "modem-probe: returning the phone to Android for a fresh loader session"
-	./scripts/xl reboot >/dev/null || true
+	./tools/scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./scripts/xl state)" = android ] && break
+		[ "$(./tools/scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./scripts/xl state)" = android ] || { echo "modem-probe: Android did not come back" >&2; exit 1; }
+	[ "$(./tools/scripts/xl state)" = android ] || { echo "modem-probe: Android did not come back" >&2; exit 1; }
 fi
 
 # pcie2_img is the driver's default (1) when it is left out: the twelve
@@ -96,11 +96,11 @@ if [ "${#CMDLINE}" -gt "$BUDGET" ]; then
 	fi
 fi
 
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 XL_SECS=$XL_SECS XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} XL_RAMDISK="$SCENE" \
 	XL_CMDLINE="$CMDLINE" \
-	./scripts/xl run
+	./tools/scripts/xl run
 
 LOG=$(ls -t logs/*-run.log | sed -n 1p)
 [ -n "$LOG" ] || { echo "modem-probe: no run log" >&2; exit 1; }

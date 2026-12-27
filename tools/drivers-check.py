@@ -21,10 +21,14 @@ SUBSYSTEMS = {"input", "storage", "gpu", "camera", "haptic", "audio", "power", "
 TREE_DIRS = ("bsd/dev/", "iokit/Kernel/")
 
 
+def _kbase(root):
+    return os.path.join(root, "kernel") if os.path.isdir(os.path.join(root, "kernel", "drivers")) else root
+
+
 def read_map(root):
     """[(subsystem, tree path)] from drivers/map, and the problems met on the way."""
     entries, problems = [], []
-    path = os.path.join(root, "drivers", "map")
+    path = os.path.join(_kbase(root), "drivers", "map")
     if not os.path.isfile(path):
         return entries, ["drivers/map does not exist"]
     with open(path, encoding="utf-8") as f:
@@ -48,6 +52,7 @@ def read_map(root):
 def check(root):
     entries, problems = read_map(root)
     seen_tree, seen_name = {}, {}
+    kbase = _kbase(root)
     for sub, tree in entries:
         if tree in seen_tree:
             problems.append("%s is listed twice" % tree)
@@ -56,10 +61,10 @@ def check(root):
         if name in seen_name and seen_name[name] != tree:
             problems.append("%s and %s have the same name" % (seen_name[name], tree))
         seen_name[name] = tree
-        if not os.path.isfile(os.path.join(root, "drivers", sub, name)):
+        if not os.path.isfile(os.path.join(kbase, "drivers", sub, name)):
             problems.append("drivers/%s/%s is listed but is not there" % (sub, name))
     listed = {(sub, os.path.basename(tree)) for sub, tree in entries}
-    drivers = os.path.join(root, "drivers")
+    drivers = os.path.join(kbase, "drivers")
     for sub in sorted(os.listdir(drivers)) if os.path.isdir(drivers) else []:
         sub_dir = os.path.join(drivers, sub)
         if not os.path.isdir(sub_dir):
@@ -70,7 +75,7 @@ def check(root):
             if name not in ("README.md", "conf") and (sub, name) not in listed:
                 problems.append("drivers/%s/%s is not in drivers/map, so it would never reach the kernel" % (sub, name))
     for tree in seen_tree:
-        stale = os.path.join(root, "xnu", "files", tree)
+        stale = os.path.join(kbase, "xnu", "files", tree)
         if os.path.exists(stale):
             problems.append("xnu/files/%s: a driver must not also be kept here" % tree)
     problems += check_conf(root, entries)

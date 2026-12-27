@@ -51,7 +51,7 @@ jobs:
           tar -czf "release-dist/hakios-thyme-${TAG}-prebuilt.tar.gz" \
             prebuilt \
             LICENSE \
-            NOTICE \
+            docs/legal/NOTICE \
             docs/legal/COMPLIANCE.md \
             docs/legal/LEGAL.md \
             docs/legal/THIRD_PARTY_LICENSES.md \

@@ -32,12 +32,12 @@ jobs:
         run: git ls-files '*.py' | xargs -r python3 -m py_compile
 
       - name: Shell syntax check
-        run: git ls-files '*.sh' scripts/xl | xargs -r -n1 bash -n
+        run: git ls-files '*.sh' tools/scripts/xl | xargs -r -n1 bash -n
 
       - name: Executable bit check for #! scripts
         run: |
           bad=$(git ls-files -s | awk '$1=="100644"{print $4}' | while read -r f; do
-            case "$f" in *.sh|*.py|scripts/xl) head -c2 "$f" | grep -q '^#!' && echo "$f";; esac; done)
+            case "$f" in *.sh|*.py|tools/scripts/xl) head -c2 "$f" | grep -q '^#!' && echo "$f";; esac; done)
           if [ -n "$bad" ]; then
             echo "not executable in git (git update-index --chmod=+x):"
             echo "$bad"
@@ -101,9 +101,9 @@ jobs:
           tools/qmi-test/run.sh
           QMI_TARGET=thyme tools/qmi-test/run.sh
           tools/qmi-test/run-nas.sh
-          cc -std=c11 -Wall -Wextra -Werror -Idrivers/modem -o /tmp/hakios-qmi-uim tools/qmi-test/test_uim.c
+          cc -std=c11 -Wall -Wextra -Werror -Ikernel/drivers/modem -o /tmp/hakios-qmi-uim tools/qmi-test/test_uim.c
           /tmp/hakios-qmi-uim
-          cc -std=c11 -Wall -Wextra -Werror -Idrivers/modem -o /tmp/hakios-qmi-wds-binding tools/qmi-test/test_wds_binding.c
+          cc -std=c11 -Wall -Wextra -Werror -Ikernel/drivers/modem -o /tmp/hakios-qmi-wds-binding tools/qmi-test/test_wds_binding.c
           /tmp/hakios-qmi-wds-binding
 
       - name: NFC polling test
@@ -114,9 +114,9 @@ jobs:
 
       - name: UFS archive, GPT & var_store tests
         run: |
-          cc -std=c11 -Wall -Wextra -Werror -Idrivers/storage -o /tmp/hakios-ufs-archive tools/ufs-archive-test.c
+          cc -std=c11 -Wall -Wextra -Werror -Ikernel/drivers/storage -o /tmp/hakios-ufs-archive tools/ufs-archive-test.c
           /tmp/hakios-ufs-archive
-          cc -std=c11 -Wall -Wextra -Werror -Idrivers/storage -o /tmp/hakios-ufs-gpt tools/ufs-gpt-test.c
+          cc -std=c11 -Wall -Wextra -Werror -Ikernel/drivers/storage -o /tmp/hakios-ufs-gpt tools/ufs-gpt-test.c
           /tmp/hakios-ufs-gpt
           python3 tools/var-store-read.py selftest
           python3 tools/var-store-read-test.py
@@ -148,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify xnu/hakios.patch applies cleanly to xnu-8796.121.2
+      - name: Verify kernel/xnu/hakios.patch applies cleanly to xnu-8796.121.2
         run: |
           git clone -q --depth 1 --branch xnu-8796.121.2 https://github.com/apple-oss-distributions/xnu.git /tmp/xnu
-          git -C /tmp/xnu apply --check "$PWD/xnu/hakios.patch"
+          git -C /tmp/xnu apply --check "$PWD/kernel/xnu/hakios.patch"

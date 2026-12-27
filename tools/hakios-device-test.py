@@ -47,16 +47,18 @@ try:
     os.makedirs(os.path.join(root, "tools"))
     for t in ("hakios-config.py", "hakios-device.py", "boot-args.py", "kernel-version.py"):
         shutil.copy(os.path.join(HERE, t), os.path.join(root, "tools", t))
-    shutil.copytree(os.path.join(ROOT, "configs"), os.path.join(root, "configs"))
+    src_configs = os.path.join(ROOT, "kernel", "configs") if os.path.isdir(os.path.join(ROOT, "kernel", "configs")) else os.path.join(ROOT, "configs")
+    src_drivers = os.path.join(ROOT, "kernel", "drivers") if os.path.isdir(os.path.join(ROOT, "kernel", "drivers")) else os.path.join(ROOT, "drivers")
+    shutil.copytree(src_configs, os.path.join(root, "configs"))
     # a SoC of the test's own, so that the test needs no SoC or device repository checked out (the common one alone runs it)
     os.makedirs(os.path.join(root, "socs", "fakesoc", "configs"))
     open(os.path.join(root, "socs", "fakesoc", "soc.conf"), "w").write("soc fakesoc\n\ttitle       a SoC made for the test\n")
     open(os.path.join(root, "socs", "fakesoc", "configs", "fakesoc.config"), "w").write(
         "# HakiOS fragment: the test's SoC.\nCONFIG_SOC=\"fakesoc\"\nCONFIG_CPUS=8\nCONFIG_THERMAL=y\nCONFIG_HAKIOS_THERMAL=y\n")
-    for sub in os.listdir(os.path.join(ROOT, "drivers")):
-        if os.path.isfile(os.path.join(ROOT, "drivers", sub, "conf")):
+    for sub in os.listdir(src_drivers):
+        if os.path.isfile(os.path.join(src_drivers, sub, "conf")):
             os.makedirs(os.path.join(root, "drivers", sub))
-            shutil.copy(os.path.join(ROOT, "drivers", sub, "conf"), os.path.join(root, "drivers", sub, "conf"))
+            shutil.copy(os.path.join(src_drivers, sub, "conf"), os.path.join(root, "drivers", sub, "conf"))
     shutil.copytree(os.path.join(ROOT, "devices", "qemu"), os.path.join(root, "devices", "qemu"))
     # The integrated fork lists drivers from checked-out device layers in common_defconfig. Copy the
     # definitions, not their large prebuilt/firmware trees, so the synthetic common root stays coherent.

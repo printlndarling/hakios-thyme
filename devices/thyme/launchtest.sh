@@ -13,7 +13,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-out/thyme-boot/system-jb.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-launchtest.apfs}
@@ -35,15 +35,15 @@ echo "launchtest: our kernel arguments are ${#ARGS} characters (the loader gives
 # A loader that has just been booted has no system image staged, and there is no way to ask
 # it: entering is idempotent (it only boots the loader image when not already there) and the
 # upload costs about two minutes, so both are done for every run.
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	elapsed=0
 	while [ "$elapsed" -lt $((LAUNCH_SECS - 90)) ]; do
 		sleep "$LAUNCH_STEP"
 		elapsed=$((elapsed + LAUNCH_STEP))
-		./scripts/xl screenshot "logs/launch-${elapsed}.png" || true
+		./tools/scripts/xl screenshot "logs/launch-${elapsed}.png" || true
 	done
 ) &
 CAPTURE_PID=$!
@@ -55,7 +55,7 @@ XL_SECS="$LAUNCH_SECS" \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./scripts/xl run 2>&1 | tee "$LOG"
+	./tools/scripts/xl run 2>&1 | tee "$LOG"
 kill "$CAPTURE_PID" 2>/dev/null || true
 trap - EXIT HUP INT TERM
 echo "launchtest: run's own output in $LOG"

@@ -25,7 +25,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 # The sensor DSP firmware is 7.9 MB and the loader's payload area is 64 MiB:
 # the daily scene with it makes a 71.9 MB payload, whose stage fails and can
@@ -38,12 +38,12 @@ export SCENE=${SCENE:-out/thyme-boot/root-slpitest.apfs}
 	exit 1
 }
 
-STATE=$(./scripts/xl state)
+STATE=$(./tools/scripts/xl state)
 if [ "$STATE" = loader ] || [ "$STATE" = fastboot ]; then
 	echo "diag-probe: a kernel session is still open ($STATE); cold-resetting to Android"
-	./scripts/xl reboot
+	./tools/scripts/xl reboot
 	sleep 25
-	STATE=$(./scripts/xl state)
+	STATE=$(./tools/scripts/xl state)
 fi
 if [ "$STATE" != android ]; then
 	echo "diag-probe: the phone is not in Android ($STATE); power-cycle it and run this again" >&2

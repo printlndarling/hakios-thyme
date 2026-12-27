@@ -263,7 +263,7 @@ def build_payload(files, payload, metal_apps=False):
         cmdline += " wifi_mac=" + mac
     if len(cmdline.encode("ascii")) >= BOOT_ARGS_LIMIT:
         raise ValueError("The boot arguments exceed the loader limit")
-    subprocess.run([sys.executable, str(ROOT / "xnuloader/mkpayload.py"), "-o", str(payload),
+    subprocess.run([sys.executable, str(ROOT / "kernel/xnuloader/mkpayload.py"), "-o", str(payload),
                     f"kernel={files['hakios-kernel']}", f"ramdisk={files['root.apfs']}",
                     "--cmdline", cmdline, "--no-version"], check=True)
     if payload.stat().st_size > PAYLOAD_LIMIT:

@@ -32,6 +32,6 @@ while IFS="$(printf '\t')" read -r src tree; do
 		copied=$((copied + 1))
 	fi
 done <<EOF2
-$(python3 "$HERE/../tools/hakios-config.py" external-files)
+$(python3 "$HERE/../../tools/hakios-config.py" external-files)
 EOF2
 [ "$copied" -gt 0 ] || echo "sync-drivers: drivers in step with the kernel tree"

@@ -21,7 +21,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 SCENARIO=${1:-out/thyme-boot/root-wirelessfull.apfs}
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-devices/thyme/prebuilt/system.apfs}
 UEFI=${UEFI:-devices/thyme/prebuilt/SILICIUM_UEFI.fd}
@@ -107,16 +107,16 @@ if [ "${VERIFY_ONLY:-0}" = 1 ]; then
 	exit 0
 fi
 
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 (
 	sleep "${WIFI_CAPTURE_DELAY:-145}"
-	./scripts/xl screenshot "${WIFI_SCREENSHOT:-logs/wirelessregress-wifi.png}" || true
+	./tools/scripts/xl screenshot "${WIFI_SCREENSHOT:-logs/wirelessregress-wifi.png}" || true
 	# The full wireless scene opens Bluetooth Settings at about 205 s and keeps it open
 	# for 35 s. Capture after discovery has had time to populate the device list; capturing
 	# on the same tick as the transition only records the expected spinner.
 	sleep "$(( ${BT_CAPTURE_DELAY:-225} - ${WIFI_CAPTURE_DELAY:-145} ))"
-	./scripts/xl screenshot "${BT_SCREENSHOT:-logs/wirelessregress-bt.png}" || true
+	./tools/scripts/xl screenshot "${BT_SCREENSHOT:-logs/wirelessregress-bt.png}" || true
 ) &
 CAPTURE_PID=$!
 stop_capture() {
@@ -130,7 +130,7 @@ XL_SECS=${XL_SECS:-230} \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENARIO" \
 XL_CMDLINE="$ARGS" \
-	./scripts/xl run
+	./tools/scripts/xl run
 stop_capture
 wait "$CAPTURE_PID" || true
 CAPTURE_PID=

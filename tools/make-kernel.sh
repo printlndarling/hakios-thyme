@@ -43,11 +43,11 @@ fi
 # what was edited in drivers/ goes into the kernel tree first (only what is newer than the tree's copy), and then the
 # drivers the .config builds (CONFIG_HAKIOS_*; every driver when there is no .config): docs/drivers-config.md
 if [ -d xnu-src/xnu-8796.121.2 ]; then
-	xnu/sync-drivers.sh xnu-src/xnu-8796.121.2 || exit 1
+	kernel/xnu/sync-drivers.sh xnu-src/xnu-8796.121.2 || exit 1
 	python3 tools/hakios-config.py kernel --tree xnu-src/xnu-8796.121.2 || exit 1
 fi
 log=${KERNEL_LOG:-xnu-build.log}
-LC_ALL=C ./scripts/xnu-build.sh -k "$@" 2>&1 | tee "$log"
+LC_ALL=C ./tools/scripts/xnu-build.sh -k "$@" 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 # The kernel's name is HakiOS's: XNU's build calls its output mach.<config>.<machine>, and the copy every tool takes
 # (xl, make phone, make qemu-open, tools/update-prebuilt.sh) is ./hakios-kernel

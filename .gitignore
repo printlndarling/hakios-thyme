@@ -2,52 +2,39 @@
 # clones and files of Darwin, none of which belongs in the repository. Nothing is tracked unless it
 # is named here.
 /*
-!/hakios-metal/
 !/.gitignore
 !/.gitattributes
+!/.github/
 !/VERSION
 !/README.md
-!/CONTRIBUTING.md
 !/CHANGELOG.md
-!/ci/
-!/configs/
-!/README.uk.md
-!/README.zh.md
 !/Makefile
 !/LICENSE
-!/LICENSE.APSL
-!/NOTICE
 !/devices/
-!/socs/
-!/drivers/
 !/docs/
-!/scripts/
-!/xnuloader/
-!/qemu/
+!/kernel/
+!/prebuilt/
 !/tools/
 !/userland/
-!/sysimage/
-!/xnu/
-!/xnu-deps/
-!/prebuilt/
-!/wifi/
 
 __pycache__/
 *~
 *.orig
 *.rej
 
-/xnuloader/*
-!/xnuloader/build.sh
-!/xnuloader/efi.h
-!/xnuloader/boot_menu.h
-!/xnuloader/loader.c
-!/xnuloader/mkidentity.py
-!/xnuloader/mkpayload.py
+/kernel/xnuloader/*
+!/kernel/xnuloader/build.sh
+!/kernel/xnuloader/efi.h
+!/kernel/xnuloader/boot_menu.h
+!/kernel/xnuloader/loader.c
+!/kernel/xnuloader/mkidentity.py
+!/kernel/xnuloader/mkpayload.py
+!/kernel/xnuloader/im4p.py
+!/kernel/xnuloader/mkidentity.sh
 
-/qemu/*
-!/qemu/*.sh
-!/qemu/*.py
+/tools/qemu/*
+!/tools/qemu/*.sh
+!/tools/qemu/*.py
 
 /userland/*
 !/userland/build.sh
@@ -64,53 +51,53 @@ __pycache__/
 !/userland/src/
 !/userland/bin/
 !/userland/maps/
+!/userland/metal/
 !/userland/trollstore/
 !/userland/libmini/
 !/userland/var/
+/userland/metal/out/
 
-/sysimage/*
-!/sysimage/unpack.sh
-!/sysimage/*.py
+/tools/sysimage/*
+!/tools/sysimage/unpack.sh
+!/tools/sysimage/*.py
 
-# of xnu-deps only what is ours; setup.sh fetches and builds the rest
-/xnu-deps/*
-!/xnu-deps/setup.sh
-!/xnu-deps/gen-iig-stubs.py
-!/xnu-deps/hostinc/
+# of kernel/xnu-deps only what is ours; setup.sh fetches and builds the rest
+/kernel/xnu-deps/*
+!/kernel/xnu-deps/setup.sh
+!/kernel/xnu-deps/gen-iig-stubs.py
+!/kernel/xnu-deps/hostinc/
 # ... but not Apple's Mach-O headers in it: setup.sh copies them from the kernel tree
-/xnu-deps/hostinc/mach-o/loader.h
-/xnu-deps/hostinc/mach-o/nlist.h
-/xnu-deps/hostinc/mach-o/fat.h
-!/xnu-deps/iig-impl/
-!/xnu-deps/host/
-/xnu-deps/host/*
-!/xnu-deps/host/bin/
-/xnu-deps/host/bin/*
-!/xnu-deps/host/bin/codesign
-!/xnu-deps/host/bin/iig
-!/xnu-deps/host/bin/install
-!/xnu-deps/host/bin/plutil
-!/xnu-deps/host/bin/sw_vers
-!/xnu-deps/host/bin/xcrun
-!/xnu-deps/host/bin/xnu-clang
-!/xnu-deps/build/
-/xnu-deps/build/*
-!/xnu-deps/build/pthread/
-/xnu-deps/build/pthread/*
-!/xnu-deps/build/pthread/build.sh
-!/xnu-deps/build/pthread/inc/
-!/xnu-deps/build/lzbitmap/
-/xnu-deps/build/lzbitmap/*
-!/xnu-deps/build/lzbitmap/unzbm.c
-!/xnu-deps/build/lzbitmap/libzbitmap.c
-!/xnu-deps/build/lzbitmap/libzbitmap.h
+/kernel/xnu-deps/hostinc/mach-o/loader.h
+/kernel/xnu-deps/hostinc/mach-o/nlist.h
+/kernel/xnu-deps/hostinc/mach-o/fat.h
+!/kernel/xnu-deps/iig-impl/
+!/kernel/xnu-deps/host/
+/kernel/xnu-deps/host/*
+!/kernel/xnu-deps/host/bin/
+/kernel/xnu-deps/host/bin/*
+!/kernel/xnu-deps/host/bin/codesign
+!/kernel/xnu-deps/host/bin/iig
+!/kernel/xnu-deps/host/bin/install
+!/kernel/xnu-deps/host/bin/plutil
+!/kernel/xnu-deps/host/bin/sw_vers
+!/kernel/xnu-deps/host/bin/xcrun
+!/kernel/xnu-deps/host/bin/xnu-clang
+!/kernel/xnu-deps/build/
+/kernel/xnu-deps/build/*
+!/kernel/xnu-deps/build/pthread/
+/kernel/xnu-deps/build/pthread/*
+!/kernel/xnu-deps/build/pthread/build.sh
+!/kernel/xnu-deps/build/pthread/inc/
+!/kernel/xnu-deps/build/lzbitmap/
+/kernel/xnu-deps/build/lzbitmap/*
+!/kernel/xnu-deps/build/lzbitmap/unzbm.c
+!/kernel/xnu-deps/build/lzbitmap/libzbitmap.c
+!/kernel/xnu-deps/build/lzbitmap/libzbitmap.h
 /tools/android/f2fs-resize
 /tools/macos-bin/platform-tools/
 
-# made at build time from the device tree of the builder's own IPSW (xnuloader/mkidentity.sh)
-/xnuloader/identity.h
-!/xnuloader/im4p.py
-!/xnuloader/mkidentity.sh
+# made at build time from the device tree of the builder's own IPSW (kernel/xnuloader/mkidentity.sh)
+/kernel/xnuloader/identity.h
 
 # the phone vendor's UEFI drivers, and the UEFI image built with them: proprietary, so never tracked. They
 # stay on the disk of whoever extracted them from their own phone (uefi/README.md).
@@ -119,11 +106,12 @@ __pycache__/
 /devices/*/prebuilt/SILICIUM_UEFI.fd
 
 # The SoC, device and UEFI repositories that tools/hakios-device.py sync clones into place (devices/manifest.conf) are their own:
-/socs/*
-!/socs/README.md
+/devices/socs/*
+!/devices/socs/README.md
 /devices/*
 !/devices/manifest.conf
 !/devices/README.md
+!/devices/socs/
 !/devices/qemu/
 !/devices/thyme/
 !/devices/thyme/**

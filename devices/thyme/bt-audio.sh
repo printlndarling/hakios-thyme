@@ -12,7 +12,7 @@ export PATH=${PATH}:/tmp/hakios-phone-tools:/usr/local/bin:/usr/bin:/bin
 export XL_ADB_SERIAL=${XL_ADB_SERIAL-5290780a}
 export XL_FIRMWARE=${XL_FIRMWARE:-silicium}
 export XL_BOOT_IMAGE=${XL_BOOT_IMAGE:-devices/thyme/prebuilt/xnu-usb.img}
-export XL_LOADER=${XL_LOADER:-xnuloader/loader-thyme.efi}
+export XL_LOADER=${XL_LOADER:-kernel/xnuloader/loader-thyme.efi}
 
 SYSTEM_IMAGE=${SYSTEM_IMAGE:-devices/thyme/prebuilt/system.apfs}
 SCENE=${SCENE:-out/thyme-boot/root-btfull.apfs}
@@ -21,22 +21,22 @@ ARGS=$(tr -d '\n' < devices/thyme/ram.args)
 [ -f "$SYSTEM_IMAGE" ] || { echo "bt-audio: no system image: $SYSTEM_IMAGE" >&2; exit 1; }
 [ -f "$SCENE" ] || { echo "bt-audio: no scenario image: $SCENE" >&2; exit 1; }
 
-if [ "$(./scripts/xl state)" != android ]; then
+if [ "$(./tools/scripts/xl state)" != android ]; then
 	echo "bt-audio: returning the phone to Android for a fresh loader session"
-	./scripts/xl reboot >/dev/null || true
+	./tools/scripts/xl reboot >/dev/null || true
 	for _ in $(seq 1 150); do
-		[ "$(./scripts/xl state)" = android ] && break
+		[ "$(./tools/scripts/xl state)" = android ] && break
 		sleep 2
 	done
-	[ "$(./scripts/xl state)" = android ] || { echo "bt-audio: Android did not come back" >&2; exit 1; }
+	[ "$(./tools/scripts/xl state)" = android ] || { echo "bt-audio: Android did not come back" >&2; exit 1; }
 fi
 
-./scripts/xl enter
-./scripts/xl ramdisk "$SYSTEM_IMAGE"
+./tools/scripts/xl enter
+./tools/scripts/xl ramdisk "$SYSTEM_IMAGE"
 
 (
 	sleep "${BT_AUDIO_CAPTURE:-240}"
-	./scripts/xl screenshot "${BT_AUDIO_SCREENSHOT:-logs/btaudio-final.png}" || true
+	./tools/scripts/xl screenshot "${BT_AUDIO_SCREENSHOT:-logs/btaudio-final.png}" || true
 ) &
 CAPTURE_PID=$!
 stop_capture() {
@@ -50,7 +50,7 @@ XL_SECS=${XL_SECS:-260} \
 XL_REBOOT_AFTER=${XL_REBOOT_AFTER:-1} \
 XL_RAMDISK="$SCENE" \
 XL_CMDLINE="$ARGS" \
-	./scripts/xl run
+	./tools/scripts/xl run
 
 stop_capture
 wait "$CAPTURE_PID" || true
