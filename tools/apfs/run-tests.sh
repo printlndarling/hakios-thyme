@@ -26,9 +26,9 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 fail=0
 
-# the header lives in the kernel tree; xnu/files/ has the exported copy
+# the header lives in the kernel tree; kernel/xnu/files/ has the exported copy
 HDR_DIR=""
-for d in "$ROOT/xnu-src/xnu-8796.121.2/bsd/miscfs/apfs" "$ROOT/xnu/files/bsd/miscfs/apfs"; do
+for d in "$ROOT/xnu-src/xnu-8796.121.2/bsd/miscfs/apfs" "$ROOT/kernel/xnu/files/bsd/miscfs/apfs" "$ROOT/xnu/files/bsd/miscfs/apfs"; do
 	[ -f "$d/apfs_format.h" ] && { HDR_DIR=$d; break; }
 done
 if [ -z "$HDR_DIR" ]; then
@@ -58,34 +58,34 @@ else
 fi
 echo
 
-echo "== 2. the UDIF reader on sysimage/rootfs.dmg"
-if [ -f "$ROOT/sysimage/rootfs.dmg" ]; then
-	python3 "$HERE/dmg.py" info "$ROOT/sysimage/rootfs.dmg" | tail -n 14 || fail=1
+echo "== 2. the UDIF reader on tools/sysimage/rootfs.dmg"
+if [ -f "$ROOT/tools/sysimage/rootfs.dmg" ]; then
+	python3 "$HERE/dmg.py" info "$ROOT/tools/sysimage/rootfs.dmg" | tail -n 14 || fail=1
 else
-	echo "   skipped: sysimage/rootfs.dmg is not here (run sysimage/unpack.sh with KEEP=1)"
+	echo "   skipped: tools/sysimage/rootfs.dmg is not here (run tools/sysimage/unpack.sh with KEEP=1)"
 fi
 echo
 
 if [ -z "$IMAGE" ] || [ ! -f "$IMAGE" ]; then
 	echo "== 3, 4. skipped: no APFS image given"
-	echo "   unpack one with: tools/apfs/dmg.py extract sysimage/rootfs.dmg OUT.apfs --apfs"
+	echo "   unpack one with: tools/apfs/dmg.py extract tools/sysimage/rootfs.dmg OUT.apfs --apfs"
 	exit $fail
 fi
 
 echo "== 3. every entry in the volume against 7-Zip's listing"
-if [ -f "$ROOT/sysimage/rootfs.slt" ]; then
-	python3 "$HERE/verify.py" listing "$IMAGE" "$ROOT/sysimage/rootfs.slt" || fail=1
+if [ -f "$ROOT/tools/sysimage/rootfs.slt" ]; then
+	python3 "$HERE/verify.py" listing "$IMAGE" "$ROOT/tools/sysimage/rootfs.slt" || fail=1
 else
-	echo "   skipped: sysimage/rootfs.slt is not here"
+	echo "   skipped: tools/sysimage/rootfs.slt is not here"
 fi
 echo
 
 echo "== 4. file contents against what 7-Zip extracted"
-if [ -d "$ROOT/sysimage/rootfs" ]; then
-	python3 "$HERE/verify.py" sample "$IMAGE" "$ROOT/sysimage/rootfs" || fail=1
+if [ -d "$ROOT/tools/sysimage/rootfs" ]; then
+	python3 "$HERE/verify.py" sample "$IMAGE" "$ROOT/tools/sysimage/rootfs" || fail=1
 	echo "   (that is a sample of every kind; --all compares all of them)"
 else
-	echo "   skipped: sysimage/rootfs is not here"
+	echo "   skipped: tools/sysimage/rootfs is not here"
 fi
 echo
 
