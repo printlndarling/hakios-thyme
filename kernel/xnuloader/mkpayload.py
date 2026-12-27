@@ -48,7 +48,7 @@ if not args.no_version:
     version = args.kernel_version
     if not version:
         import os, subprocess, sys
-        tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'kernel-version.py')
+        tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools', 'kernel-version.py')
         try:
             version = subprocess.run([sys.executable, tool], capture_output=True, text=True, check=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError) as e:

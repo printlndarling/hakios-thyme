@@ -3470,7 +3470,7 @@ uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every 
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 static struct {
 	uint64_t start, size;
-} gpu_free[1024];                       /* the addresses not in use, in order */
+} gpu_free[4096];                       /* the addresses not in use, in order */
 static unsigned gpu_free_count;
 
 extern void HakiosGPUStart(void);
@@ -3603,6 +3603,13 @@ hakios_gpu_address(uint64_t size)
 			return address;
 		}
 	}
+	uint64_t total_free = 0, max_free = 0;
+	for (unsigned i = 0; i < gpu_free_count; i++) {
+		total_free += gpu_free[i].size;
+		if (gpu_free[i].size > max_free) max_free = gpu_free[i].size;
+	}
+	printf("adreno: gpu_free exhausted for %llu B: %u ranges, %llu MB free (largest %llu KB)\n",
+	    size, gpu_free_count, total_free >> 20, max_free >> 10);
 	return 0;
 }
 

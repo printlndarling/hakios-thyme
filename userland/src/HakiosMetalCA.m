@@ -2592,8 +2592,8 @@ hm_boot_arg_set(const char *what)
 				    name ? name : "?", path);
 				return nil;     /* (not released: before -init, _MTLDevice's -dealloc reads what -init never set) */
 			}
-			if (application) {
-				hm_draw_on = 1; /* (hakios) an application: its large surfaces are sampled, see hm_draw_slots */
+			if (application && access("/private/var/tmp/hakios_metal_diag_draw", F_OK) == 0) {
+				hm_draw_on = 1; /* (hakios) opt-in: sample large application surfaces, see hm_draw_slots */
 			}
 		}
 		if (!all && !apps && !window_server) {
@@ -5215,8 +5215,11 @@ hm_draw_sample(void)
 		 * driver does not hold it to the usage. A surface's rows are linear, so a render target costs nothing here;
 		 * one is added wherever the core takes it for the format, and the usage asked for is the fallback. */
 		texture = NULL;
-		if (IOSurfaceGetPlaneCount(surface) == 2 && (plane == 0 || plane == 1) &&
-		    ([descriptor pixelFormat] == MTLPixelFormatR8Unorm || [descriptor pixelFormat] == MTLPixelFormatRG8Unorm)) {
+		const size_t planeCount = IOSurfaceGetPlaneCount(surface);
+		const BOOL zeroCopy2 = planeCount == 2 && plane < 2 &&
+				       ([descriptor pixelFormat] == MTLPixelFormatR8Unorm || [descriptor pixelFormat] == MTLPixelFormatRG8Unorm);
+		const BOOL zeroCopy3 = planeCount == 3 && plane < 3 && [descriptor pixelFormat] == MTLPixelFormatR8Unorm;
+		if (zeroCopy2 || zeroCopy3) {
 			if (IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess) {
 				const uint8_t *base0 = IOSurfaceGetBaseAddress(surface);
 				const uint8_t *baseP = IOSurfaceGetBaseAddressOfPlane(surface, plane);
@@ -5230,7 +5233,7 @@ hm_draw_sample(void)
 										      (unsigned)[descriptor height],
 										      (unsigned)usage, planeOffset, (unsigned)rowBytesP);
 					if (texture != NULL) {
-						HM_ONCE("a texture over plane %lu of a two-plane IOSurface maps it zero-copy (offset %llu, row %zu bytes)\n",
+						HM_ONCE("a texture over plane %lu of a multi-plane IOSurface maps it zero-copy (offset %llu, row %zu bytes)\n",
 							(unsigned long)plane, (unsigned long long)planeOffset, rowBytesP);
 					}
 				}
@@ -8930,6 +8933,20 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 - (void)endEncoding
 {
 	/* the bindings were handed to hakios-metal at each dispatch, which holds them until the GPU is done */
+	[_pipeline release];
+	_pipeline = nil;
+	for (unsigned i = 0; i < HM_MAX_BUFFERS; i++) {
+		[_buffers[i] release];
+		_buffers[i] = nil;
+	}
+	for (unsigned i = 0; i < HM_MAX_TEXTURES; i++) {
+		[_textures[i] release];
+		_textures[i] = nil;
+	}
+	for (unsigned i = 0; i < HM_MAX_SAMPLERS; i++) {
+		[_samplers[i] release];
+		_samplers[i] = nil;
+	}
 	[_scratch release];
 	_scratch = nil;
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */
@@ -10271,6 +10288,34 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 		}
 	}
 	/* the bindings were handed to hakios-metal at each draw, which holds them until the GPU is done */
+	for (unsigned i = 0; i < 8; i++) {
+		[_resolveFrom[i] release];
+		_resolveFrom[i] = nil;
+		[_resolveTo[i] release];
+		_resolveTo[i] = nil;
+	}
+	[_colorTexture release];
+	_colorTexture = nil;
+	[_pipeline release];
+	_pipeline = nil;
+	for (unsigned i = 0; i < HM_MAX_BUFFERS; i++) {
+		[_vsBuffers[i] release];
+		_vsBuffers[i] = nil;
+		[_fsBuffers[i] release];
+		_fsBuffers[i] = nil;
+	}
+	for (unsigned i = 0; i < HM_MAX_TEXTURES; i++) {
+		[_fsTextures[i] release];
+		_fsTextures[i] = nil;
+		[_vsTextures[i] release];
+		_vsTextures[i] = nil;
+	}
+	for (unsigned i = 0; i < HM_MAX_SAMPLERS; i++) {
+		[_fsSamplers[i] release];
+		_fsSamplers[i] = nil;
+		[_vsSamplers[i] release];
+		_vsSamplers[i] = nil;
+	}
 	[_scratch release];
 	_scratch = nil;
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */

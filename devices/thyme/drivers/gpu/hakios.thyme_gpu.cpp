@@ -402,7 +402,7 @@ struct gpu_left {
 	uint64_t                        address, size;
 	uint32_t                        fence, flags;
 };
-#define GPU_LEFT                64
+#define GPU_LEFT                512
 
 /*
  * A buffer of the program's own given back, and done with: kept, memory and place in the GPU's
@@ -448,7 +448,7 @@ class HakiosGPUUserClient : public IOUserClient
 	uint64_t                fBufferBytes;
 	uint32_t                fSubmits;
 	uint32_t                fStrangers;             /* requests that named a buffer the client does not have */
-	struct gpu_left         fLeft[GPU_LEFT];
+	struct gpu_left *       fLeft;
 	uint32_t                fLeftCount;
 	struct gpu_kept         fKept[GPU_KEPT];
 	uint64_t                fKeptBytes;
@@ -512,13 +512,14 @@ HakiosGPUUserClient::start(IOService * provider)
 		return false;
 	}
 	fBuffers = IONewZero(struct gpu_buffer, GPU_BUFFERS);
+	fLeft = IONewZero(struct gpu_left, GPU_LEFT);
 	fSnapshot = NULL;
 	fSnapshotWords = fSnapshotBytes = fSnapshotFence = fSnapshotDumps = 0;
 	fSnapshotAddress = fSnapshotBegan = 0;
 	fBodySnapshot = NULL;
 	fBodyWords = fBodyBytes = fPrograms = 0;
 	fBodyAddress = 0;
-	return fBuffers != NULL;
+	return fBuffers != NULL && fLeft != NULL;
 }
 
 /*
@@ -543,6 +544,21 @@ HakiosGPUUserClient::freeBuffer(struct gpu_buffer * slot)
 
 	bool busy = hakios_gpu_ready() && b->fence != 0 && !hakios_gpu_done(b->fence);
 
+	if (busy && fLeftCount == GPU_LEFT) {
+		reap();
+	}
+	if (busy && fLeftCount == GPU_LEFT) {
+		uint32_t oldest = fLeft[0].fence;
+
+		for (uint32_t i = 1; i < fLeftCount; i++) {
+			if ((int32_t)(fLeft[i].fence - oldest) < 0) {
+				oldest = fLeft[i].fence;
+			}
+		}
+		(void)gpuWait(oldest, 200);
+		reap();
+		busy = hakios_gpu_ready() && b->fence != 0 && !hakios_gpu_done(b->fence);
+	}
 	if (busy && fLeftCount == GPU_LEFT) {
 		busy = !gpuWait(b->fence, 1000);        /* (nowhere to keep it: this one is waited for) */
 	}
@@ -645,6 +661,10 @@ HakiosGPUUserClient::free(void)
 	if (fBuffers != NULL) {
 		IODelete(fBuffers, struct gpu_buffer, GPU_BUFFERS);
 		fBuffers = NULL;
+	}
+	if (fLeft != NULL) {
+		IODelete(fLeft, struct gpu_left, GPU_LEFT);
+		fLeft = NULL;
 	}
 	if (fSnapshot != NULL) {
 		IODelete(fSnapshot, uint8_t, fSnapshotBytes);
@@ -1176,6 +1196,7 @@ HakiosGPUUserClient::surfaceBuffer(struct hakios_surface * request)
 	}
 
 	IOLockLock(gGPULock);
+	reap();
 	for (uint32_t i = 0; i < GPU_BUFFERS; i++) {
 		if (fBuffers[i].memory != NULL && fBuffers[i].surface == s) {
 			b = &fBuffers[i];
@@ -1186,11 +1207,24 @@ HakiosGPUUserClient::surfaceBuffer(struct hakios_surface * request)
 	if (b != NULL) {
 		memory->release();
 		MiniIOSurfaceDrop(s);
-	} else if ((b = newBuffer(s->memory, PAGE_SIZE, size, 0, &request->handle)) != NULL) {
-		b->memory = memory;
-		b->kernel = s->kbase + PAGE_SIZE;
-		b->surface = s;
-		gGPUStat.surfaces++;
+	} else {
+		b = newBuffer(s->memory, PAGE_SIZE, size, 0, &request->handle);
+		if (b == NULL) {
+			for (uint32_t i = 0; i < GPU_KEPT; i++) {
+				dropKept(&fKept[i]);
+			}
+			reap();
+			b = newBuffer(s->memory, PAGE_SIZE, size, 0, &request->handle);
+		}
+		if (b != NULL) {
+			b->memory = memory;
+			b->kernel = s->kbase + PAGE_SIZE;
+			b->surface = s;
+			gGPUStat.surfaces++;
+		} else {
+			IOLog("HakiosGPU: surfaceBuffer failed for id=%u (%llu B): %u buffers (%llu MB), %u left, %llu MB kept\n",
+			    request->surface, size, fBufferCount, fBufferBytes >> 20, fLeftCount, fKeptBytes >> 20);
+		}
 	}
 	gGPUStat.taking += mach_absolute_time() - began;
 	IOLockUnlock(gGPULock);

@@ -988,14 +988,19 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
     }
     if (s.planes > 1) {
         const uint32_t f420 = 0x34323066u, v420 = 0x34323076u;   // '420f', '420v'
+        const uint32_t y420 = 0x79343230u, pf420 = 0x66343230u;  // 'y420', 'f420'
         if (chroma == nullptr) {
             refuse(why, name + " has " + n(s.planes) + " planes: a single-plane surface is what is served");
             return nullptr;
         }
-        if (s.planes != 2 || (s.pixelFormat != f420 && s.pixelFormat != v420) ||
-            (desc.format != PixelFormat::kR8Unorm && desc.format != PixelFormat::kRG8Unorm)) {
+        const bool ok2 = s.planes == 2 && (s.pixelFormat == f420 || s.pixelFormat == v420) &&
+                         (desc.format == PixelFormat::kR8Unorm || desc.format == PixelFormat::kRG8Unorm);
+        const bool ok3 = s.planes == 3 && (s.pixelFormat == y420 || s.pixelFormat == pf420) &&
+                         desc.format == PixelFormat::kR8Unorm;
+        if (!ok2 && !ok3) {
             refuse(why, std::string("a ") + info->name + " plane texture over " + name + " of " + n(s.planes) +
-                            " plane(s) and pixel format " + n(s.pixelFormat) + ": R8Unorm/RG8Unorm over a 2-plane '420f'/'420v' surface is served");
+                            " plane(s) and pixel format " + n(s.pixelFormat) +
+                            ": R8Unorm/RG8Unorm over 2-plane '420f'/'420v' or R8Unorm over 3-plane 'y420'/'f420' is served");
             return nullptr;
         }
         if (desc.width == 0 || desc.height == 0 || desc.width > s.width || desc.height > s.height) {

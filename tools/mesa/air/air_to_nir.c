@@ -20,6 +20,9 @@
 #include "util/hash_table.h"
 #include "util/u_math.h"
 
+static unsigned
+air_inline_sampler_slot(struct air_ctx *c, uint64_t word, const char *name);
+
 bool
 air_error(struct air_ctx *c, const char *fmt, ...)
 {
@@ -814,6 +817,21 @@ air_constant_val(struct air_ctx *c, const struct air_constant *k)
       if (k->expr_op == AIR_OP_CAST && k->expr_sub == AIR_CAST_BITCAST &&
           k->base.type->kind == AIR_TYPE_POINTER)
          return air_get(c, k->operands[0]);
+      /* An inline constexpr sampler encoded directly as inttoptr (i64 <state>
+       * to ptr addrspace(2)). Allocate (or reuse) an inline sampler slot.
+       */
+      if (k->expr_op == AIR_OP_CAST && k->expr_sub == AIR_CAST_INTTOPTR &&
+          k->base.type->kind == AIR_TYPE_POINTER && k->base.type->addrspace == 2 &&
+          k->num_operands >= 1) {
+         uint64_t word = 0;
+         if (air_const_uint(k->operands[0], &word)) {
+            struct air_ptr p = {
+               .class = AIR_PTR_SAMPLER,
+               .binding = air_inline_sampler_slot(c, word, "constexpr_sampler"),
+            };
+            return air_val_ptr(c, p);
+         }
+      }
       /* ... and a constant getelementptr, which the GL-on-Metal vertex shaders
        * use to name the first element of a module array
        * (`getelementptr inbounds ([2 x <4 x float>], ptr @g, i64 0, i64 0)`).
@@ -2926,6 +2944,19 @@ translate_cast(struct air_ctx *c, const struct air_inst *in)
       p.pointee = dt->elem;
       air_set(c, &in->base, air_val_ptr(c, p));
       return true;
+   }
+
+   if (in->sub == AIR_CAST_INTTOPTR && dt->kind == AIR_TYPE_POINTER &&
+       dt->addrspace == 2) {
+      uint64_t word = 0;
+      if (air_const_uint(in->operands[0], &word)) {
+         struct air_ptr p = {
+            .class = AIR_PTR_SAMPLER,
+            .binding = air_inline_sampler_slot(c, word, "constexpr_sampler"),
+         };
+         air_set(c, &in->base, air_val_ptr(c, p));
+         return true;
+      }
    }
 
    nir_def *x = air_get_ssa(c, in->operands[0]);
@@ -5949,6 +5980,32 @@ air_decode_sampler_state(uint64_t w)
    };
 #undef FIELD
    return s;
+}
+
+static unsigned
+air_inline_sampler_slot(struct air_ctx *c, uint64_t word, const char *name)
+{
+   struct air_shader_info *info = c->info;
+   unsigned next = 0;
+   for (unsigned k = 0; k < info->num_resources; k++) {
+      const struct air_resource *r = &info->resources[k];
+      if (r->kind != AIR_RESOURCE_SAMPLER)
+         continue;
+      if (r->inline_sampler && r->sampler_state == word)
+         return r->index;
+      next = MAX2(next, r->index + 1);
+   }
+   info->resources = reralloc(c->mem_ctx, info->resources, struct air_resource,
+                              info->num_resources + 1);
+   info->resources[info->num_resources++] = (struct air_resource) {
+      .kind = AIR_RESOURCE_SAMPLER, .index = next, .read = true,
+      .param = ~0u, .name = name,
+      .inline_sampler = true, .sampler_state = word,
+      .sampler = air_decode_sampler_state(word),
+      .raster_order_group = -1,
+      .argbuf_set = ~0u, .argbuf_id = ~0u,
+   };
+   return next;
 }
 
 /* Does this value, or any constant built out of it, name that global?

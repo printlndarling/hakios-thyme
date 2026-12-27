@@ -119,7 +119,7 @@
 0x0e98 - glIsFenceAPPLE
 0x0ea0 - glTestFenceAPPLE
 0x0ea8 - glFinishFenceAPPLE
-0x0eb0 - glTestObjectAPPLE
+0x0eb0 * glTestObjectAPPLE
 0x0eb8 * glFinishObjectAPPLE
 0x0ee8 - glVertexAttrib1f
 0x0f00 - glVertexAttrib2f

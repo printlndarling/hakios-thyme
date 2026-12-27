@@ -26,7 +26,7 @@
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
-#include "../../xnu/files/bsd/dev/umi_gnss_abi.h"
+#include "../../kernel/xnu/files/bsd/dev/umi_gnss_abi.h"
 
 #define LOG(fmt, ...) do { printf("umi_gnssd: " fmt "\n", ##__VA_ARGS__); fflush(stdout); } while (0)
 

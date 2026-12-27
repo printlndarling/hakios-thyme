@@ -426,6 +426,7 @@ void CommandBuffer::finish(Status s) {
     slab_.reset();
     queue_.giveSlabs(&slabs_);   // (done with: the GPU has finished with this buffer, or never had it)
     keptAny_.clear();
+    uses_.clear();
     {
         std::lock_guard<std::mutex> g(lock_);
         finished_ = true;

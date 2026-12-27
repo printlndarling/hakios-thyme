@@ -339,6 +339,8 @@ struct eagl {
 	IOSurfaceRef present_surf[2];   /* double-buffered BGRA IOSurfaces for CALayer.contents */
 	unsigned present_idx;
 	GLsizei present_w, present_h;
+	uint8_t *present_tmp;
+	size_t present_tmp_cap;
 };
 
 static unsigned trace_first, trace_last;        /* the frames whose calls are written down */
@@ -667,7 +669,8 @@ surface_shared(struct eagl *e, struct image *image)
 {
 	IOSurfaceRef surface = image->surface;
 
-	if (!share_surfaces || image->invert || image->alpha_first || image->format != GL_BGRA || image->type != GL_UNSIGNED_BYTE ||
+	if (!share_surfaces || image->invert || image->alpha_first || image->format != GL_BGRA ||
+	    (image->type != GL_UNSIGNED_BYTE && image->type != 0x8367) ||
 	    image->plane != 0 || (size_t)image->width != IOSurfaceGetWidth(surface) ||
 	    (size_t)image->height != IOSurfaceGetHeight(surface) ||
 	    !hakios_gl_surface_texture(e->gl, IOSurfaceGetID(surface))) {
@@ -677,7 +680,7 @@ surface_shared(struct eagl *e, struct image *image)
 			    (const char *)&(uint32_t){ OSSwapInt32(IOSurfaceGetPixelFormat(surface)) }, IOSurfaceGetWidth(surface),
 			    IOSurfaceGetHeight(surface), !share_surfaces ? "sharing off; " : "", image->invert ? "turned over; " : "",
 			    image->alpha_first ? "alpha first; " : "",
-			    image->format != GL_BGRA || image->type != GL_UNSIGNED_BYTE ? "not BGRA bytes; " : "",
+			    image->format != GL_BGRA || (image->type != GL_UNSIGNED_BYTE && image->type != 0x8367) ? "not BGRA bytes; " : "",
 			    image->plane != 0 ? "a plane; " : "",
 			    (size_t)image->width != IOSurfaceGetWidth(surface) || (size_t)image->height != IOSurfaceGetHeight(surface) ?
 			    "a part of it; " : "(the library refused)");
@@ -3635,6 +3638,26 @@ my_glFlush(void *context)
 	EAGL_LEAVE(e, 0x2d8);
 }
 
+/* APPLE_fence: report object complete after waiting on the GPU. */
+static GLboolean
+my_glTestObjectAPPLE(void *context, GLenum object, GLint name)
+{
+	struct eagl *e = context;
+
+	(void)object;
+	(void)name;
+	EAGL_ENTER(e, 0xeb0);
+	if (is_window_server) {
+		clear_now(e);
+		glFinish();
+		frame_end(e, true);
+	} else {
+		glFinish();
+	}
+	EAGL_LEAVE(e, 0xeb0);
+	return 1;
+}
+
 /* APPLE_fence: wait for one object to be done with. Everything is done with after glFinish. */
 static void
 my_glFinishObjectAPPLE(void *context, GLenum object, GLint name)
@@ -4593,6 +4616,11 @@ eagl_release_drawable(struct eagl *e)
 		CFRelease((CFTypeRef)e->present_drawable);
 		e->present_drawable = nil;
 	}
+	if (e->present_tmp != NULL) {
+		free(e->present_tmp);
+		e->present_tmp = NULL;
+	}
+	e->present_tmp_cap = 0;
 	e->present_rbo = 0;
 	e->present_w = 0;
 	e->present_h = 0;
@@ -4712,8 +4740,16 @@ my_presentRenderbuffer(id self, SEL selector, unsigned long target)
 	glBindFramebuffer(fb_target, e->present_fbo);
 	glFramebufferRenderbuffer(fb_target, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, e->present_rbo);
 	size_t row_bytes = (size_t)e->present_w * 4u;
-	uint8_t *tmp = malloc(row_bytes * (size_t)e->present_h);
-	if (tmp != NULL) {
+	size_t need = row_bytes * (size_t)e->present_h;
+	if (need > e->present_tmp_cap) {
+		uint8_t *buf = realloc(e->present_tmp, need);
+		if (buf != NULL) {
+			e->present_tmp = buf;
+			e->present_tmp_cap = need;
+		}
+	}
+	if (e->present_tmp != NULL && e->present_tmp_cap >= need) {
+		uint8_t *tmp = e->present_tmp;
 		glPixelStorei(GL_PACK_ALIGNMENT, 4);
 		glReadPixels(0, 0, e->present_w, e->present_h, GL_BGRA, GL_UNSIGNED_BYTE, tmp);
 		IOSurfaceLock(surf, 0, NULL);
@@ -4725,11 +4761,19 @@ my_presentRenderbuffer(id self, SEL selector, unsigned long target)
 			}
 		}
 		IOSurfaceUnlock(surf, 0, NULL);
-		free(tmp);
 	}
 	glPixelStorei(GL_PACK_ALIGNMENT, prev_pack);
 	glBindFramebuffer(fb_target, (GLuint)prev_fb);
+	Class cat = objc_getClass("CATransaction");
+	if (cat != Nil) {
+		((void (*)(id, SEL))objc_msgSend)((id)cat, sel_registerName("begin"));
+		((void (*)(id, SEL, BOOL))objc_msgSend)((id)cat, sel_registerName("setDisableActions:"), YES);
+	}
 	((void (*)(id, SEL, id))objc_msgSend)(e->present_drawable, sel_registerName("setContents:"), (id)surf);
+	if (cat != Nil) {
+		((void (*)(id, SEL))objc_msgSend)((id)cat, sel_registerName("commit"));
+		((void (*)(id, SEL))objc_msgSend)((id)cat, sel_registerName("flush"));
+	}
 	eagl_leave(e, 0);
 	return YES;
 }
