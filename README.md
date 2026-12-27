@@ -53,7 +53,7 @@
 | 🟡 | **CPU 与电池温控** | 7 核在线 + EPSS 调频（8 核已验证），外接供电稳态充电防反复震动；**暂存在异常发热问题，正在排查中**。深睡与快充推进中 |
 | 🟡 | **蜂窝与双卡 VoLTE** | SDX55M 双卡 LTE 附着（`460-02` / `460-15`），中国移动 `1008611` 与中国广电 `10099` VoLTE 实机拨通；单射频 DSDS 副卡中断与来电振铃完善中 |
 | ✅ | **蓝牙与定位** | 3 Mbaud H4、耳机配对与 A2DP 已通，日常定位与地图刷新正常；HFP/SCO 通话、AVRCP 与室外纯卫星 3D 定位持续完善 |
-| 🟡 | **Apple 服务与天气** | 设备端 `sapd`（`STOREFRONT=1` 国区）已验证 App Store 中文目录加载与原生天气零闪退滑动；FairPlay 加密下载、Apple ID / iCloud 不支持 |
+| 🟡 | **Apple 服务与天气** | 设备端 `sapd`（`STOREFRONT=1` 国区）已验证 App Store 中文目录加载、Apple ID 登录与跨重启持久化、已购识别、`buyProduct`（`purchaseSuccess songs=1`）与原生天气零闪退滑动；原生 FairPlay 加密下载（`-42605`）、iCloud、Apple Pay、APNs、iMessage 与 FaceTime 不支持 |
 | ✅ | **中文生态与界面** | 默认简体中文、全 6 字重 `PingFangSC`、拼音输入候选词正常；通知/闹钟/控制中心逐项验收中 |
 | ✅ | **双模式存储与双启动** | **RAM Edition** 零写入启动；**Installed Edition**（`darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`、`boot_b` 10 s OpenCore 菜单自动回 Android `_a`、`boot-hakios.sh --auto`）及自带“文件”App「我的 iPhone」与子目录浏览已真机验证 |
 | 🟡 | **NFC 与视频 VPU** | `/dev/hakios-nfc` NCI 2.0 轮询与 Venus 时钟/电源门控已验证；实体卡读写与硬解待通 |
