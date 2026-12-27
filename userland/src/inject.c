@@ -1501,15 +1501,7 @@ sensor_thread(void *arg)
 			}
 			last_orient = st.orient_seq;
 		}
-		int poll_us = 250000;
-		for (int s = 0; s < 3; s++) {
-			int ri = sensor_meta[s] != NULL
-			    ? __atomic_load_n(&sensor_meta[s]->report_interval_us, __ATOMIC_ACQUIRE) : 0;
-			if (ri > 0 && ri < poll_us) {
-				poll_us = ri < 4000 ? 4000 : ri;
-			}
-		}
-		usleep((useconds_t)poll_us);
+		usleep(4000);
 	}
 	return NULL;
 }
