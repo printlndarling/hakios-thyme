@@ -486,7 +486,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			if [ -s "$ANI_DEPS/arm64/libapple_auth_adi_arm64.a" ] && [ -s "$ANI_DEPS/arm64/libmbedcrypto_arm64.a" ]; then
 				${DYN/xnu-clang/xnu-clang++} -miphoneos-version-min=16.5 -std=c++20 -fobjc-arc -Wall -Wextra \
 					-I"$ANI_DEPS/apple-auth/include" -I"$ANI_DEPS/arm64/aa_inc" -I"$ANI_DEPS/mbedtls/include" \
-					src/redwood_anisetted.mm \
+					src/redwood_anisetted.mm src/redwood_fp_enroll.cpp \
 					"$ANI_DEPS/arm64/libapple_auth_adi_arm64.a" \
 					"$ANI_DEPS/arm64/libmbedcrypto_arm64.a" \
 					-framework Foundation -framework Security \

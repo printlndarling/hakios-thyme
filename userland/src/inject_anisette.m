@@ -14,6 +14,7 @@
 #import <Foundation/Foundation.h>
 #include <Security/Security.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <objc/message.h>
@@ -58,6 +59,7 @@ static __thread int g_in_fetch;
 static __thread int g_in_aias;
 static __thread int g_in_aps_probe;
 static __thread int g_in_plist;
+static __thread int g_in_dd_fetch;
 
 static pthread_mutex_t g_reprov_mu = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_reprov_last_ms;
@@ -846,8 +848,11 @@ read_kbsync_mode(bool *enableKb, bool *useHw6, bool *skipSig)
 }
 
 static NSString *
-fetch_kbsync_b64(NSString *dsid, NSString *hwHex)
+fetch_kbsync_b64_ex(NSString *dsid, NSString *hwHex, NSString *__autoreleasing *guidOut)
 {
+	if (guidOut != NULL) {
+		*guidOut = nil;
+	}
 	if (g_in_fetch || dsid.length == 0 || dsid.length > 20) {
 		return nil;
 	}
@@ -881,6 +886,7 @@ fetch_kbsync_b64(NSString *dsid, NSString *hwHex)
 	req.HTTPMethod = @"GET";
 
 	__block NSString *result = nil;
+	__block NSString *guidRes = nil;
 	__block long status = 0;
 	__block NSError *reqErr = nil;
 	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
@@ -894,9 +900,14 @@ fetch_kbsync_b64(NSString *dsid, NSString *hwHex)
 		    if (status == 200 && data.length > 0) {
 			    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
 			    if ([obj isKindOfClass:[NSDictionary class]]) {
-				    id b64 = ((NSDictionary *)obj)[@"kbsync"];
+				    NSDictionary *d = (NSDictionary *)obj;
+				    id b64 = d[@"kbsync"];
 				    if ([b64 isKindOfClass:[NSString class]] && [(NSString *)b64 length] > 0) {
 					    result = [(NSString *)b64 copy];
+				    }
+				    id g = d[@"guid"];
+				    if ([g isKindOfClass:[NSString class]] && [(NSString *)g length] > 0) {
+					    guidRes = [(NSString *)g copy];
 				    }
 			    }
 		    }
@@ -916,7 +927,28 @@ fetch_kbsync_b64(NSString *dsid, NSString *hwHex)
 		    getprogname(), status, reqErr ? (long)reqErr.code : 0L);
 		return nil;
 	}
+	if (guidOut != NULL) {
+		*guidOut = guidRes;
+	}
 	return result;
+}
+
+static NSString *
+fetch_kbsync_b64(NSString *dsid, NSString *hwHex)
+{
+	return fetch_kbsync_b64_ex(dsid, hwHex, NULL);
+}
+
+static NSDictionary *
+fetch_md_headers_for_dsid(uint64_t dsid)
+{
+	if (g_in_fetch || dsid == 0ULL) {
+		return nil;
+	}
+	char urlBuf[128];
+	snprintf(urlBuf, sizeof(urlBuf), "%s/md?dsid=%llu",
+	    HAKIOS_ANISETTE_BASE_URL, (unsigned long long)dsid);
+	return standard_md_headers(fetch_anisette_url(urlBuf, "md_v1"));
 }
 
 static NSString *
@@ -1149,17 +1181,1280 @@ hook_kb_import_div(id self, SEL _cmd, NSData *data, NSError **err)
 	return ok;
 }
 
+static NSString *load_store_xtoken_for_dsid(NSString *dsidStr);
+
+/* --- appstored: Variant B plaintext IPA DownloadDispatch + zero-VM auto_enroll --- */
+
+#define RW_DD_ARMED_MARKER_PATH      "/private/var/containers/Bundle/Application/.rw_fpdec_armed"
+#define RW_DD_REDOWNLOAD_URL         "https://downloaddispatch.itunes.apple.com/r/redownload"
+#define RW_DD_UPDATE_PRODUCT_URL     "https://downloaddispatch.itunes.apple.com/up/updateProduct"
+#define RW_DD_BUY_PRODUCT_PATH       "/WebObjects/MZBuy.woa/wa/buyProduct"
+#define RW_DD_FINANCE_BUY_PATH       "/WebObjects/MZFinance.woa/wa/buyProduct"
+#define RW_DD_CONFIGURATOR_UA        "Configurator/2.17 (Macintosh; OS X 15.2; 24C101) AppleWebKit/0620.1.16.11.6"
+#define RW_DD_FALLBACK_IOS_UA        "appstored/1.0 iOS/16.5 model/iPhone14,2 hwp/t8110 build/20F66 (6; dt:256)"
+#define RW_DD_SINF_DIR_PRIMARY       "/private/var/tmp"
+#define RW_DD_SINF_MAX_BYTES         (512u * 1024u)
+#define RW_DD_SINF_CACHE_MAX         16u
+
+static pthread_mutex_t g_fp_enroll_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_fp_enroll_last_ms;
+static uint64_t g_fp_enroll_done_dsid;
+
+static pthread_mutex_t g_dd_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_dd_dsid;
+static NSString *g_dd_storefront;
+static NSString *g_dd_xtoken;
+static NSString *g_dd_buy_xtoken;
+static NSString *g_dd_buy_host;
+static NSMutableDictionary<NSString *, NSString *> *g_dd_cookies;
+static NSMutableDictionary<NSString *, NSString *> *g_dd_buy_cookies;
+static NSMutableDictionary<NSString *, NSString *> *g_dd_win_hdrs;
+static NSDictionary *g_dd_win_body;
+static NSString *g_dd_win_cookie_raw;
+static NSString *g_dd_win_ua;
+static NSString *g_dd_win_url;
+static NSString *g_dd_win_guid;
+static NSString *g_dd_win_guid_raw;
+
+static pthread_mutex_t g_dd_sinf_mu = PTHREAD_MUTEX_INITIALIZER;
+static NSMutableDictionary<NSNumber *, NSData *> *g_dd_sinf_by_item;
+static NSMutableArray<NSNumber *> *g_dd_sinf_item_lru;
+static NSMutableDictionary<NSString *, NSData *> *g_dd_sinf_by_bundle;
+static NSMutableArray<NSString *> *g_dd_sinf_bundle_lru;
+static volatile uint32_t g_dd_sinf_tmp_seq;
+
+static bool
+dd_hdr_safe(const char *s, size_t maxLen)
+{
+	if (s == NULL || s[0] == '\0') return false;
+	size_t n = 0;
+	for (; s[n] != '\0'; n++) {
+		unsigned char c = (unsigned char)s[n];
+		if (c < 0x20u || c == 0x7fu) return false;
+		if (n >= maxLen) return false;
+	}
+	return n > 0;
+}
+
+static uint64_t
+dd_obj_u64(id obj)
+{
+	if ([obj isKindOfClass:[NSNumber class]]) {
+		long long v = [(NSNumber *)obj longLongValue];
+		return (v > 0) ? (uint64_t)v : 0ULL;
+	}
+	if ([obj isKindOfClass:[NSString class]]) {
+		const char *s = [(NSString *)obj UTF8String];
+		if (s != NULL && s[0] >= '0' && s[0] <= '9') {
+			char *endp = NULL;
+			unsigned long long v = strtoull(s, &endp, 10);
+			if (endp != s && *endp == '\0') return (uint64_t)v;
+		}
+	}
+	return 0ULL;
+}
+
+static bool
+dd_is_buy_host(const char *h)
+{
+	if (h == NULL) return false;
+	size_t n = strlen(h);
+	if (strcasecmp(h, "buy.itunes.apple.com") == 0) return true;
+	const char *suf = "-buy.itunes.apple.com";
+	size_t sn = strlen(suf);
+	return n > sn && strcasecmp(h + n - sn, suf) == 0;
+}
+
+static bool
+dd_is_cookie_host_allowed(const char *h)
+{
+	if (h == NULL) return false;
+	size_t n = strlen(h);
+	const char *suf = ".itunes.apple.com";
+	size_t sn = strlen(suf);
+	return (n > sn && strcasecmp(h + n - sn, suf) == 0) ||
+	    strcasecmp(h, "itunes.apple.com") == 0;
+}
+
+static bool
+dd_is_buy_path(const char *p)
+{
+	if (p == NULL) return false;
+	return strcmp(p, RW_DD_BUY_PRODUCT_PATH) == 0 ||
+	    strcmp(p, RW_DD_FINANCE_BUY_PATH) == 0;
+}
+
+static bool
+dd_is_thinning_hdr(const char *k)
+{
+	if (k == NULL) return false;
+	return strncasecmp(k, "X-Apple-TA-", 11) == 0 ||
+	    strcasecmp(k, "X-Apple-Device-Type") == 0;
+}
+
+static bool
+dd_is_cloneable_hdr(const char *k)
+{
+	if (k == NULL || dd_is_thinning_hdr(k)) return false;
+	if (strcasecmp(k, "Host") == 0 || strcasecmp(k, "Content-Length") == 0 ||
+	    strcasecmp(k, "Connection") == 0 || strcasecmp(k, "Cookie") == 0 ||
+	    strcasecmp(k, "User-Agent") == 0 || strcasecmp(k, "X-Apple-ActionSignature") == 0 ||
+	    strcasecmp(k, "X-Apple-AMD") == 0 || strcasecmp(k, "X-Apple-AMD-M") == 0 ||
+	    strcasecmp(k, "X-Apple-AMD-RINFO") == 0 || strcasecmp(k, "X-Apple-I-MD") == 0 ||
+	    strcasecmp(k, "X-Apple-I-MD-M") == 0 || strcasecmp(k, "X-Apple-I-MD-RINFO") == 0 ||
+	    strcasecmp(k, "X-Apple-I-MD-LU") == 0) {
+		return false;
+	}
+	return strcasecmp(k, "X-Token") == 0 ||
+	    strcasecmp(k, "X-Dsid") == 0 ||
+	    strcasecmp(k, "iCloud-DSID") == 0 ||
+	    strcasecmp(k, "X-Apple-GS-Token") == 0 ||
+	    strcasecmp(k, "X-Apple-Store-Front") == 0 ||
+	    strcasecmp(k, "X-Apple-ADSID") == 0 ||
+	    strcasecmp(k, "X-Apple-Client-Versions") == 0 ||
+	    strcasecmp(k, "X-Apple-Partner") == 0 ||
+	    strcasecmp(k, "X-Apple-Connection-Type") == 0 ||
+	    strcasecmp(k, "Accept-Language") == 0;
+}
+
+static void
+dd_merge_cookie_header(NSMutableDictionary<NSString *, NSString *> *dst, NSString *hdr)
+{
+	if (dst == nil || hdr.length == 0) return;
+	for (NSString *part in [hdr componentsSeparatedByString:@";"]) {
+		NSString *tr = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		NSRange eq = [tr rangeOfString:@"="];
+		if (eq.location == NSNotFound || eq.location == 0) continue;
+		NSString *ck = [[tr substringToIndex:eq.location] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+		NSString *cv = [[tr substringFromIndex:eq.location + 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+		if (ck.length > 0 && ck.length <= 128 && dd_hdr_safe(cv.UTF8String, 8192u)) {
+			dst[ck] = cv;
+		}
+	}
+}
+
+static void
+dd_merge_cookies(NSMutableDictionary<NSString *, NSString *> *dst, NSArray<NSHTTPCookie *> *cookies)
+{
+	if (dst == nil || cookies == nil) return;
+	for (NSHTTPCookie *c in cookies) {
+		if (![c isKindOfClass:[NSHTTPCookie class]]) continue;
+		if (c.name.length > 0 && c.name.length <= 128 &&
+		    c.value.length > 0 && dd_hdr_safe(c.value.UTF8String, 8192u)) {
+			dst[c.name] = c.value;
+		}
+	}
+}
+
+static void
+dd_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHost, NSString *storefront)
+{
+	if (!g_is_appstored || dsid == 0ULL || xToken.length == 0 || xToken.length > 4096) {
+		return;
+	}
+	if (access(RW_DD_ARMED_MARKER_PATH, F_OK) == 0) {
+		return;
+	}
+	int64_t nowMs = monotonic_ms();
+	pthread_mutex_lock(&g_fp_enroll_mu);
+	if (g_fp_enroll_done_dsid == dsid || (nowMs - g_fp_enroll_last_ms) < 60000LL) {
+		pthread_mutex_unlock(&g_fp_enroll_mu);
+		return;
+	}
+	g_fp_enroll_last_ms = nowMs;
+	pthread_mutex_unlock(&g_fp_enroll_mu);
+
+	NSString *tokCopy = [xToken copy];
+	NSString *podCopy = nil;
+	if (buyHost.length > 0) {
+		NSRange r = [buyHost rangeOfString:@"-buy.itunes.apple.com" options:NSCaseInsensitiveSearch];
+		if (r.location != NSNotFound && r.location > 0 && r.location <= 12) {
+			podCopy = [[buyHost substringToIndex:r.location] copy];
+		}
+	}
+	NSString *sfCopy = [storefront copy];
+
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		@autoreleasepool {
+			char baseBuf[256];
+			configured_anisette_url(baseBuf, sizeof(baseBuf));
+			if (!is_loopback_anisette_url(baseBuf)) {
+				return;
+			}
+			NSString *baseStr = [NSString stringWithUTF8String:baseBuf];
+			if ([baseStr hasSuffix:@"/"]) {
+				baseStr = [baseStr substringToIndex:baseStr.length - 1];
+			}
+			NSURL *url = [NSURL URLWithString:[baseStr stringByAppendingString:@"/v1/fairplay/auto_enroll"]];
+			if (url == nil) return;
+
+			NSMutableDictionary *payload = [@{
+				@"dsid": @(dsid),
+				@"x_token": tokCopy,
+			} mutableCopy];
+			if (podCopy.length > 0) payload[@"pod"] = podCopy;
+			if (sfCopy.length > 0) payload[@"storefront"] = sfCopy;
+			NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+			if (body.length == 0) return;
+
+			NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+			                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+			                                               timeoutInterval:28.0];
+			req.HTTPMethod = @"POST";
+			req.HTTPBody = body;
+			[req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+			[req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+
+			__block long status = 0;
+			__block NSData *respData = nil;
+			dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+			NSURLSessionDataTask *t = [anisette_session() dataTaskWithRequest:req
+			    completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+				    (void)e;
+				    if ([r isKindOfClass:[NSHTTPURLResponse class]]) {
+					    status = ((NSHTTPURLResponse *)r).statusCode;
+				    }
+				    respData = d;
+				    dispatch_semaphore_signal(sem);
+			    }];
+			[t resume];
+			if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) != 0) {
+				[t cancel];
+			}
+			if (status == 200 || status == 409) {
+				pthread_mutex_lock(&g_fp_enroll_mu);
+				g_fp_enroll_done_dsid = dsid;
+				pthread_mutex_unlock(&g_fp_enroll_mu);
+			}
+			say("hakios: anisette[appstored]: zero-VM fp auto_enroll dsid=%llu pod=%.12s http=%ld bytes=%lu\n",
+			    (unsigned long long)dsid,
+			    podCopy != nil ? podCopy.UTF8String : "default",
+			    status, (unsigned long)respData.length);
+		}
+	});
+}
+
+static bool
+dd_extract_guid_clean(NSString *raw, char cleanOut[41], uint8_t tail4Out[4])
+{
+	if (raw.length == 0) return false;
+	char buf[41];
+	size_t n = 0;
+	const char *s = raw.UTF8String;
+	if (s == NULL) return false;
+	for (size_t i = 0; s[i] != '\0'; i++) {
+		char c = s[i];
+		if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			if (n >= 40) return false;
+			buf[n++] = (c >= 'a' && c <= 'f') ? (char)(c - ('a' - 'A')) : c;
+		} else if (c != '-' && c != ':' && c != ' ') {
+			return false;
+		}
+	}
+	if (n != 12u && n != 24u && n != 32u && n != 40u) return false;
+	buf[n] = '\0';
+	if (cleanOut != NULL) memcpy(cleanOut, buf, n + 1u);
+	if (tail4Out != NULL) {
+		const char *t = buf + (n - 8u);
+		for (size_t i = 0; i < 4u; i++) {
+			unsigned v = 0;
+			for (size_t j = 0; j < 2u; j++) {
+				char ch = t[i * 2u + j];
+				unsigned d = (ch >= '0' && ch <= '9') ? (unsigned)(ch - '0') : (unsigned)(ch - 'A' + 10);
+				v = (v << 4) | d;
+			}
+			tail4Out[i] = (uint8_t)v;
+		}
+	}
+	return true;
+}
+
+static void
+dd_capture_request(NSURLRequest *req)
+{
+	if (!g_is_appstored || g_in_dd_fetch > 0 || req == nil || req.URL == nil) return;
+	NSString *host = req.URL.host;
+	NSString *path = req.URL.path;
+	if (host == nil || !dd_is_cookie_host_allowed(host.UTF8String)) return;
+
+	bool isBuyHost = dd_is_buy_host(host.UTF8String);
+	bool isBuyProd = (path != nil && dd_is_buy_path(path.UTF8String));
+	bool isBuyOrDl = isBuyHost || (path != nil && (isBuyProd || [path isEqualToString:@"/contentRestore"]));
+
+	NSDictionary *hdrs = req.allHTTPHeaderFields;
+	NSDictionary *parsedBody = nil;
+	NSString *parsedGuid = nil;
+	NSString *parsedGuidRaw = nil;
+	if (isBuyOrDl && req.HTTPBody.length > 0 && req.HTTPBody.length <= 262144) {
+		g_in_plist++;
+		id pl = [NSPropertyListSerialization propertyListWithData:req.HTTPBody
+		                                                  options:NSPropertyListImmutable
+		                                                   format:NULL
+		                                                    error:nil];
+		g_in_plist--;
+		if ([pl isKindOfClass:[NSDictionary class]]) {
+			NSDictionary *bd = (NSDictionary *)pl;
+			if (bd.count <= 64) parsedBody = [bd copy];
+			if ([bd[@"guid"] isKindOfClass:[NSString class]]) {
+				NSString *bg = (NSString *)bd[@"guid"];
+				if (dd_hdr_safe(bg.UTF8String, 64u)) parsedGuidRaw = [bg copy];
+				char cg[41];
+				if (dd_extract_guid_clean(bg, cg, NULL)) {
+					parsedGuid = [NSString stringWithUTF8String:cg];
+				}
+			}
+		}
+	}
+	if (isBuyOrDl && parsedGuidRaw.length == 0) {
+		NSURLComponents *uc = [NSURLComponents componentsWithURL:req.URL resolvingAgainstBaseURL:NO];
+		for (NSURLQueryItem *qi in uc.queryItems) {
+			if ([qi.name isEqualToString:@"guid"] && dd_hdr_safe(qi.value.UTF8String, 64u)) {
+				parsedGuidRaw = [qi.value copy];
+				char cg[41];
+				if (dd_extract_guid_clean(qi.value, cg, NULL)) {
+					parsedGuid = [NSString stringWithUTF8String:cg];
+				}
+				break;
+			}
+		}
+	}
+
+	uint64_t snapDsid = 0ULL;
+	NSString *snapXtok = nil;
+	NSString *snapHost = nil;
+	NSString *snapSf = nil;
+
+	pthread_mutex_lock(&g_dd_mu);
+	if (g_dd_cookies == nil) g_dd_cookies = [NSMutableDictionary dictionaryWithCapacity:24];
+	if (g_dd_buy_cookies == nil) g_dd_buy_cookies = [NSMutableDictionary dictionaryWithCapacity:24];
+	if (g_dd_win_hdrs == nil) g_dd_win_hdrs = [NSMutableDictionary dictionaryWithCapacity:16];
+	if (isBuyHost) {
+		g_dd_buy_host = [host lowercaseString];
+	}
+	if (isBuyOrDl) {
+		if (isBuyProd && req.URL.absoluteString.length > 0 && req.URL.absoluteString.length <= 512) {
+			g_dd_win_url = [req.URL.absoluteString copy];
+		}
+		if (parsedGuid.length > 0) g_dd_win_guid = parsedGuid;
+		if (parsedGuidRaw.length > 0) g_dd_win_guid_raw = parsedGuidRaw;
+		if (parsedBody.count > 0 && (isBuyProd || parsedBody[@"salableAdamId"] != nil)) {
+			g_dd_win_body = parsedBody;
+		}
+	}
+	for (id ko in hdrs) {
+		id vo = hdrs[ko];
+		if (![ko isKindOfClass:[NSString class]] || ![vo isKindOfClass:[NSString class]]) continue;
+		NSString *k = (NSString *)ko;
+		NSString *v = (NSString *)vo;
+		if ([k caseInsensitiveCompare:@"Cookie"] == NSOrderedSame) {
+			dd_merge_cookie_header(g_dd_cookies, v);
+			if (isBuyHost) {
+				dd_merge_cookie_header(g_dd_buy_cookies, v);
+				if (isBuyOrDl && dd_hdr_safe(v.UTF8String, 65536u)) {
+					g_dd_win_cookie_raw = [v copy];
+				}
+			}
+		} else if ([k caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame) {
+			if (isBuyOrDl && dd_hdr_safe(v.UTF8String, 512u)) {
+				g_dd_win_ua = [v copy];
+			}
+		} else if ([k caseInsensitiveCompare:@"X-Token"] == NSOrderedSame) {
+			if (dd_hdr_safe(v.UTF8String, 4096u)) {
+				g_dd_xtoken = [v copy];
+				if (isBuyHost) g_dd_buy_xtoken = [v copy];
+			}
+		} else if ([k caseInsensitiveCompare:@"X-Apple-Store-Front"] == NSOrderedSame) {
+			if (dd_hdr_safe(v.UTF8String, 64u)) g_dd_storefront = [v copy];
+		} else if ([k caseInsensitiveCompare:@"X-Dsid"] == NSOrderedSame ||
+		           [k caseInsensitiveCompare:@"iCloud-DSID"] == NSOrderedSame) {
+			uint64_t dv = dd_obj_u64(v);
+			if (dv > 0ULL) {
+				if (g_dd_dsid != 0ULL && dv != g_dd_dsid) {
+					[g_dd_cookies removeAllObjects];
+					[g_dd_buy_cookies removeAllObjects];
+					[g_dd_win_hdrs removeAllObjects];
+					g_dd_win_body = nil;
+					g_dd_xtoken = nil;
+					g_dd_buy_xtoken = nil;
+					g_dd_win_cookie_raw = nil;
+				}
+				g_dd_dsid = dv;
+			}
+		}
+		if (isBuyOrDl && dd_is_cloneable_hdr(k.UTF8String) && dd_hdr_safe(v.UTF8String, 4096u)) {
+			dict_set_key_ci(g_dd_win_hdrs, k, v);
+		}
+	}
+	snapDsid = g_dd_dsid;
+	snapXtok = g_dd_buy_xtoken ?: g_dd_xtoken;
+	snapHost = g_dd_buy_host;
+	snapSf = g_dd_storefront;
+	pthread_mutex_unlock(&g_dd_mu);
+
+	if (snapDsid > 0ULL && snapXtok.length > 0) {
+		dd_maybe_trigger_auto_enroll(snapDsid, snapXtok, snapHost, snapSf);
+	}
+}
+
+static void
+dd_capture_response(NSURLResponse *resp)
+{
+	if (!g_is_appstored || g_in_dd_fetch > 0 || ![resp isKindOfClass:[NSHTTPURLResponse class]]) return;
+	NSHTTPURLResponse *hr = (NSHTTPURLResponse *)resp;
+	NSURL *u = hr.URL;
+	if (u == nil || u.host == nil || !dd_is_cookie_host_allowed(u.host.UTF8String)) return;
+	NSDictionary *fields = hr.allHeaderFields;
+	if (![fields isKindOfClass:[NSDictionary class]] || fields.count == 0) return;
+
+	NSArray<NSHTTPCookie *> *cookies = [NSHTTPCookie cookiesWithResponseHeaderFields:fields forURL:u];
+	bool isBuyHost = dd_is_buy_host(u.host.UTF8String);
+	NSString *podHost = nil;
+	NSString *respSf = nil;
+	id podVal = dict_get_key_ci(fields, @"pod");
+	if ([podVal isKindOfClass:[NSString class]]) {
+		const char *ps = [(NSString *)podVal UTF8String];
+		if (ps != NULL && ps[0] >= '0' && ps[0] <= '9' && strlen(ps) <= 8) {
+			podHost = [NSString stringWithFormat:@"p%s-buy.itunes.apple.com", ps];
+		}
+	}
+	id sfVal = dict_get_key_ci(fields, @"X-Set-Apple-Store-Front");
+	if ([sfVal isKindOfClass:[NSString class]] && dd_hdr_safe([(NSString *)sfVal UTF8String], 64u)) {
+		respSf = [(NSString *)sfVal copy];
+	}
+
+	pthread_mutex_lock(&g_dd_mu);
+	if (g_dd_cookies == nil) g_dd_cookies = [NSMutableDictionary dictionaryWithCapacity:24];
+	if (g_dd_buy_cookies == nil) g_dd_buy_cookies = [NSMutableDictionary dictionaryWithCapacity:24];
+	dd_merge_cookies(g_dd_cookies, cookies);
+	if (isBuyHost) dd_merge_cookies(g_dd_buy_cookies, cookies);
+	if (podHost != nil) g_dd_buy_host = podHost;
+	else if (isBuyHost) g_dd_buy_host = [u.host lowercaseString];
+	if (respSf != nil) g_dd_storefront = respSf;
+	pthread_mutex_unlock(&g_dd_mu);
+}
+
+static bool
+dd_parse_asset_plist(NSData *data, const char *sourceTag,
+    NSString *__autoreleasing *outURL, uint64_t *outFileSize,
+    uint64_t *outUncompSize, NSArray<NSString *> *__autoreleasing *outChunkHashes,
+    uint32_t *outChunkSize, NSData *__autoreleasing *outSinf,
+    const char **outSourceTag, char *failOut, size_t failCap, size_t *dpLenOut)
+{
+	if (failOut != NULL && failCap > 0) strlcpy(failOut, "none", failCap);
+	if (dpLenOut != NULL) *dpLenOut = 0u;
+	if (data.length == 0) {
+		if (failOut != NULL && failCap > 0) strlcpy(failOut, "empty", failCap);
+		return false;
+	}
+	g_in_plist++;
+	id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil];
+	g_in_plist--;
+	if (![plist isKindOfClass:[NSDictionary class]]) {
+		if (failOut != NULL && failCap > 0) strlcpy(failOut, "not_dict", failCap);
+		return false;
+	}
+	NSDictionary *root = (NSDictionary *)plist;
+	id ft = root[@"failureType"];
+	if (([ft isKindOfClass:[NSString class]] && [(NSString *)ft length] > 0) ||
+	    ([ft isKindOfClass:[NSNumber class]] && [(NSNumber *)ft longLongValue] != 0)) {
+		if (failOut != NULL && failCap > 0) {
+			snprintf(failOut, failCap, "ft_%s",
+			    [ft isKindOfClass:[NSString class]] ? [(NSString *)ft UTF8String]
+			    : [[(NSNumber *)ft stringValue] UTF8String]);
+		}
+		return false;
+	}
+	id stObj = root[@"status"];
+	if ([stObj isKindOfClass:[NSNumber class]] && [(NSNumber *)stObj integerValue] != 0) {
+		if (failOut != NULL && failCap > 0) snprintf(failOut, failCap, "st_%ld", (long)[(NSNumber *)stObj integerValue]);
+		return false;
+	}
+	id songsObj = root[@"songList"];
+	if (![songsObj isKindOfClass:[NSArray class]] || [(NSArray *)songsObj count] == 0) {
+		if (failOut != NULL && failCap > 0) strlcpy(failOut, "no_songs", failCap);
+		return false;
+	}
+	id firstObj = [(NSArray *)songsObj objectAtIndex:0];
+	if (![firstObj isKindOfClass:[NSDictionary class]]) {
+		if (failOut != NULL && failCap > 0) strlcpy(failOut, "bad_item", failCap);
+		return false;
+	}
+	NSDictionary *item = (NSDictionary *)firstObj;
+	NSString *urlStr = [item[@"URL"] isKindOfClass:[NSString class]] ? (NSString *)item[@"URL"] : nil;
+	if (urlStr.length == 0 || ![urlStr.lowercaseString hasPrefix:@"https://"]) {
+		if (failOut != NULL && failCap > 0) strlcpy(failOut, "bad_url", failCap);
+		return false;
+	}
+
+	id dpObj = item[@"dpInfo"] != nil ? item[@"dpInfo"] : item[@"dp-info"];
+	size_t topDpLen = [dpObj isKindOfClass:[NSData class]] ? (size_t)[(NSData *)dpObj length]
+	    : ([dpObj isKindOfClass:[NSString class]] ? (size_t)[(NSString *)dpObj length] : 0u);
+	NSData *sinfData = nil;
+	size_t sinfDpLen = 0u;
+	id sinfsObj = item[@"sinfs"];
+	if ([sinfsObj isKindOfClass:[NSArray class]]) {
+		for (id sEntry in (NSArray *)sinfsObj) {
+			if (![sEntry isKindOfClass:[NSDictionary class]]) continue;
+			NSDictionary *se = (NSDictionary *)sEntry;
+			if (sinfData == nil && [se[@"sinf"] isKindOfClass:[NSData class]] && [(NSData *)se[@"sinf"] length] > 0) {
+				sinfData = (NSData *)se[@"sinf"];
+			}
+			if (sinfDpLen == 0u) {
+				id sdp = se[@"dpInfo"] != nil ? se[@"dpInfo"] : se[@"dp-info"];
+				sinfDpLen = [sdp isKindOfClass:[NSData class]] ? (size_t)[(NSData *)sdp length]
+				    : ([sdp isKindOfClass:[NSString class]] ? (size_t)[(NSString *)sdp length] : 0u);
+			}
+		}
+	}
+	size_t dpLen = (topDpLen > 0u) ? topDpLen : sinfDpLen;
+	if (dpLenOut != NULL) *dpLenOut = dpLen;
+	if (dpLen > 0u) {
+		if (failOut != NULL && failCap > 0) strlcpy(failOut, "has_dpinfo", failCap);
+		return false;
+	}
+
+	uint64_t fileSize = 0ULL;
+	uint64_t uncompSize = 0ULL;
+	if ([item[@"asset-info"] isKindOfClass:[NSDictionary class]]) {
+		NSDictionary *ai = (NSDictionary *)item[@"asset-info"];
+		fileSize = dd_obj_u64(ai[@"file-size"]);
+		uncompSize = dd_obj_u64(ai[@"uncompressedSize"]) ?: dd_obj_u64(ai[@"uncompressed-size"]);
+	}
+	if (uncompSize == 0ULL) uncompSize = dd_obj_u64(item[@"uncompressedSize"]) ?: dd_obj_u64(item[@"uncompressed-size"]);
+	if (uncompSize == 0ULL && [item[@"metadata"] isKindOfClass:[NSDictionary class]]) {
+		NSDictionary *md = (NSDictionary *)item[@"metadata"];
+		uncompSize = dd_obj_u64(md[@"uncompressedSize"]) ?: dd_obj_u64(md[@"uncompressed-size"]);
+	}
+
+	NSArray<NSString *> *chunkHashes = nil;
+	uint32_t chunkSize = 0u;
+	if ([item[@"chunks"] isKindOfClass:[NSDictionary class]]) {
+		NSDictionary *cd = (NSDictionary *)item[@"chunks"];
+		uint64_t csz = dd_obj_u64(cd[@"chunkSize"]);
+		id hObj = cd[@"hashes"];
+		if (csz > 0ULL && csz <= UINT32_MAX && [hObj isKindOfClass:[NSArray class]] && [(NSArray *)hObj count] > 0) {
+			BOOL ok = YES;
+			for (id h in (NSArray *)hObj) {
+				if (![h isKindOfClass:[NSString class]] || [(NSString *)h length] < 32) {
+					ok = NO;
+					break;
+				}
+			}
+			if (ok) {
+				chunkHashes = (NSArray<NSString *> *)hObj;
+				chunkSize = (uint32_t)csz;
+			}
+		}
+	}
+
+	if (outURL != NULL) *outURL = urlStr;
+	if (outFileSize != NULL) *outFileSize = fileSize;
+	if (outUncompSize != NULL) *outUncompSize = uncompSize;
+	if (outChunkHashes != NULL) *outChunkHashes = chunkHashes;
+	if (outChunkSize != NULL) *outChunkSize = chunkSize;
+	if (outSinf != NULL) *outSinf = sinfData;
+	if (outSourceTag != NULL) *outSourceTag = sourceTag;
+	return true;
+}
+
+static NSData *
+dd_post_plist(NSString *urlStr, NSDictionary<NSString *, NSString *> *headers,
+    NSDictionary *bodyDict, bool signSapd, long *httpStatusOut)
+{
+	if (httpStatusOut != NULL) *httpStatusOut = 0;
+	if (urlStr.length == 0 || bodyDict == nil) return nil;
+	g_in_plist++;
+	NSData *xml = [NSPropertyListSerialization dataWithPropertyList:bodyDict
+	                                                          format:NSPropertyListXMLFormat_v1_0
+	                                                         options:0
+	                                                           error:nil];
+	g_in_plist--;
+	if (xml.length == 0) return nil;
+
+	NSURL *u = [NSURL URLWithString:urlStr];
+	if (u == nil) return nil;
+	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u
+	                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+	                                               timeoutInterval:20.0];
+	req.HTTPMethod = @"POST";
+	req.HTTPBody = xml;
+	for (NSString *k in headers) {
+		if (!dd_is_thinning_hdr(k.UTF8String) && headers[k].length > 0) {
+			[req setValue:headers[k] forHTTPHeaderField:k];
+		}
+	}
+	[req setValue:@"application/x-apple-plist" forHTTPHeaderField:@"Content-Type"];
+	if (signSapd) {
+		NSString *sigB64 = fetch_sapd_signature_b64(xml);
+		if (sigB64.length > 0) {
+			[req setValue:sigB64 forHTTPHeaderField:@"X-Apple-ActionSignature"];
+		}
+	}
+
+	g_in_dd_fetch++;
+	__block long st = 0;
+	__block NSData *respData = nil;
+	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+	NSURLSessionDataTask *t = [anisette_session() dataTaskWithRequest:req
+	    completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+		    (void)e;
+		    if ([r isKindOfClass:[NSHTTPURLResponse class]]) {
+			    st = ((NSHTTPURLResponse *)r).statusCode;
+		    }
+		    respData = d;
+		    dispatch_semaphore_signal(sem);
+	    }];
+	[t resume];
+	if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 22 * NSEC_PER_SEC)) != 0) {
+		[t cancel];
+	}
+	g_in_dd_fetch--;
+	if (httpStatusOut != NULL) *httpStatusOut = st;
+	return respData;
+}
+
+static id
+dd_find_itunes_account(uint64_t dsid)
+{
+	Class storeCls = objc_getClass("ACAccountStore");
+	SEL sharedSel = sel_registerName("ams_sharedAccountStore");
+	if (storeCls == Nil || ![(id)storeCls respondsToSelector:sharedSel]) return nil;
+	id store = ((id (*)(id, SEL))objc_msgSend)((id)storeCls, sharedSel);
+	if (store == nil) return nil;
+	SEL allSel = sel_registerName("ams_iTunesAccounts");
+	if (dsid != 0ULL && [store respondsToSelector:allSel]) {
+		id accts = ((id (*)(id, SEL))objc_msgSend)(store, allSel);
+		if ([accts isKindOfClass:[NSArray class]]) {
+			for (id a in (NSArray *)accts) {
+				if ([a respondsToSelector:sel_registerName("ams_DSID")]) {
+					uint64_t ad = dd_obj_u64(((id (*)(id, SEL))objc_msgSend)(a, sel_registerName("ams_DSID")));
+					if (ad == dsid) return a;
+				}
+			}
+		}
+	}
+	SEL activeSel = sel_registerName("ams_activeiTunesAccount");
+	return [store respondsToSelector:activeSel] ? ((id (*)(id, SEL))objc_msgSend)(store, activeSel) : nil;
+}
+
+static NSString *
+dd_resolve_xtoken(id acct, NSString *dsidStr, NSString *buyXtok, NSString *anyXtok)
+{
+	if (buyXtok.length > 0 && dd_hdr_safe(buyXtok.UTF8String, 4096u)) return buyXtok;
+	if (acct != nil) {
+		if ([acct respondsToSelector:sel_registerName("ams_secureToken")]) {
+			id t = ((id (*)(id, SEL))objc_msgSend)(acct, sel_registerName("ams_secureToken"));
+			if ([t isKindOfClass:[NSString class]] && dd_hdr_safe([(NSString *)t UTF8String], 4096u)) return (NSString *)t;
+		}
+		Class storeCls = objc_getClass("ACAccountStore");
+		SEL sharedSel = sel_registerName("ams_sharedAccountStore");
+		SEL secSel = sel_registerName("ams_secureTokenForAccount:");
+		if (storeCls != Nil && [(id)storeCls respondsToSelector:sharedSel]) {
+			id st = ((id (*)(id, SEL))objc_msgSend)((id)storeCls, sharedSel);
+			if (st != nil && [st respondsToSelector:secSel]) {
+				id t = ((id (*)(id, SEL, id))objc_msgSend)(st, secSel, acct);
+				if ([t isKindOfClass:[NSString class]] && dd_hdr_safe([(NSString *)t UTF8String], 4096u)) return (NSString *)t;
+			}
+		}
+	}
+	if (dsidStr.length > 0) {
+		NSString *ft = load_store_xtoken_for_dsid(dsidStr);
+		if (ft.length > 0) return ft;
+	}
+	return (anyXtok.length > 0 && dd_hdr_safe(anyXtok.UTF8String, 4096u)) ? anyXtok : nil;
+}
+
+static bool
+dd_fetch_plaintext_asset(uint64_t itemId, uint64_t evid, uint64_t dsidHint, NSString *sfHint,
+    NSString *__autoreleasing *outURL, uint64_t *outFileSize, uint64_t *outUncompSize,
+    NSArray<NSString *> *__autoreleasing *outChunkHashes, uint32_t *outChunkSize,
+    NSData *__autoreleasing *outSinf, const char **outSourceTag)
+{
+	if (itemId == 0ULL || outURL == NULL) return false;
+	if (outUncompSize != NULL) *outUncompSize = 0ULL;
+	int64_t t0_ms = monotonic_ms();
+
+	id acct = dd_find_itunes_account(dsidHint);
+	uint64_t dsid = dsidHint;
+	if (dsid == 0ULL && acct != nil && [acct respondsToSelector:sel_registerName("ams_DSID")]) {
+		dsid = dd_obj_u64(((id (*)(id, SEL))objc_msgSend)(acct, sel_registerName("ams_DSID")));
+	}
+
+	NSString *cachedSf = nil, *anyXtok = nil, *buyXtok = nil, *buyHost = nil;
+	NSDictionary *snapGenCk = nil, *snapBuyCk = nil, *winHdrs = nil, *winBody = nil;
+	NSString *winCkRaw = nil, *winUA = nil, *winURL = nil, *winGuid = nil, *winGuidRaw = nil;
+
+	pthread_mutex_lock(&g_dd_mu);
+	if (dsid == 0ULL) dsid = g_dd_dsid;
+	cachedSf = g_dd_storefront;
+	anyXtok = g_dd_xtoken;
+	buyXtok = g_dd_buy_xtoken;
+	buyHost = g_dd_buy_host;
+	snapGenCk = g_dd_cookies ? [g_dd_cookies copy] : nil;
+	snapBuyCk = g_dd_buy_cookies ? [g_dd_buy_cookies copy] : nil;
+	winHdrs = g_dd_win_hdrs ? [g_dd_win_hdrs copy] : nil;
+	winBody = g_dd_win_body;
+	winCkRaw = g_dd_win_cookie_raw;
+	winUA = g_dd_win_ua;
+	winURL = g_dd_win_url;
+	winGuid = g_dd_win_guid;
+	winGuidRaw = g_dd_win_guid_raw;
+	pthread_mutex_unlock(&g_dd_mu);
+
+	if (dsid == 0ULL) {
+		say("hakios: anisette[appstored]: DownloadDispatch skip item=%llu (no dsid)\n", (unsigned long long)itemId);
+		return false;
+	}
+	NSString *dsidStr = [NSString stringWithFormat:@"%llu", (unsigned long long)dsid];
+	NSString *xtok = dd_resolve_xtoken(acct, dsidStr, buyXtok, anyXtok);
+	NSString *storefront = (sfHint.length > 0) ? sfHint : cachedSf;
+	if (buyHost.length == 0) buyHost = @"buy.itunes.apple.com";
+
+	NSString *devGuid = nil;
+	Class devCls = objc_getClass("AMSDevice");
+	if (devCls != Nil && [(id)devCls respondsToSelector:sel_registerName("deviceGUID")]) {
+		id g = ((id (*)(id, SEL))objc_msgSend)((id)devCls, sel_registerName("deviceGUID"));
+		if ([g isKindOfClass:[NSString class]]) devGuid = (NSString *)g;
+	}
+	NSString *rawPrefGuid = winGuidRaw.length > 0 ? winGuidRaw : devGuid;
+	char cleanPrefGuid[41] = "";
+	if (rawPrefGuid.length > 0) (void)dd_extract_guid_clean(rawPrefGuid, cleanPrefGuid, NULL);
+	NSString *prefGuid = (winGuid.length > 0) ? winGuid
+	    : (cleanPrefGuid[0] != '\0' ? [NSString stringWithUTF8String:cleanPrefGuid] : nil);
+	NSString *usedGuid = nil;
+	NSString *kbSession = fetch_kbsync_b64_ex(dsidStr, prefGuid, &usedGuid);
+	NSString *storeGuid = nil;
+	NSString *kbStore = fetch_kbsync_b64_ex(dsidStr, nil, &storeGuid);
+	if (kbSession.length == 0) kbSession = kbStore;
+	if (usedGuid.length == 0) usedGuid = storeGuid;
+	if (kbSession.length == 0 || usedGuid.length == 0) {
+		say("hakios: anisette[appstored]: DownloadDispatch skip item=%llu (no kbsync/guid)\n", (unsigned long long)itemId);
+		return false;
+	}
+	NSString *effGuid = (rawPrefGuid.length > 0 && prefGuid.length == usedGuid.length) ? rawPrefGuid : usedGuid;
+
+	NSDictionary *amd = fetch_store_amd_headers(false);
+	NSDictionary *md = standard_md_headers(fetch_anisette_dict());
+
+	/* Build effective Cookie header from NSHTTPCookieStorage, ACAccount, and captured wire cookies */
+	NSMutableDictionary<NSString *, NSString *> *ckMap = [NSMutableDictionary dictionaryWithCapacity:24];
+	NSURL *buyRootURL = [NSURL URLWithString:@"https://buy.itunes.apple.com/"];
+	NSURL *hostURL = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/", buyHost]];
+	NSHTTPCookieStorage *cs = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+	if (cs != nil) {
+		if (buyRootURL != nil) dd_merge_cookies(ckMap, [cs cookiesForURL:buyRootURL]);
+		if (hostURL != nil) dd_merge_cookies(ckMap, [cs cookiesForURL:hostURL]);
+	}
+	if (acct != nil && [acct respondsToSelector:sel_registerName("ams_cookiesForURL:")]) {
+		if (buyRootURL != nil) dd_merge_cookies(ckMap, ((id (*)(id, SEL, id))objc_msgSend)(acct, sel_registerName("ams_cookiesForURL:"), buyRootURL));
+		if (hostURL != nil) dd_merge_cookies(ckMap, ((id (*)(id, SEL, id))objc_msgSend)(acct, sel_registerName("ams_cookiesForURL:"), hostURL));
+	}
+	for (NSString *k in snapGenCk) ckMap[k] = snapGenCk[k];
+	for (NSString *k in snapBuyCk) ckMap[k] = snapBuyCk[k];
+	NSMutableString *ckHdr = [NSMutableString stringWithCapacity:512];
+	for (NSString *k in ckMap) {
+		if (ckHdr.length > 0) [ckHdr appendString:@"; "];
+		[ckHdr appendFormat:@"%@=%@", k, ckMap[k]];
+	}
+	NSString *effCookie = (winCkRaw.length > 0) ? winCkRaw : ckHdr;
+
+	NSString *effUA = winUA;
+	if (effUA.length == 0) {
+		Class procCls = objc_getClass("AMSProcessInfo");
+		Class uaCls = objc_getClass("AMSUserAgent");
+		if (procCls != Nil && uaCls != Nil &&
+		    [(id)procCls respondsToSelector:sel_registerName("currentProcess")] &&
+		    [(id)uaCls respondsToSelector:sel_registerName("userAgentForProcessInfo:")]) {
+			id pi = ((id (*)(id, SEL))objc_msgSend)((id)procCls, sel_registerName("currentProcess"));
+			id ua = (pi != nil) ? ((id (*)(id, SEL, id))objc_msgSend)((id)uaCls, sel_registerName("userAgentForProcessInfo:"), pi) : nil;
+			if ([ua isKindOfClass:[NSString class]] && [(NSString *)ua length] > 0) effUA = (NSString *)ua;
+		}
+		if (effUA.length == 0) effUA = @RW_DD_FALLBACK_IOS_UA;
+	}
+
+	NSMutableDictionary<NSString *, NSString *> *cloneHdrs = [NSMutableDictionary dictionaryWithCapacity:24];
+	if (winHdrs != nil) [cloneHdrs addEntriesFromDictionary:winHdrs];
+	if (effUA.length > 0) dict_set_key_ci(cloneHdrs, @"User-Agent", effUA);
+	if (effCookie.length > 0) dict_set_key_ci(cloneHdrs, @"Cookie", effCookie);
+	if (xtok.length > 0 && dict_get_key_ci(cloneHdrs, @"X-Token") == nil) dict_set_key_ci(cloneHdrs, @"X-Token", xtok);
+	if (dict_get_key_ci(cloneHdrs, @"X-Dsid") == nil) dict_set_key_ci(cloneHdrs, @"X-Dsid", dsidStr);
+	if (storefront.length > 0 && dict_get_key_ci(cloneHdrs, @"X-Apple-Store-Front") == nil) {
+		dict_set_key_ci(cloneHdrs, @"X-Apple-Store-Front", storefront);
+	}
+	if (amd != nil) {
+		for (NSString *k in amd) dict_set_key_ci(cloneHdrs, k, amd[k]);
+	}
+	if (md != nil) {
+		for (NSString *k in md) dict_set_key_ci(cloneHdrs, k, md[k]);
+	}
+
+	NSString *itemStr = [NSString stringWithFormat:@"%llu", (unsigned long long)itemId];
+	NSString *evidStr = (evid > 0ULL) ? [NSString stringWithFormat:@"%llu", (unsigned long long)evid] : nil;
+	NSString *baseBuyURL = [NSString stringWithFormat:@"https://%@%s?guid=%@", buyHost, RW_DD_BUY_PRODUCT_PATH, effGuid];
+	char failBuf[32] = "";
+	size_t dpLen = 0u;
+
+	say("hakios: anisette[appstored]: DownloadDispatch ctx item=%llu evid=%llu host=%s raw_g=%lu pref_g=%lu used_g=%lu win_body=%lu xtok=%d ck=%lu\n",
+	    (unsigned long long)itemId, (unsigned long long)evid, buyHost.UTF8String,
+	    (unsigned long)rawPrefGuid.length, (unsigned long)prefGuid.length, (unsigned long)usedGuid.length,
+	    (unsigned long)winBody.count, xtok.length > 0 ? 1 : 0, (unsigned long)effCookie.length);
+
+	void (^logRespPreview)(const char *, long, NSData *, const char *, size_t) =
+	    ^(const char *stage, long st, NSData *r, const char *f, size_t dpl) {
+		char prev[140];
+		size_t n = r.length < 130 ? r.length : 130;
+		const uint8_t *bp = (const uint8_t *)r.bytes;
+		for (size_t i = 0; i < n && bp != NULL; i++) {
+			uint8_t c = bp[i];
+			prev[i] = (c >= 0x20 && c <= 0x7e) ? (char)c : ' ';
+		}
+		prev[bp != NULL ? n : 0] = '\0';
+		say("hakios: anisette[appstored]: DownloadDispatch %s miss item=%llu http=%ld fail=%s dp=%zu len=%lu body=[%s]\n",
+		    stage, (unsigned long long)itemId, st, f, dpl, (unsigned long)r.length, prev);
+	};
+
+	NSMutableDictionary *(^buildBody)(BOOL, NSString *, NSString *) = ^(BOOL useWarm, NSString *pricingParam, NSString *corrSuf) {
+		NSMutableDictionary *b = (useWarm && winBody.count > 0)
+		    ? [winBody mutableCopy]
+		    : [NSMutableDictionary dictionaryWithDictionary:@{
+			@"appAdamId": itemStr,
+			@"buyWithoutAuthorization": @"true",
+			@"creditDisplay": @"",
+			@"guid": effGuid,
+			@"hasAskedToFulfillPreorder": @"true",
+			@"hasDoneAgeCheck": @"true",
+			@"kbsync": kbSession,
+			@"needDiv": @"0",
+			@"pg": @"default",
+			@"price": @"0",
+			@"pricingParameters": pricingParam ?: @"STDRDL",
+			@"productType": @"C",
+			@"salableAdamId": itemStr,
+		}];
+		b[@"salableAdamId"] = itemStr;
+		b[@"appAdamId"] = itemStr;
+		b[@"guid"] = effGuid;
+		b[@"kbsync"] = kbSession;
+		b[@"needDiv"] = @"0";
+		if (pricingParam.length > 0) b[@"pricingParameters"] = pricingParam;
+		if (evidStr.length > 0) b[@"appExtVrsId"] = evidStr;
+		else [b removeObjectForKey:@"appExtVrsId"];
+		[b removeObjectForKey:@"serialNumber"];
+		if (b[@"mtEventTime"] != nil) {
+			unsigned long long nowMs = (unsigned long long)time(NULL) * 1000ULL;
+			b[@"mtEventTime"] = [b[@"mtEventTime"] isKindOfClass:[NSNumber class]]
+			    ? (id)@(nowMs) : (id)[NSString stringWithFormat:@"%llu", nowMs];
+		}
+		if (corrSuf.length > 0 && [b[@"clientCorrelationKey"] isKindOfClass:[NSString class]]) {
+			NSString *ock = (NSString *)b[@"clientCorrelationKey"];
+			if (ock.length > 0 && ock.length + corrSuf.length <= 128) {
+				b[@"clientCorrelationKey"] = [ock stringByAppendingString:corrSuf];
+			}
+		}
+		return b;
+	};
+
+	/* Stage 6a: ClonedAppStoreBuy / AMSEncodedBuy on MZBuy (STDRDL + needDiv=0) */
+	if ((monotonic_ms() - t0_ms) < 24000LL) {
+		long st = 0;
+		NSDictionary *b6a = buildBody(YES, @"STDRDL", @".r1");
+		NSData *r = dd_post_plist(baseBuyURL, cloneHdrs, b6a, true, &st);
+		if (st == 200 && dd_parse_asset_plist(r, winBody.count > 0 ? "ClonedAppStoreBuy" : "AMSEncodedBuy",
+		        outURL, outFileSize, outUncompSize, outChunkHashes, outChunkSize, outSinf, outSourceTag,
+		        failBuf, sizeof(failBuf), &dpLen)) {
+			return true;
+		}
+		logRespPreview("stage6a", st, r, failBuf, dpLen);
+	}
+
+	/* Stage 6b: Clean iOS MZBuy body (no stale winBody telemetry) */
+	if ((monotonic_ms() - t0_ms) < 24000LL) {
+		long st = 0;
+		NSDictionary *b6b = buildBody(NO, @"STDRDL", @".r2");
+		NSData *r = dd_post_plist(baseBuyURL, cloneHdrs, b6b, true, &st);
+		if (st == 200 && dd_parse_asset_plist(r, "CleanMZBuy",
+		        outURL, outFileSize, outUncompSize, outChunkHashes, outChunkSize, outSinf, outSourceTag,
+		        failBuf, sizeof(failBuf), &dpLen)) {
+			return true;
+		}
+		logRespPreview("stage6b", st, r, failBuf, dpLen);
+	}
+
+	/* Stage 3: DownloadDispatch /r/redownload */
+	if ((monotonic_ms() - t0_ms) < 24000LL) {
+		long st = 0;
+		NSMutableDictionary *b3 = [NSMutableDictionary dictionaryWithDictionary:@{
+			@"creditDisplay": @"",
+			@"guid": effGuid,
+			@"salableAdamId": @(itemId),
+			@"serialNumber": @"0",
+		}];
+		if (evidStr.length > 0) b3[@"appExtVrsId"] = evidStr;
+		NSString *u3 = [NSString stringWithFormat:@"%s?guid=%@", RW_DD_REDOWNLOAD_URL, effGuid];
+		NSData *r = dd_post_plist(u3, cloneHdrs, b3, false, &st);
+		if (st == 200 && dd_parse_asset_plist(r, "Redownload",
+		        outURL, outFileSize, outUncompSize, outChunkHashes, outChunkSize, outSinf, outSourceTag,
+		        failBuf, sizeof(failBuf), &dpLen)) {
+			return true;
+		}
+		logRespPreview("stage3", st, r, failBuf, dpLen);
+	}
+
+	/* Stage 4: DownloadDispatch /up/updateProduct */
+	if (evidStr.length > 0 && (monotonic_ms() - t0_ms) < 24000LL) {
+		long st = 0;
+		NSDictionary *b4 = @{
+			@"creditDisplay": @"",
+			@"guid": effGuid,
+			@"salableAdamId": @(itemId),
+			@"serialNumber": @"0",
+			@"appExtVrsId": evidStr,
+		};
+		NSString *u4 = [NSString stringWithFormat:@"%s?guid=%@", RW_DD_UPDATE_PRODUCT_URL, effGuid];
+		NSData *r = dd_post_plist(u4, cloneHdrs, b4, false, &st);
+		if (st == 200 && dd_parse_asset_plist(r, "UpdateProduct",
+		        outURL, outFileSize, outUncompSize, outChunkHashes, outChunkSize, outSinf, outSourceTag,
+		        failBuf, sizeof(failBuf), &dpLen)) {
+			return true;
+		}
+		logRespPreview("stage4", st, r, failBuf, dpLen);
+	}
+
+	/* Stage 6c: MZFinance.woa/wa/buyProduct with iOS session */
+	if ((monotonic_ms() - t0_ms) < 24000LL) {
+		long st = 0;
+		NSString *u6c = [NSString stringWithFormat:@"https://%@%s?guid=%@", buyHost, RW_DD_FINANCE_BUY_PATH, effGuid];
+		NSDictionary *b6c = buildBody(NO, @"STDRDL", @".r3");
+		NSData *r = dd_post_plist(u6c, cloneHdrs, b6c, true, &st);
+		if (st == 200 && dd_parse_asset_plist(r, "ClonedFinanceBuy",
+		        outURL, outFileSize, outUncompSize, outChunkHashes, outChunkSize, outSinf, outSourceTag,
+		        failBuf, sizeof(failBuf), &dpLen)) {
+			return true;
+		}
+		logRespPreview("stage6c", st, r, failBuf, dpLen);
+	}
+
+	/* Stage 5: ConfiguratorBuy fallback on MZFinance.woa/wa/buyProduct */
+	if (storeGuid.length > 0 && kbStore.length > 0 && (monotonic_ms() - t0_ms) < 24000LL) {
+		uint8_t tail4[4] = { 0, 0, 0, 0 };
+		char cleanStoreGuid[41] = "";
+		if (dd_extract_guid_clean(storeGuid, cleanStoreGuid, tail4)) {
+			uint8_t ser[9];
+			ser[0] = (uint8_t)(tail4[0] ^ 0xA5u);
+			ser[1] = (uint8_t)(tail4[1] ^ 0x5Au);
+			ser[2] = (uint8_t)(tail4[2] ^ 0x3Cu);
+			ser[3] = (uint8_t)(tail4[3] ^ 0xC3u);
+			ser[4] = 0x52u; ser[5] = 0x57u; ser[6] = 0x44u; ser[7] = 0x32u; ser[8] = 0x36u;
+			NSString *serB64 = [[NSData dataWithBytes:ser length:sizeof(ser)] base64EncodedStringWithOptions:0];
+			NSMutableDictionary<NSString *, NSString *> *h5 = [cloneHdrs mutableCopy];
+			dict_set_key_ci(h5, @"User-Agent", @RW_DD_CONFIGURATOR_UA);
+			NSString *sg = [NSString stringWithUTF8String:cleanStoreGuid];
+			NSMutableDictionary *b5 = [NSMutableDictionary dictionaryWithDictionary:@{
+				@"buyWithoutAuthorization": @"true",
+				@"creditDisplay": @"",
+				@"guid": sg,
+				@"hasAskedToFulfillPreorder": @"true",
+				@"hasDoneAgeCheck": @"true",
+				@"kbsync": kbStore,
+				@"needDiv": @"0",
+				@"pricingParameters": @"STDRDL",
+				@"productType": @"C",
+				@"salableAdamId": itemStr,
+				@"serialNumber": serB64 ?: @"",
+			}];
+			if (evidStr.length > 0) b5[@"appExtVrsId"] = evidStr;
+			long st = 0;
+			NSString *u5 = [NSString stringWithFormat:@"https://%@%s?guid=%@", buyHost, RW_DD_FINANCE_BUY_PATH, sg];
+			NSData *r = dd_post_plist(u5, h5, b5, true, &st);
+			if (st == 200 && dd_parse_asset_plist(r, "ConfiguratorBuy",
+			        outURL, outFileSize, outUncompSize, outChunkHashes, outChunkSize, outSinf, outSourceTag,
+			        failBuf, sizeof(failBuf), &dpLen)) {
+				return true;
+			}
+			say("hakios: anisette[appstored]: DownloadDispatch stage5 miss item=%llu http=%ld fail=%s dp=%zu\n",
+			    (unsigned long long)itemId, st, failBuf, dpLen);
+		}
+	}
+	return false;
+}
+
+static void
+dd_sinf_cache_store(uint64_t itemId, NSString *bundleId, NSData *sinfData)
+{
+	if (!g_is_appstored || sinfData.length == 0 || sinfData.length > RW_DD_SINF_MAX_BYTES) return;
+	NSData *cp = [sinfData copy];
+	if (cp == nil) return;
+
+	pthread_mutex_lock(&g_dd_sinf_mu);
+	if (itemId > 0ULL) {
+		if (g_dd_sinf_by_item == nil) {
+			g_dd_sinf_by_item = [NSMutableDictionary dictionaryWithCapacity:8];
+			g_dd_sinf_item_lru = [NSMutableArray arrayWithCapacity:8];
+		}
+		NSNumber *k = @(itemId);
+		g_dd_sinf_by_item[k] = cp;
+		[g_dd_sinf_item_lru removeObject:k];
+		[g_dd_sinf_item_lru addObject:k];
+		while (g_dd_sinf_item_lru.count > RW_DD_SINF_CACHE_MAX) {
+			NSNumber *ev = g_dd_sinf_item_lru.firstObject;
+			[g_dd_sinf_item_lru removeObjectAtIndex:0];
+			if (ev != nil) [g_dd_sinf_by_item removeObjectForKey:ev];
+		}
+	}
+	if (bundleId.length > 0 && bundleId.length <= 256) {
+		if (g_dd_sinf_by_bundle == nil) {
+			g_dd_sinf_by_bundle = [NSMutableDictionary dictionaryWithCapacity:8];
+			g_dd_sinf_bundle_lru = [NSMutableArray arrayWithCapacity:8];
+		}
+		NSString *bk = [bundleId copy];
+		g_dd_sinf_by_bundle[bk] = cp;
+		[g_dd_sinf_bundle_lru removeObject:bk];
+		[g_dd_sinf_bundle_lru addObject:bk];
+		while (g_dd_sinf_bundle_lru.count > RW_DD_SINF_CACHE_MAX) {
+			NSString *ev = g_dd_sinf_bundle_lru.firstObject;
+			[g_dd_sinf_bundle_lru removeObjectAtIndex:0];
+			if (ev != nil) [g_dd_sinf_by_bundle removeObjectForKey:ev];
+		}
+	}
+	pthread_mutex_unlock(&g_dd_sinf_mu);
+
+	if (itemId > 0ULL) {
+		char path[128], tmpPath[160];
+		uint32_t seq = __atomic_fetch_add(&g_dd_sinf_tmp_seq, 1u, __ATOMIC_RELAXED);
+		snprintf(path, sizeof(path), "%s/rw_sinf_%llu.bin", RW_DD_SINF_DIR_PRIMARY, (unsigned long long)itemId);
+		snprintf(tmpPath, sizeof(tmpPath), "%s.tmp.%ld.%u", path, (long)getpid(), (unsigned)seq);
+		int fd = open(tmpPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (fd >= 0) {
+			const uint8_t *p = (const uint8_t *)cp.bytes;
+			size_t off = 0, len = cp.length;
+			bool ok = true;
+			while (off < len) {
+				ssize_t nw = write(fd, p + off, len - off);
+				if (nw < 0 && errno == EINTR) continue;
+				if (nw <= 0) { ok = false; break; }
+				off += (size_t)nw;
+			}
+			if (close(fd) != 0) ok = false;
+			if (!ok || rename(tmpPath, path) != 0) (void)unlink(tmpPath);
+		}
+	}
+}
+
+static NSData *
+dd_sinf_cache_load(uint64_t itemId, NSString *bundleId, const char **srcOut)
+{
+	if (srcOut != NULL) *srcOut = "none";
+	if (!g_is_appstored) return nil;
+	pthread_mutex_lock(&g_dd_sinf_mu);
+	if (itemId > 0ULL && g_dd_sinf_by_item != nil) {
+		NSData *f = g_dd_sinf_by_item[@(itemId)];
+		if (f.length > 0 && f.length <= RW_DD_SINF_MAX_BYTES) {
+			if (srcOut != NULL) *srcOut = "mem_item";
+			pthread_mutex_unlock(&g_dd_sinf_mu);
+			return f;
+		}
+	}
+	pthread_mutex_unlock(&g_dd_sinf_mu);
+
+	if (itemId > 0ULL) {
+		char path[128];
+		snprintf(path, sizeof(path), "%s/rw_sinf_%llu.bin", RW_DD_SINF_DIR_PRIMARY, (unsigned long long)itemId);
+		struct stat st;
+		if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+		    st.st_size > 0 && (size_t)st.st_size <= RW_DD_SINF_MAX_BYTES) {
+			NSData *disk = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path]];
+			if (disk.length > 0 && disk.length <= RW_DD_SINF_MAX_BYTES) {
+				if (srcOut != NULL) *srcOut = "disk_tmp";
+				return disk;
+			}
+		}
+	}
+
+	pthread_mutex_lock(&g_dd_sinf_mu);
+	if (bundleId.length > 0 && g_dd_sinf_by_bundle != nil) {
+		NSData *f = g_dd_sinf_by_bundle[bundleId];
+		if (f.length > 0 && f.length <= RW_DD_SINF_MAX_BYTES) {
+			if (srcOut != NULL) *srcOut = "mem_bid";
+			pthread_mutex_unlock(&g_dd_sinf_mu);
+			return f;
+		}
+	}
+	pthread_mutex_unlock(&g_dd_sinf_mu);
+	return nil;
+}
+
+static id
+dd_get_ivar(id obj, const char *name)
+{
+	if (obj == nil || name == NULL) return nil;
+	Class cls = object_getClass(obj);
+	Ivar iv = (cls != Nil) ? class_getInstanceVariable(cls, name) : NULL;
+	return (iv != NULL) ? object_getIvar(obj, iv) : nil;
+}
+
+static void (*g_orig_app_dl_main)(id, SEL);
+static __thread int g_in_app_dl;
+static void (*g_orig_app_inst_main)(id, SEL);
+static __thread int g_in_app_inst;
+
+static void
+hook_app_dl_main(id self, SEL _cmd)
+{
+	if (!g_is_appstored || g_in_app_dl > 0 || self == nil) {
+		if (g_orig_app_dl_main != NULL) g_orig_app_dl_main(self, _cmd);
+		return;
+	}
+	g_in_app_dl++;
+	@autoreleasepool {
+		id pkg = dd_get_ivar(self, "_package");
+		id install = dd_get_ivar(self, "_install");
+		id pkgPropsObj = dd_get_ivar(pkg, "_propertyValues");
+		id instPropsObj = dd_get_ivar(install, "_propertyValues");
+		if ([pkgPropsObj isKindOfClass:[NSDictionary class]] &&
+		    [instPropsObj isKindOfClass:[NSDictionary class]]) {
+			NSDictionary *pkgProps = (NSDictionary *)pkgPropsObj;
+			NSDictionary *instProps = (NSDictionary *)instPropsObj;
+			id dpObj = pkgProps[@"dp_info"];
+			size_t dpLen = [dpObj isKindOfClass:[NSData class]] ? (size_t)[(NSData *)dpObj length] : 0u;
+			uint64_t itemId = dd_obj_u64(instProps[@"item_id"]) ?: dd_obj_u64(instProps[@"adam_id"]);
+			char cfgUrl[256];
+			configured_anisette_url(cfgUrl, sizeof(cfgUrl));
+			if (dpLen > 0u && itemId > 0ULL && is_loopback_anisette_url(cfgUrl)) {
+				uint64_t evid = dd_obj_u64(instProps[@"evid"])
+				    ?: dd_obj_u64(pkgProps[@"evid"])
+				    ?: dd_obj_u64(instProps[@"store_software_version_id"])
+				    ?: dd_obj_u64(instProps[@"external_version_id"]);
+				uint64_t dsid = dd_obj_u64(instProps[@"account_id"]) ?: dd_obj_u64(instProps[@"dsid"]);
+				NSString *sf = [instProps[@"storefront"] isKindOfClass:[NSString class]]
+				    ? (NSString *)instProps[@"storefront"] : nil;
+				NSString *assetURL = nil;
+				uint64_t fileSize = 0ULL, uncompSize = 0ULL;
+				NSArray<NSString *> *chunkHashes = nil;
+				uint32_t chunkSize = 0u;
+				NSData *sinfData = nil;
+				const char *sourceTag = NULL;
+				if (dd_fetch_plaintext_asset(itemId, evid, dsid, sf,
+				        &assetURL, &fileSize, &uncompSize, &chunkHashes, &chunkSize, &sinfData, &sourceTag)) {
+					NSURL *newURL = [NSURL URLWithString:assetURL];
+					if (newURL != nil) {
+						NSMutableDictionary *mut = [pkgPropsObj isKindOfClass:[NSMutableDictionary class]]
+						    ? (NSMutableDictionary *)pkgPropsObj
+						    : [pkgProps mutableCopy];
+						uint64_t oldDisk = dd_obj_u64(mut[@"disk_usage"]);
+						uint64_t baseDisk = (uncompSize > fileSize) ? uncompSize : fileSize;
+						uint64_t newDisk = (baseDisk > oldDisk) ? baseDisk : oldDisk;
+						mut[@"package_url"] = newURL;
+						[mut removeObjectForKey:@"dp_info"];
+						[mut removeObjectForKey:@"clear_hash_array"];
+						[mut removeObjectForKey:@"data_promise_id"];
+						[mut removeObjectForKey:@"variant_id"];
+						[mut removeObjectForKey:@"bytes_offset"];
+						[mut removeObjectForKey:@"bytes_remaining"];
+						[mut removeObjectForKey:@"delta_algorithm"];
+						mut[@"compression"] = @0;
+						mut[@"streaming_zip"] = @0;
+						if (fileSize > 0ULL) mut[@"bytes_total"] = @(fileSize);
+						else [mut removeObjectForKey:@"bytes_total"];
+						if (newDisk > 0ULL) mut[@"disk_usage"] = @(newDisk);
+						if (chunkHashes.count > 0 && chunkSize > 0u) {
+							mut[@"hash_array"] = chunkHashes;
+							mut[@"hash_size"] = @(chunkSize);
+							mut[@"hash_type"] = @1;
+						} else {
+							[mut removeObjectForKey:@"hash_array"];
+							[mut removeObjectForKey:@"hash_size"];
+							[mut removeObjectForKey:@"hash_type"];
+						}
+						if (sinfData.length > 0) {
+							mut[@"sinf"] = sinfData;
+							NSString *bid = [instProps[@"bundle_id"] isKindOfClass:[NSString class]]
+							    ? (NSString *)instProps[@"bundle_id"] : nil;
+							dd_sinf_cache_store(itemId, bid, sinfData);
+						}
+						if (mut != pkgPropsObj) {
+							Class pkgCls = object_getClass(pkg);
+							Ivar pvIv = (pkgCls != Nil) ? class_getInstanceVariable(pkgCls, "_propertyValues") : NULL;
+							if (pvIv != NULL) object_setIvar(pkg, pvIv, mut);
+						}
+						say("hakios: anisette[appstored]: Variant B IPA rewrite OK (src=%s item=%llu bytes=%llu chunks=%lu sinf=%lu)\n",
+						    sourceTag ? sourceTag : "?", (unsigned long long)itemId,
+						    (unsigned long long)fileSize, (unsigned long)chunkHashes.count, (unsigned long)sinfData.length);
+					}
+				}
+			}
+		}
+	}
+	g_in_app_dl--;
+	if (g_orig_app_dl_main != NULL) g_orig_app_dl_main(self, _cmd);
+}
+
+static void
+hook_app_inst_main(id self, SEL _cmd)
+{
+	if (!g_is_appstored || g_in_app_inst > 0 || self == nil) {
+		if (g_orig_app_inst_main != NULL) g_orig_app_inst_main(self, _cmd);
+		return;
+	}
+	g_in_app_inst++;
+	@autoreleasepool {
+		id pkg = dd_get_ivar(self, "_package");
+		id install = dd_get_ivar(self, "_install");
+		id pkgPropsObj = dd_get_ivar(pkg, "_propertyValues");
+		id instPropsObj = dd_get_ivar(install, "_propertyValues");
+		if ([pkgPropsObj isKindOfClass:[NSDictionary class]] &&
+		    [instPropsObj isKindOfClass:[NSDictionary class]]) {
+			NSDictionary *pkgProps = (NSDictionary *)pkgPropsObj;
+			NSDictionary *instProps = (NSDictionary *)instPropsObj;
+			uint64_t itemId = dd_obj_u64(instProps[@"item_id"]) ?: dd_obj_u64(instProps[@"adam_id"]);
+			NSString *bid = [instProps[@"bundle_id"] isKindOfClass:[NSString class]]
+			    ? (NSString *)instProps[@"bundle_id"] : nil;
+			const char *cacheSrc = "none";
+			NSData *cachedSinf = dd_sinf_cache_load(itemId, bid, &cacheSrc);
+			if (cachedSinf.length > 0) {
+				NSMutableDictionary *mut = [pkgPropsObj isKindOfClass:[NSMutableDictionary class]]
+				    ? (NSMutableDictionary *)pkgPropsObj
+				    : [pkgProps mutableCopy];
+				if (mut != nil) {
+					mut[@"sinf"] = cachedSinf;
+					[mut removeObjectForKey:@"dp_info"];
+					if (mut != pkgPropsObj) {
+						Class pkgCls = object_getClass(pkg);
+						Ivar pvIv = (pkgCls != Nil) ? class_getInstanceVariable(pkgCls, "_propertyValues") : NULL;
+						if (pvIv != NULL) object_setIvar(pkg, pvIv, mut);
+					}
+					say("hakios: anisette[appstored]: AppInstallInstallTask injected SINF (item=%llu sinf=%lu src=%s)\n",
+					    (unsigned long long)itemId, (unsigned long)cachedSinf.length, cacheSrc);
+				}
+			}
+		}
+	}
+	g_in_app_inst--;
+	if (g_orig_app_inst_main != NULL) g_orig_app_inst_main(self, _cmd);
+}
+
 /* --- appstored: log sanitized non-200 buyProduct response bodies --- */
 
 static id (*g_orig_ams_decode_result)(id, SEL, id, NSError **);
 static id
 hook_ams_decode_result(id self, SEL _cmd, id result, NSError **err)
 {
-	if (g_is_appstored && result != nil &&
+	if (g_is_appstored && g_in_dd_fetch == 0 && result != nil &&
 	    [result respondsToSelector:sel_registerName("response")] &&
 	    [result respondsToSelector:sel_registerName("data")]) {
+		if ([result respondsToSelector:sel_registerName("task")]) {
+			id taskObj = ((id (*)(id, SEL))objc_msgSend)(result, sel_registerName("task"));
+			if (taskObj != nil) {
+				if ([taskObj respondsToSelector:sel_registerName("originalRequest")]) {
+					dd_capture_request(((id (*)(id, SEL))objc_msgSend)(taskObj, sel_registerName("originalRequest")));
+				}
+				if ([taskObj respondsToSelector:sel_registerName("currentRequest")]) {
+					dd_capture_request(((id (*)(id, SEL))objc_msgSend)(taskObj, sel_registerName("currentRequest")));
+				}
+			}
+		}
 		id resp = ((id (*)(id, SEL))objc_msgSend)(result, sel_registerName("response"));
 		if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			dd_capture_response((NSHTTPURLResponse *)resp);
 			NSHTTPURLResponse *hresp = (NSHTTPURLResponse *)resp;
 			long st = hresp.statusCode;
 			NSString *path = hresp.URL.path ?: @"";
@@ -1691,8 +2986,11 @@ hook_aias_did_data(id self, SEL _cmd, id session, id dataTask, NSData *data)
 static NSURLRequest *
 rewrite_outbound_request(NSURLRequest *req)
 {
-	if (g_in_fetch || req == nil || req.URL == nil) {
+	if (g_in_fetch || g_in_dd_fetch || req == nil || req.URL == nil) {
 		return req;
+	}
+	if (g_is_appstored) {
+		dd_capture_request(req);
 	}
 	NSString *host = req.URL.host;
 	NSString *path = req.URL.path;
@@ -1843,6 +3141,9 @@ rewrite_outbound_request(NSURLRequest *req)
 		unsigned long bodyLen = (unsigned long)finalBody.length;
 		say("hakios: anisette[%s]: buyProduct has_xtoken=%d inj_xtoken=%d xt_len=%lu has_xdsid=%d has_sig=%d inj_sig=%d has_amd=%d has_md=%d had_kbsync=%d inj_kbsync=%d has_cookie=%d has_sf=%d qkeys=[%.80s] keys=[%.80s] body=%lu\n",
 		    getprogname(), has_xtoken, inj_xtoken, xt_len, has_xdsid, has_sig, inj_sig, has_amd, has_md, had_kbsync, inj_kbsync, has_cookie, has_sf, qkeysBuf, keysBuf, bodyLen);
+		if (mreq != nil && g_is_appstored) {
+			dd_capture_request(mreq);
+		}
 		return mreq != nil ? mreq : req;
 	}
 
@@ -2032,6 +3333,13 @@ hook_dt_cb(id self, SEL _cmd, NSURLRequest *req, void (^cb)(NSData *, NSURLRespo
 				origCb(data, resp, err);
 			});
 		}
+		if (g_is_appstored && g_in_dd_fetch == 0 && dd_is_cookie_host_allowed(eff.URL.host.UTF8String)) {
+			void (^origCb)(NSData *, NSURLResponse *, NSError *) = [cb copy];
+			return g_orig_dt_cb(self, _cmd, eff, ^(NSData *data, NSURLResponse *resp, NSError *err) {
+				dd_capture_response(resp);
+				origCb(data, resp, err);
+			});
+		}
 	}
 	return g_orig_dt_cb(self, _cmd, eff, cb);
 }
@@ -2075,6 +3383,8 @@ static int g_hook_ams_decode;
 static int g_hook_kb_import1;
 static int g_hook_kb_import2;
 static int g_hook_kb_import3;
+static int g_hook_app_dl_main;
+static int g_hook_app_inst_main;
 static int g_hook_amsprom_finish;
 static int g_hook_amsmprom_finish;
 static int g_hook_amsmprom_cfinish_log;
@@ -2208,6 +3518,14 @@ try_install_hooks(void)
 		swizzle_once(&g_hook_kb_import3, amsKb, "importDiversityBagWithData:error:",
 		    false, (IMP)hook_kb_import_div, (IMP *)&g_orig_kb_import_div,
 		    "AMSKeybag importDiversityBagWithData:error:");
+		Class dlTask = objc_getClass("AppInstallDownloadTask");
+		swizzle_once(&g_hook_app_dl_main, dlTask, "main",
+		    false, (IMP)hook_app_dl_main, (IMP *)&g_orig_app_dl_main,
+		    "AppInstallDownloadTask main");
+		Class instTask = objc_getClass("AppInstallInstallTask");
+		swizzle_once(&g_hook_app_inst_main, instTask, "main",
+		    false, (IMP)hook_app_inst_main, (IMP *)&g_orig_app_inst_main,
+		    "AppInstallInstallTask main");
 	}
 	if (g_is_store_auth) {
 		Class amsProm = objc_getClass("AMSPromise");

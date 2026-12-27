@@ -29,9 +29,10 @@
 
 extern char **environ;
 
-#define RW_FPDEC_BIN       "/private/var/hakios/bin/redwood_fpdec"
-#define RW_FPDEC_LDID      "/var/jb/Applications/TrollStore.app/ldid"
-#define RW_FPDEC_CRED_DIR  "/private/var/hakios/fairplay"
+#define RW_FPDEC_BIN           "/private/var/hakios/bin/redwood_fpdec"
+#define RW_FPDEC_LDID          "/var/jb/Applications/TrollStore.app/ldid"
+#define RW_FPDEC_LDID_FALLBACK "/redwood/share/tsldid/ldid"
+#define RW_FPDEC_CRED_DIR      "/private/var/hakios/fairplay"
 
 static void
 say(const char *fmt, ...)
@@ -389,13 +390,16 @@ run_fpdec_for_bundle(const char *bundle_path)
 	pid_t pid = -1;
 	int status = 0;
 	int rc;
+	const char *ldid_bin = (access(RW_FPDEC_LDID, X_OK) == 0)
+	    ? RW_FPDEC_LDID
+	    : RW_FPDEC_LDID_FALLBACK;
 
 	argv[0] = (char *)"redwood_fpdec";
 	argv[1] = (char *)"--bundle";
 	argv[2] = (char *)bundle_path;
 	argv[3] = (char *)"--offline-decrypt";
 	argv[4] = (char *)"--resign";
-	argv[5] = (char *)RW_FPDEC_LDID;
+	argv[5] = (char *)ldid_bin;
 	argv[6] = NULL;
 
 	say("hakios: installd: fpdec start %s\n", bundle_path);

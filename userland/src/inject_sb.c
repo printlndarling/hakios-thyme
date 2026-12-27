@@ -2757,6 +2757,100 @@ sms_badge_fix(void)
 	    "SBApplication", "setBadge:", (IMP)sms_set_badge);
 }
 
+/*
+ * Offline-decrypted App Store / User container apps are resigned with ldid (ad-hoc CS_ADHOC),
+ * so MISValidateSignatureAndCopyInfo returns -402620388 (No code signature found) -> trustState 1.
+ * System/TrollStore apps (/var/jb/Applications) pass because type==1 skips MIS; User apps (type==2)
+ * in /private/var/containers/Bundle/Application/ need SpringBoard's trust hooks to return 8 (Trusted).
+ */
+#define FBS_TRUST_STATE_TRUSTED 8UL
+
+static unsigned long (*original_fbs_sigsvc_trust)(id, SEL, id);
+static unsigned long (*original_fbs_facade_trust)(id, SEL, id);
+static unsigned long (*original_fbs_legacy_trust)(id, SEL, id);
+static unsigned long (*original_fbs_info_unauth_trust)(id, SEL);
+
+static bool
+is_user_container_app(id app_info)
+{
+	if (app_info == NULL) {
+		return false;
+	}
+	Class cls = object_getClass(app_info);
+	SEL url_sel = sel_registerName("bundleURL");
+	if (cls == NULL || class_getInstanceMethod(cls, url_sel) == NULL) {
+		return false;
+	}
+	id url = ((id (*)(id, SEL))objc_msgSend)(app_info, url_sel);
+	if (url == NULL || !((BOOL (*)(id, SEL, SEL))objc_msgSend)(url, sel_registerName("respondsToSelector:"),
+	    sel_registerName("path"))) {
+		return false;
+	}
+	id path_obj = ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("path"));
+	const char *path = path_obj != NULL ? ((const char *(*)(id, SEL))objc_msgSend)(path_obj, sel_registerName("UTF8String")) : NULL;
+	if (path == NULL) {
+		return false;
+	}
+	return strncmp(path, "/private/var/containers/Bundle/Application/", 43) == 0 ||
+	       strncmp(path, "/var/containers/Bundle/Application/", 35) == 0;
+}
+
+static unsigned long
+trust_override_if_container(id app_info, unsigned long orig)
+{
+	if (orig == FBS_TRUST_STATE_TRUSTED || !is_user_container_app(app_info)) {
+		return orig;
+	}
+	return FBS_TRUST_STATE_TRUSTED;
+}
+
+static unsigned long
+fbs_sigsvc_trust_state(id self, SEL _cmd, id app_info)
+{
+	unsigned long orig = original_fbs_sigsvc_trust != NULL ? original_fbs_sigsvc_trust(self, _cmd, app_info) : 0;
+	unsigned long res = trust_override_if_container(app_info, orig);
+	if (res != orig) {
+		id bid = ((id (*)(id, SEL))objc_msgSend)(app_info, sel_registerName("bundleIdentifier"));
+		const char *bstr = bid != NULL ? ((const char *(*)(id, SEL))objc_msgSend)(bid, sel_registerName("UTF8String")) : NULL;
+		say("hakios: SpringBoard: trust override (sigsvc) %s %lu -> %lu\n", bstr ? bstr : "(null)", orig, res);
+	}
+	return res;
+}
+
+static unsigned long
+fbs_facade_trust_state(id self, SEL _cmd, id app_info)
+{
+	unsigned long orig = original_fbs_facade_trust != NULL ? original_fbs_facade_trust(self, _cmd, app_info) : 0;
+	return trust_override_if_container(app_info, orig);
+}
+
+static unsigned long
+fbs_legacy_trust_state(id self, SEL _cmd, id app_info)
+{
+	unsigned long orig = original_fbs_legacy_trust != NULL ? original_fbs_legacy_trust(self, _cmd, app_info) : 0;
+	return trust_override_if_container(app_info, orig);
+}
+
+static unsigned long
+fbs_info_unauth_trust_state(id self, SEL _cmd)
+{
+	unsigned long orig = original_fbs_info_unauth_trust != NULL ? original_fbs_info_unauth_trust(self, _cmd) : 0;
+	return trust_override_if_container(self, orig);
+}
+
+static void
+adhoc_app_trust_fix(void)
+{
+	original_fbs_sigsvc_trust = (unsigned long (*)(id, SEL, id))replace_method_any(
+	    "FBSSignatureValidationService", "trustStateForApplication:", (IMP)fbs_sigsvc_trust_state);
+	original_fbs_facade_trust = (unsigned long (*)(id, SEL, id))replace_method_any(
+	    "FBSApplicationTrustFacade", "trustStateForApplication:", (IMP)fbs_facade_trust_state);
+	original_fbs_legacy_trust = (unsigned long (*)(id, SEL, id))replace_method_any(
+	    "FBSLegacySignatureValidationService", "trustStateForApplication:", (IMP)fbs_legacy_trust_state);
+	original_fbs_info_unauth_trust = (unsigned long (*)(id, SEL))replace_method_any(
+	    "FBSApplicationInfo", "unauthoritativeTrustState", (IMP)fbs_info_unauth_trust_state);
+}
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -2810,6 +2904,7 @@ hakios_springboard_init(void)
 	wallpaper_freeze();
 	clock_icon_pause();
 	sms_badge_fix();
+	adhoc_app_trust_fix();
 	original_lock_long_press = (void (*)(id, SEL, id))replace_method("SBLockHardwareButton", "longPress:", 0x1c4f6ab44UL,
 	    (IMP)lock_long_press);
 	poster_switcher = replace_method("SBMainDisplayPolicyAggregator", "_allowsCapabilityPosterSwitcherWithExplanation:",
