@@ -4806,3 +4806,83 @@ index 3ff7646..c8fa5d1 100644
 +	PE_parse_boot_argn("hdb_usb_log", &hdb_usb_log, sizeof(hdb_usb_log));
 +}
 +STARTUP(OSLOG, STARTUP_RANK_SECOND, hakios_hdb_kmsg_init);
+diff --git a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
+--- a/osfmk/vm/vm_map.c
++++ b/osfmk/vm/vm_map.c
+@@ -125,6 +125,11 @@
+ 
+ #include <libkern/section_keywords.h>
+ 
++#if defined(__arm64__)
++#include <arm/thread.h>
++#include <mach/machine/thread_status.h>
++#endif
++
+ #if DEVELOPMENT || DEBUG
+ extern int proc_selfcsflags(void);
+ int vm_log_xnu_user_debug = 0;
+@@ -5791,6 +5796,64 @@
+ 	int                             pmap_options = 0;
+ 	kern_return_t                   kr;
+ 
++#if defined(__arm64__)
++	/*
++	 * Generic guard against premature __DATA_CONST rebinding during iOS 16.5
++	 * dyld dlopen: dyld4::APIs::dlopen_from invokes notifyDebuggerLoad
++	 * (dyld_all_image_infos->notification) before applyFixups (fixupPage64).
++	 * SDKs such as KSCrash 2.6.0 (KSCxaThrowSwapper) hook that notifier and
++	 * call mprotect(page, len, PROT_READ|PROT_WRITE) to overwrite GOT slots
++	 * that still hold raw LC_DYLD_CHAINED_FIXUPS linked-list nodes, severing
++	 * the fixup chain and then re-locking the page PROT_READ. When a user
++	 * caller invoked from dyld calls mprotect(RW) on an untouched COW page
++	 * that is already RW, refuse with KERN_PROTECTION_FAILURE so the SDK
++	 * aborts cleanly and dyld can finish chained fixups intact.
++	 */
++	if (new_prot == (VM_PROT_READ | VM_PROT_WRITE) &&
++	    !set_max &&
++	    map != kernel_map &&
++	    current_task() != TASK_NULL &&
++	    current_task()->map == map) {
++		bool premature_cow_rw = false;
++		vm_map_lock_read(map);
++		if (vm_map_lookup_entry(map, start, &entry) &&
++		    entry->protection == (VM_PROT_READ | VM_PROT_WRITE) &&
++		    entry->needs_copy &&
++		    !entry->is_sub_map) {
++			premature_cow_rw = true;
++		}
++		vm_map_unlock_read(map);
++		if (premature_cow_rw) {
++			const arm_saved_state_t *st = get_user_regs(current_thread());
++			mach_vm_address_t all_img = task_get_all_image_info_addr(current_task());
++			uint64_t dyld_base = 0;
++			if (st != NULL && is_saved_state64(st) && all_img != 0 &&
++			    copyin((user_addr_t)(all_img + 32), &dyld_base, sizeof(dyld_base)) == 0 &&
++			    dyld_base != 0) {
++				uint64_t upc = (uint64_t)get_saved_state_pc(st);
++				if (upc < dyld_base || upc >= dyld_base + 0x100000ULL) {
++					uint64_t ufp = (uint64_t)get_saved_state_fp(st);
++					uint64_t fr[2];
++					for (int d = 0; d < 8 &&
++					    ufp >= 0x100000000ULL && ufp < MACH_VM_MAX_ADDRESS &&
++					    (ufp & 7) == 0; d++) {
++						if (copyin((user_addr_t)ufp, fr, sizeof(fr)) != 0) {
++							break;
++						}
++						if (fr[1] >= dyld_base && fr[1] < dyld_base + 0x100000ULL) {
++							return KERN_PROTECTION_FAILURE;
++						}
++						if (fr[0] <= ufp) {
++							break;
++						}
++						ufp = fr[0];
++					}
++				}
++			}
++		}
++	}
++#endif
++
+ 	if (new_prot & VM_PROT_COPY) {
+ 		vm_map_offset_t         new_start;
+ 		vm_prot_t               cur_prot, max_prot;
