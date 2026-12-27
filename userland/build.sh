@@ -218,6 +218,7 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
 /redwood/lib/libhakios.tweaks.dylib Preferences
 /redwood/lib/libhakios.prefs.dylib Preferences
 /redwood/lib/libhakios.hfr.dylib @apps
+/redwood/lib/libhakios.vtfix.dylib bili-universal
 /redwood/lib/libhakios.sydexc.dylib syncdefaultsd
 /redwood/lib/libhakios.bluetooth.dylib bluetoothd
 /redwood/lib/libhakios.commcenter.dylib CommCenter
@@ -450,6 +451,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			-o obj/libhakios.prefs.dylib src/inject_prefs.c
 		$DYN -Os -Wl,-dead_strip -Wl,-x -dynamiclib -install_name /redwood/lib/libhakios.hfr.dylib -framework CoreFoundation -lobjc \
 			-o obj/libhakios.hfr.dylib src/inject_hfr.c
+		$DYN -Os -Wl,-dead_strip -Wl,-x -dynamiclib -install_name /redwood/lib/libhakios.vtfix.dylib -framework VideoToolbox \
+			-o obj/libhakios.vtfix.dylib src/inject_vtfix.c
 		# an uncaught exception's stack on the console, for a daemon that dies before it logs (src/inject_exc.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.sydexc.dylib -framework Foundation -lobjc \
 			-o obj/libhakios.sydexc.dylib src/inject_exc.m
@@ -703,6 +706,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
 	[ -f obj/libhakios.prefs.dylib ] && cp obj/libhakios.prefs.dylib root/lib/
 		cp obj/libhakios.hfr.dylib root/lib/
+	[ -f obj/libhakios.vtfix.dylib ] && cp obj/libhakios.vtfix.dylib root/lib/
 	[ -f obj/libhakios.sydexc.dylib ] && cp obj/libhakios.sydexc.dylib root/lib/
 	[ -f obj/libhakios.localstorage.dylib ] && cp obj/libhakios.localstorage.dylib root/lib/
 	[ -f obj/libhakios.weatherlog.dylib ] && cp obj/libhakios.weatherlog.dylib root/lib/
