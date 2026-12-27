@@ -20,8 +20,6 @@
 </div>
 
 > **实验阶段**：本项目在小米 10S（`thyme`）真机上持续开发验证。默认推荐无损 **RAM Edition**（零 UFS 写入，重启即回 Android）；持久化双系统仅使用独立 `darwin` 分区与 `boot_b`，操作前请务必先备份关键分区与个人数据，并阅读文末的[免责声明](#7-免责声明)。
->
-> **已知问题**：当前真机日常使用**暂存在异常发热问题**，正在排查与功耗优化中。
 
 ---
 
@@ -177,7 +175,7 @@
 
 ### 致谢与协议
 
-- **上游与参考**：基于 [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel) 构建；UEFI 基于 [Project Silicium](https://github.com/Project-Silicium) 的 Mu-Silicium；零虚拟机 FairPlay 凭证方案参考了 [`GIT-LINCC/nx789j-hakios-ios26`](https://github.com/GIT-LINCC/nx789j-hakios-ios26)；文档结构参考了 [`iola1999/hackios-redmi-k90-annibale`](https://github.com/iola1999/hackios-redmi-k90-annibale)。
+- **上游与参考**：基于 [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel) 构建；UEFI 基于 [Project Silicium](https://github.com/Project-Silicium) 的 Mu-Silicium；零虚拟机 FairPlay 凭证方案参考了 [`GIT-LINCC/nx789j-hakios-ios26`](https://github.com/GIT-LINCC/nx789j-hakios-ios26)。
 - **开源许可**：XNU 补丁及派生代码遵循 [APSL 2.0](docs/LICENSE.APSL)，其余原创代码遵循 [MIT](LICENSE)。详见 [NOTICE](docs/legal/NOTICE)、[第三方许可](docs/legal/THIRD_PARTY_LICENSES.md)、[合规清单](docs/legal/COMPLIANCE.md) 与 [法律声明](docs/legal/LEGAL.md)。
 
 ---
