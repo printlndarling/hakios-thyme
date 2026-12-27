@@ -2044,16 +2044,18 @@ umi_speaker_quiesce(void)
 static bool
 umi_cs35l41_health_read(uint8_t a, uint32_t reg, uint32_t *value)
 {
-	for (unsigned attempt = 0; attempt < 3; attempt++) {
+	for (unsigned attempt = 0; attempt < 8; attempt++) {
 		if (umi_cs35l41_read(a, reg, value)) {
 			if (attempt) say("umi-audio: amp %#x recovered I2C read at %#x after %u retries\n", a, reg, attempt);
 			return true;
 		}
-		wait_ms(2);
+		wait_ms(5);
 	}
-	say("umi-audio: amp %#x I2C read failed three times at %#x; output stopped\n", a, reg);
+	say("umi-audio: amp %#x I2C read failed 8 times at %#x; output stopped\n", a, reg);
 	return false;
 }
+
+void umi_speaker_stop(void);
 
 bool
 umi_speaker_healthy(void)
@@ -2062,18 +2064,22 @@ umi_speaker_healthy(void)
 	for (unsigned i = 0; i < 2; i++) {
 		uint8_t a = i ? 0x42 : 0x40;
 		uint32_t status = 0, error = 0;
-		if (!umi_cs35l41_health_read(a, 0x10010, &status)) goto fault;
+		if (!umi_cs35l41_health_read(a, 0x10010, &status)) goto transport_fail;
 		if (status & 0x800281c0) {
 			say("umi-audio: amp %#x hardware protection: IRQ1_STATUS1=%#x, faults=%#x\n",
 			    a, status, status & 0x800281c0);
 			goto fault;
 		}
-		if (!umi_cs35l41_health_read(a, umi_cspl_xm[i] + 12, &error)) goto fault;
+		if (!umi_cs35l41_health_read(a, umi_cspl_xm[i] + 12, &error)) goto transport_fail;
 		if (error) {
 			say("umi-audio: amp %#x protection DSP error=%#x, IRQ1_STATUS1=%#x\n", a, error, status);
 			goto fault;
 		}
 		continue;
+	transport_fail:
+		say("umi-audio: amp %#x transient I2C health read failure; soft-stopping output for retry\n", a);
+		umi_speaker_stop();
+		return false;
 	fault:
 		say("umi-audio: both chips held in reset following amp %#x health failure\n", a);
 		umi_speaker_quiesce();
@@ -2155,7 +2161,14 @@ umi_speaker_start(void)
 	say("umi-audio: both protected outputs started at fixed -40 dB digital attenuation\n");
 	return true;
 fail:
-	umi_speaker_quiesce();
+	if (!umi_reset_asserted) {
+		for (unsigned i = 0; i < 2; i++) {
+			uint8_t a = i ? 0x42 : 0x40;
+			umi_cs35l41_write(a, 0x6000, 0x2004);
+			umi_cs35l41_update(a, 0x2024, 0x10, 0x10);
+		}
+	}
+	umi_output_on = false;
 	return false;
 }
 
