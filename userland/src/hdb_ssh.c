@@ -78,16 +78,31 @@ main(void)
 			char allow[sizeof("AllowUsers=root@") + INET_ADDRSTRLEN];
 
 			if (!prepare_privsep()) {
-				fprintf(stderr, "hdb: cannot prepare the SSH privilege separation account in RAM\n");
-				return 1;
+				fprintf(stderr, "hdb: cannot prepare the SSH privilege separation account, retrying\n");
+				sleep(2);
+				continue;
 			}
 			snprintf(listen, sizeof(listen), "ListenAddress=%s", local);
 			snprintf(allow, sizeof(allow), "AllowUsers=root@%s", peer_text);
 			fprintf(stderr, "hdb: SSH on %s:2222\n", local);
-			execl(HDB_SSHD, HDB_SSHD, "-D", "-e", "-f", HDB_DIR "/sshd_config",
-			    "-o", listen, "-o", allow, (char *)NULL);
-			perror("hdb: sshd");
-			return 1;
+			pid_t pid = fork();
+			if (pid == 0) {
+				execl(HDB_SSHD, HDB_SSHD, "-D", "-e", "-f", HDB_DIR "/sshd_config",
+				    "-o", listen, "-o", allow, (char *)NULL);
+				perror("hdb: sshd");
+				_exit(127);
+			}
+			if (pid < 0) {
+				perror("hdb: fork");
+				sleep(2);
+				continue;
+			}
+			int status;
+			while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+			}
+			fprintf(stderr, "hdb: sshd exited, retrying\n");
+			sleep(2);
+			continue;
 		}
 		sleep(1);
 	}

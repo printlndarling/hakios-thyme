@@ -5,6 +5,7 @@
 /redwood/bin/weatherprefs
 /redwood/bin/net_test joinfile /redwood/fw/network dhcp en0 waitaddr en0 25
 /redwood/bin/hdb_ssh &
+/redwood/bin/lockdown-usb &
 /redwood/bin/rwtouch wait 25 notify com.hakios.unlock wait 2 swipe 0.5 0.985 0.5 0.3 200
 /redwood/bin/killby weatherd
 /redwood/bin/killby WeatherWidget

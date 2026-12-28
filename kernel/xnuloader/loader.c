@@ -3537,7 +3537,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff, int from_u
 	}
 
 	/* Thyme arms its APSS watchdog in XNU. The loader's Haven watchdog is redwood-only. */
-	if (usb_handoff && (kernel_mpidr == this_mpidr || checkpoint != 0 || !watchdog_requested ||
+	if (usb_handoff && from_usb && (kernel_mpidr == this_mpidr || checkpoint != 0 || !watchdog_requested ||
 	    !battery_requested || !charger_enabled || block_write_requested || kernel_budget == 0 ||
 	    kernel_budget > 999999 || kernel_live == NULL || !has_return_stub)) {
 		print("usb: handoff requires a timed, read-only run with its watcher, wdt=1 and battery=1\n");
@@ -4345,6 +4345,9 @@ static int usb_rx_queued;       /* usb_poll_command() has left the receive for t
 static void
 usb_stop_for_handoff(void)
 {
+	if (USB == NULL) {
+		return;
+	}
 	/* The run command and its reply are both complete, so neither bulk buffer is in flight. */
 	efi_status status = USB->free_transfer_buffer(usb_tx_buf);
 	if (!EFI_ERROR(status)) {
@@ -5562,7 +5565,8 @@ efi_main(efi_handle image, efi_system_table *st)
 		if (choice == BOOT_MENU_HAKIOS) {
 			boot_menu_splash("Booting HakiOS 16.5...", "Mounting darwin UFS + HFSX /private/var");
 			screen_quiet = 1;
-			run_kernel(0, 0, 0, 0);
+			int handoff = usb_start() ? 1 : 0;
+			run_kernel(0, 0, handoff, 0);
 			ab_switch_back();
 		} else if (choice == BOOT_MENU_ANDROID) {
 			boot_menu_splash("Booting Android...", "Switching active slot back to Android (boot_a)");
