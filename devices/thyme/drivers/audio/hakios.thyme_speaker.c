@@ -68,7 +68,13 @@
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/systm.h>
+#include <sys/sysctl.h>
 #include <sys/hakios.audio.h>
+
+SYSCTL_DECL(_kern_hakios);
+static char umi_audio_last_err[128] = "ok";
+SYSCTL_STRING(_kern_hakios, OID_AUTO, sound_err, CTLFLAG_RD | CTLFLAG_LOCKED,
+    umi_audio_last_err, sizeof(umi_audio_last_err), "last CS35L41 audio error");
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
@@ -1910,6 +1916,9 @@ static bool
 umi_cs35l41_mailbox(uint8_t a, uint32_t cmd, uint32_t expected)
 {
 	uint32_t status = 0;
+	if (umi_cs35l41_read(a, 0x00013004, &status) && status == expected) {
+		return true;
+	}
 	if (!umi_cs35l41_write(a, 0x00010814, 1u << 20) || /* IRQ2_STATUS2: clear DSP sticky */
 	    !umi_cs35l41_write(a, 0x00010014, 1u << 21) || /* IRQ1_STATUS2: clear AP sticky */
 	    !umi_cs35l41_update(a, 0x00010914, 1u << 20, 0) || /* IRQ2_MASK2 */
@@ -2064,14 +2073,22 @@ umi_speaker_healthy(void)
 	for (unsigned i = 0; i < 2; i++) {
 		uint8_t a = i ? 0x42 : 0x40;
 		uint32_t status = 0, error = 0;
-		if (!umi_cs35l41_health_read(a, 0x10010, &status)) goto transport_fail;
+		if (!umi_cs35l41_health_read(a, 0x10010, &status)) {
+			snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "i2c_irq_read_fail amp=%#x", a);
+			goto transport_fail;
+		}
 		if (status & 0x800281c0) {
+			snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "hw_prot amp=%#x irq=%#x", a, status);
 			say("umi-audio: amp %#x hardware protection: IRQ1_STATUS1=%#x, faults=%#x\n",
 			    a, status, status & 0x800281c0);
 			goto fault;
 		}
-		if (!umi_cs35l41_health_read(a, umi_cspl_xm[i] + 12, &error)) goto transport_fail;
+		if (!umi_cs35l41_health_read(a, umi_cspl_xm[i] + 12, &error)) {
+			snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "i2c_dsp_read_fail amp=%#x", a);
+			goto transport_fail;
+		}
 		if (error) {
+			snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "dsp_err amp=%#x err=%#x irq=%#x", a, error, status);
 			say("umi-audio: amp %#x protection DSP error=%#x, IRQ1_STATUS1=%#x\n", a, error, status);
 			goto fault;
 		}
@@ -2161,14 +2178,32 @@ umi_speaker_start(void)
 	say("umi-audio: both protected outputs started at fixed -40 dB digital attenuation\n");
 	return true;
 fail:
+	if (strcmp(umi_audio_last_err, "ok") == 0) {
+		snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "start_fail");
+	}
 	if (!umi_reset_asserted) {
 		for (unsigned i = 0; i < 2; i++) {
 			uint8_t a = i ? 0x42 : 0x40;
 			umi_cs35l41_write(a, 0x6000, 0x2004);
 			umi_cs35l41_update(a, 0x2024, 0x10, 0x10);
+			umi_cs35l41_mailbox(a, 1, 1);
+			umi_cs35l41_update(a, 0x2014, 1, 0);
 		}
 	}
 	umi_output_on = false;
+	return false;
+}
+
+static bool
+umi_cs35l41_update_retry(uint8_t a, uint32_t reg, uint32_t mask, uint32_t value)
+{
+	for (unsigned attempt = 0; attempt < 4; attempt++) {
+		if (umi_cs35l41_update(a, reg, mask, value)) {
+			if (attempt) say("umi-audio: amp %#x recovered I2C update at %#x after %u retries\n", a, reg, attempt);
+			return true;
+		}
+		wait_ms(2);
+	}
 	return false;
 }
 
@@ -2193,8 +2228,9 @@ umi_speaker_volume(uint32_t below, uint32_t step_ms)
 		}
 		for (unsigned i = 0; i < 2; i++) {
 			uint8_t a = i ? 0x42 : 0x40;
-			if (!umi_cs35l41_update(a, 0x6000, 0x3fff, umi_cs35l41_volume_register(next))) {
-				umi_speaker_quiesce();
+			if (!umi_cs35l41_update_retry(a, 0x6000, 0x3fff, umi_cs35l41_volume_register(next))) {
+				say("umi-audio: amp %#x transient I2C volume update failure; soft-stopping output for retry\n", a);
+				umi_speaker_stop();
 				return false;
 			}
 		}
