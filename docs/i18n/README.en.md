@@ -48,7 +48,7 @@
 | ✅ | **Wi-Fi (QCA6390)** | 2.4/5 GHz WPA2, DHCP/TLS, `CN` locale, 65 s lock/wake, AP deauth & power auto-rejoin |
 | ✅ | **Sensors (SLPI)** | `fastrpc_early` auto-retry & delayed `SNS_SERVICE` lookup; `200 Hz` IMU + `50 Hz` mag AP fusion (1:1 Compass & Level), ALS & baro |
 | ✅ | **CDSP / IR / RTC / WDT** | CDSP TZ boot & FastRPC, 38 kHz NEC IR, SPMI RTC sync, TRNG, APSS watchdog |
-| ✅ | **Ecosystem & Debug** | Sileo (Add Source modal fix), TrollStore (persistent UFS `ldid` auto-setup fix), TrollApps; LAN SSH, standalone `boot_b` `usb_gadget=2` USB HDB (`1209:0001` + `lockdown-usb` + `libusb-1.0` / WinUSB `hdb --usb` + `hdb_ssh` auto-retry), `usb_gadget=3` i4Tools & streaming-TLS IPA install |
+| ✅ | **Ecosystem & Debug** | Sileo (Add Source modal fix), TrollStore (persistent UFS `ldid` auto-setup fix), TrollApps; LAN SSH, standalone `boot_b` `usb_gadget=3` (`05ac:12a8` + `lockdown-usb` + auto-pair) shared between i4Tools / system `usbmuxd` and `hdb --usb` (queries `usbmuxd` first, with `libusb-1.0`/WinUSB fallback for `usb_gadget=2` + `hdb_ssh` auto-retry), and streaming-TLS IPA install |
 | 🟡 | **CPU & Thermal** | 7 cores active + EPSS scaling (8-core verified), steady external-power charging flag; **abnormal heat generation is still present and under investigation**. Deep sleep & fast charge pending |
 | 🟡 | **Cellular & Dual-SIM** | SDX55M dual-SIM LTE attach (`460-02` / `460-15`), outgoing VoLTE verified (`1008611` / `10099`); single-RF DSDS gaps & incoming ring in progress |
 | ✅ | **Bluetooth & GNSS** | 3 Mbaud H4, pairing & A2DP verified, everyday location & map refresh working; HFP/SCO calls, AVRCP & open-sky 3D GNSS ongoing |

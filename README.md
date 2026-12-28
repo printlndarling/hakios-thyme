@@ -80,7 +80,7 @@
 | ✅ | **音频与线性马达** | 双 `CS35L41` 立体声外放（已修复瞬态 I2C 错误锁死复位并增加音量 I2C 重试与 HALO 重启清理）+ 顶部听筒通话实时切换、单声道 ADC1 低噪录音（`-47.9 dBFS`）、`AW8697` CoreHaptics 线性震动 |
 | 🟡 | **CPU、电池与温控** | 7 核在线 + EPSS 调频（8 核 RAM 启动已验证），外接供电稳态充电防提示音反复触发，RTC/TRNG/WDT 正常；**当前仍存在异常发热问题**，深睡（EL3 PSCI）与 33 W/无线快充推进中 |
 | 🟡 | **CDSP 与视频 VPU** | `ADSP` / `SLPI` / `CDSP` TZ 启动与 FastRPC 已通；Venus VPU 时钟/电源门控与非安全 DMA 已验证，硬解/硬编待通 |
-| ✅ | **调试与主机连接** | LAN SSH、独立 `boot_b` `usb_gadget=2` USB HDB（`1209:0001` + `lockdown-usb` + Linux `libusb-1.0` / Windows WinUSB `hdb --usb`、`hdb_ssh` 自动重试）、`usb_gadget=3` 爱思助手识别与流式安装 |
+| ✅ | **调试与主机连接** | LAN SSH、独立 `boot_b` `usb_gadget=3`（`05ac:12a8` + `lockdown-usb` + 自动配对）与爱思助手/系统 `usbmuxd` 共存及 `hdb --usb`（优先经 `usbmuxd`，兜底 `usb_gadget=2` `libusb-1.0`/WinUSB、`hdb_ssh` 自动重试）、流式安装 |
 
 ---
 
