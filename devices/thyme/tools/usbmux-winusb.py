@@ -1113,6 +1113,92 @@ class Client(socketserver.StreamRequestHandler):
             reader.join()
 
 
+def _recv_exact(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise OSError(errno.ECONNRESET, "unexpected EOF")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _usbmuxd_connect():
+    if sys.platform == "win32":
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(3.0)
+        sock.connect(("127.0.0.1", 27015))
+        return sock
+    path = os.environ.get("USBMUXD_SOCKET_ADDRESS", "/var/run/usbmuxd")
+    if path.startswith("UNIX:"):
+        path = path[5:]
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(3.0)
+    sock.connect(path)
+    return sock
+
+
+def _usbmuxd_exchange(sock, payload, tag=1):
+    body = plistlib.dumps(payload)
+    sock.sendall(HEADER.pack(HEADER.size + len(body), CLIENT_VERSION, PLIST_PACKET, tag) + body)
+    length, version, msg_type, _ = HEADER.unpack(_recv_exact(sock, HEADER.size))
+    if version != CLIENT_VERSION or msg_type != PLIST_PACKET or length < HEADER.size or length > MAX_MESSAGE:
+        raise ValueError("invalid usbmuxd reply")
+    return plistlib.loads(_recv_exact(sock, length - HEADER.size))
+
+
+def ssh_address_via_usbmuxd():
+    try:
+        with _usbmuxd_connect() as sock:
+            listed = _usbmuxd_exchange(sock, {
+                "MessageType": "ListDevices",
+                "ProgName": "hakios-hdb",
+                "ClientVersionString": "1",
+            })
+        devices = listed.get("DeviceList") if isinstance(listed, dict) else None
+        if not isinstance(devices, list):
+            return None
+        usb_first = sorted(
+            devices,
+            key=lambda d: 0 if isinstance(d, dict) and isinstance(d.get("Properties"), dict)
+            and d["Properties"].get("ConnectionType") == "USB" else 1,
+        )
+        lockdown_req = plistlib.dumps({
+            "Request": "GetValue",
+            "Domain": "com.hakios.debug",
+            "Key": "SSHAddress",
+        })
+        lockdown_frame = LOCKDOWN_HEADER.pack(len(lockdown_req)) + lockdown_req
+        for entry in usb_first:
+            dev_id = entry.get("DeviceID") if isinstance(entry, dict) else None
+            if not isinstance(dev_id, int):
+                continue
+            try:
+                with _usbmuxd_connect() as sock:
+                    reply = _usbmuxd_exchange(sock, {
+                        "MessageType": "Connect",
+                        "DeviceID": dev_id,
+                        "PortNumber": socket.htons(62078),
+                        "ProgName": "hakios-hdb",
+                        "ClientVersionString": "1",
+                    }, tag=2)
+                    if not isinstance(reply, dict) or reply.get("Number") != 0:
+                        continue
+                    sock.sendall(lockdown_frame)
+                    (n,) = LOCKDOWN_HEADER.unpack(_recv_exact(sock, LOCKDOWN_HEADER.size))
+                    if n == 0 or n > LOCKDOWN_MESSAGE_MAX:
+                        continue
+                    response = plistlib.loads(_recv_exact(sock, n))
+                address = response.get("Value") if isinstance(response, dict) else None
+                if isinstance(address, str):
+                    return str(ipaddress.IPv4Address(address))
+            except (OSError, ValueError, struct.error, ExpatError):
+                continue
+    except (OSError, ValueError, struct.error, ExpatError):
+        return None
+    return None
+
+
 def ssh_address(transport):
     location = transport.probe()
     if location is None:
@@ -1144,6 +1230,10 @@ def main():
     if args.ssh_address:
         if command or args.pair_record or args.serve:
             parser.error("--ssh-address does not take a client command, socket path, or pair record")
+        address = ssh_address_via_usbmuxd()
+        if address is not None:
+            print(address)
+            return 0
         transport = None
         try:
             transport = select_transport()
