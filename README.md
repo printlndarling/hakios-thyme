@@ -50,7 +50,7 @@
 | ✅ | **越狱与侧载生态** | 内置 `Sileo`（11 个国内源，修复添源弹窗闪退）、`TrollStore`（修复持久化 UFS 下 `ldid` 初始化）、`TrollApps`（6 个国内源） |
 | ✅ | **天气与基础应用** | 原生 `Weather.app`（Mica `.heic` + `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib`）零闪退流畅滑动；Safari、文件、指南针、百度地图等实机可用 |
 | 🟡 | **App Store 与 FairPlay** | 纯机内零虚拟机 `.cred` 自签发 + `redwood_anisetted` + `sapd`（国区）已通中文目录、Apple ID 登录跨重启持久化、**已购 App 零虚拟机下载 / 解密 / 安装并从桌面直接启动**（实测抖音）；未购免费 App 首次「获取」受限于 Apple GSA 对 clean-room `apple-auth v0.1.3` 返回 `ec=-20970`，iCloud / Apple Pay / APNs / iMessage / FaceTime 暂不支持 |
-| ❌ | **锁屏密码与屏下指纹** | `keybagd` / SEP 硬件隔离缺失，设置页密码锁定自动关闭；Goodix 屏下指纹（FOD）SPI/BiometricKit HAL 尚未集成 |
+| ✅ | **锁屏密码与钥匙串** | 持久化 `HKS2` keybag（`/private/var/keybags/systembag.kb`）、PBKDF2-HMAC-SHA256 + RFC 3394 AES-256 Key Wrap 真实钥匙串加密、开机 BFU 锁屏、电源键重新上锁与设置页密码管理已实机验证（`bfa95d69`）；Goodix 屏下指纹（FOD）BiometricKit 暂未集成 |
 
 ### 显示、图形与交互
 
@@ -58,7 +58,7 @@
 | :---: | --- | --- |
 | ✅ | **OLED 显示** | 6.67" 1080×2340 OLED，60 Hz TE 同步（`fb_hz=60`，硬件支持 89.08 Hz）、DCS 亮度调节与最低亮度防黑屏下限 |
 | ✅ | **GPU OpenGL ES 3.2** | Adreno 650 Mesa/Freedreno + GMU DVFS（305–587 MHz）；App 侧 `EAGLContext` + `CAEAGLLayer` 上屏已通，GPU Check **60 PASS / 8 FAIL（ES1/sharegroup）/ 5 SKIP / 1 CRASH** |
-| 🟡 | **Metal 图形栈** | `userland/metal` + `HakiosMetalCA` 支持 `/var/jb/Applications` 与 `/var/hakios/jb/Applications`（百度地图渲染正常），Metal Check **58–60 PASS / 0 CRASH**；`metal.mps`/`cvtexture`/`spritekit` 持续补齐 |
+| 🟡 | **Metal 图形栈** | `userland/metal` + `HakiosMetalCA` 支持 `/var/jb/Applications` 与 `/var/hakios/jb/Applications`（百度地图渲染正常），已补齐在途命令缓冲 `IOSurfaceIncrementUseCount` 与 GPU/显示读写串行化（修复抖音画面黑条/撕裂）及 `@apps` 通用 VideoToolbox 软解回退；Metal Check **58–60 PASS / 0 CRASH**，`metal.mps`/`cvtexture`/`spritekit` 持续补齐 |
 | ✅ | **触控与物理按键** | FocalTech `FTS521` 多点触控与边缘手势；电源键、音量键、组合键截屏与唤醒正常 |
 
 ### 通信、定位与传感器
@@ -77,10 +77,10 @@
 | 状态 | 模块 | 说明 |
 | :---: | --- | --- |
 | 🟡 | **前后摄与闪光灯** | 后摄 108 MP `S5KHMX`（27 MP 输出 + `AK7377` AF/AE/锐度与变焦优化）、前摄 `S5K3T2` 切换、PM8150L 闪光灯与 `mediaserverd` 闪退修复已验证；预览帧率、录像、副摄与 OIS 伺服推进中 |
-| ✅ | **音频与线性马达** | 双 `CS35L41` 立体声外放 + 顶部听筒通话实时切换、单声道 ADC1 低噪录音（`-47.9 dBFS`）、`AW8697` CoreHaptics 线性震动 |
+| ✅ | **音频与线性马达** | 双 `CS35L41` 立体声外放（已修复瞬态 I2C 错误锁死复位并增加音量 I2C 重试与 HALO 重启清理）+ 顶部听筒通话实时切换、单声道 ADC1 低噪录音（`-47.9 dBFS`）、`AW8697` CoreHaptics 线性震动 |
 | 🟡 | **CPU、电池与温控** | 7 核在线 + EPSS 调频（8 核 RAM 启动已验证），外接供电稳态充电防提示音反复触发，RTC/TRNG/WDT 正常；**当前仍存在异常发热问题**，深睡（EL3 PSCI）与 33 W/无线快充推进中 |
 | 🟡 | **CDSP 与视频 VPU** | `ADSP` / `SLPI` / `CDSP` TZ 启动与 FastRPC 已通；Venus VPU 时钟/电源门控与非安全 DMA 已验证，硬解/硬编待通 |
-| ✅ | **调试与主机连接** | LAN SSH、Linux `libusb-1.0` / Windows WinUSB `hdb --usb`、`usb_gadget=3` 爱思助手识别与流式安装 |
+| ✅ | **调试与主机连接** | LAN SSH、独立 `boot_b` `usb_gadget=2` USB HDB（`1209:0001` + `lockdown-usb` + Linux `libusb-1.0` / Windows WinUSB `hdb --usb`、`hdb_ssh` 自动重试）、`usb_gadget=3` 爱思助手识别与流式安装 |
 
 ---
 

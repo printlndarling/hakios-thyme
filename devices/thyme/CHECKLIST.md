@@ -16,12 +16,12 @@ Status legend:
 |---|---|---|---|---|
 | CPU Clusters (7/8 cores) + DVFS | `SM8250-AC` Silver / Gold / Prime (EPSS) | P1 | ✅ | 7 cores active (`bootcpu=7 cpus=7`), 200 ms EPSS scaling (up to 1.80 / 2.42 / 3.19 GHz), thermal cap and staged startup-cap release |
 | CPU0 (8th Core) | Silver core 0 | P1 | 🚧 | The default keeps CPU0 in UEFI. A protected RAM Boot ran XNU on CPU0 and the seven secondary cores. After XNU returned, CPU1 took over recovery from the APSS watchdog. [Probe](docs/power-validation.md#psci-recovery-core). |
-| GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`); app `EAGLContext` + `CAEAGLLayer` presentation verified (**60 PASS / 8 FAIL [ES1/sharegroup] / 5 SKIP / 1 CRASH** on `SystemCheck` GPU Check, incl. `es2/es3.screen` 33–34 fps, 4× MSAA, GLKit, ETC2/ASTC/DXT) |
-| GPU (System Metal) | `hakios-metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes; `metal_apps=2` includes `/var/jb/Applications` & `/var/hakios/jb/Applications` (Baidu Maps verified); `SystemCheck` Metal Check **58–60 PASS / 0 CRASH** (`metal.event`, `metal.lod.clamp`, `metal.depth.clamp`, `metal.swizzle`, `metal.enqueue` fixed); `mps`/`cvtexture`/`spritekit` remain |
+| GPU (OpenGL ES) + DVFS | Adreno 650 (`0x06050002`) + GMU HFI | P0 | ✅ | Mesa/Freedreno HW rendering + 250 ms GMU DVFS (`305–587 MHz`); app `EAGLContext` + `CAEAGLLayer` presentation verified (**60 PASS / 8 FAIL [ES1/sharegroup] / 5 SKIP / 1 CRASH** on `SystemCheck` GPU Check, incl. `es2/es3.screen` 33–34 fps, 4× MSAA, GLKit, ETC2/ASTC/DXT); GPU-display surface write/read serialization (`760eb55d`) eliminates Douyin black bars/tearing |
+| GPU (System Metal) | `userland/metal` + `HakiosMetalCA` | P0 | 🚧 | Compiles & initializes in probes; `metal_apps=2` includes `/var/jb/Applications` & `/var/hakios/jb/Applications` (Baidu Maps verified), in-flight `IOSurfaceIncrementUseCount` hold (`d181db49`), and `@apps` VideoToolbox software fallback (`54c5dce5`); `SystemCheck` Metal Check **58–60 PASS / 0 CRASH** (`metal.event`, `metal.lod.clamp`, `metal.depth.clamp`, `metal.swizzle`, `metal.enqueue` fixed); `mps`/`cvtexture`/`spritekit` remain |
 | Display & 90 Hz Refresh | 6.67" 1080×2340 OLED (`j2s_mp_42_02_0a_dsc_cmd`) | P0 | ✅ | `89.08 Hz` TE-synced (`INTF_1`, 0 missed scans), DCS brightness & lock blanking |
 | Touchscreen | FocalTech `FTS521` | P0 | ✅ | Multi-touch, edge/home gestures, coordinate latency logging |
 | Physical Buttons | Power, Vol+ / Vol- (`PM8150 PON` / `GPIO6`) | P0 | ✅ | Press/release, screenshot chord, reboot/wake |
-| Stereo Speakers & Earpiece | Dual `CS35L41` (`0x40` bottom + `0x42` top RCV) | P0 | ✅ | Stereo L/R, ADSP `0x1004`, VoLTE, 15 s keepalive & 5×500 ms retry recovery |
+| Stereo Speakers & Earpiece | Dual `CS35L41` (`0x40` bottom + `0x42` top RCV) | P0 | ✅ | Stereo L/R, ADSP `0x1004`, VoLTE, 15 s keepalive, transient I2C reset guard (`227eadf2`), and volume I2C retry + HALO restart cleanup (`7c9527de`) |
 | Microphones | Dual onboard mics (`mic=4`) | P0 | ✅ | Dual-mic capture, VoLTE uplink, VoiceMemos 0-short-read capture |
 | Linear Haptics | `AW8697` LRA | P1 | ✅ | CoreHaptics transient & continuous waveforms |
 | Rear Main Camera + AF | 108 MP `S5KHMX` + `AK7377` VCM | P1 | 🚧 | Real 1080p RAW10 frames, AF/AWB and native Camera output; `mediaserverd` `BWMultiFilterThumbnailNode` `SIGSEGV` fixed (`454aea32`, 0 crashes under `metal_apps=2`). Viewfinder pacing and rear switch latency remain under test. |
@@ -45,7 +45,7 @@ Status legend:
 | 33W Wired Fast Charge | `bq25970@0x66` (`QUP15`) + `fsa4480@0x42` | P1 | 🚧 | Live 10 s I2C ADC & USB-C audio switch telemetry; active QC/PD pump control pending |
 | 30W Wireless / 10W Reverse Charge | `idt,p9415@0x3b` / `ln8282@0x55` (`QUP16`) | P1 | ❌ | QUP16 bus probed idle-high; active WLC power/pad bring-up pending |
 | Real-device debug bridge | Wi-Fi / OpenSSH, then USB | P0 | 🚧 | Key-only LAN shell and SFTP verified from native Windows and WSL2. Kernel logs and a deployed arm64 command verified from WSL2. See the [debug checklist](docs/debug.md). |
-| USB Data Gadget (PC Connect) | `dwc3@a600000` (`snps,dwc3` `id=0x33313130`) | P0 | 🚧 | Windows native WinUSB enumeration, bulk transfers, and usbmux v1 verified in the explicit development profile. See the USB acceptance table below. |
+| USB Data Gadget (PC Connect) | `dwc3@a600000` (`snps,dwc3` `id=0x33313130`) | P0 | ✅ | Standalone `boot_b` `usb_gadget=2` (`1209:0001` + `lockdown-usb` + `usbmux-winusb.py` + `tools/hdb.py --usb` shell) and Windows native WinUSB bulk/usbmux v1 verified on device. See the USB acceptance table below. |
 | USB OTG Host Mode | `dwc3@a600000` / `a800000` | P1 | ❌ | External USB drives / HID / USB-C audio host unsupported |
 | UFS Internal Storage | `ufshc@1d84000` | P0 | ✅ | Persistent `darwin` UFS APFS `/` + HFSX `/private/var` (`24 GiB`), persistent `/var/jb -> /private/var/hakios/jb`, and Stage 5 `boot_b` cable-free dual-boot with 10s OpenCore Boot Menu + automatic Android `_a` return (`ab_switch_back()` + `bBootLunEn`) verified on thyme. |
 | Real-Time Clock (RTC) | `qcom,pm8150_rtc` (`SPMI PPID 0x60`) | P1 | ✅ | SPMI RTC tick + `epoch=` Unix sync (`kern.hakios.umi_rtc_unix_time`) |
@@ -91,7 +91,7 @@ Status legend:
 
 | Layer | Status | Scope & Notes |
 |---|---|---|
-| Security & Privacy | 🚧 | TCC permission prompts work; Keychain persistence, passcode/FOD BiometricKit pending |
+| Security & Privacy | 🚧 | TCC permission prompts, persistent `HKS2` keybag (`/private/var/keybags/systembag.kb`), PBKDF2-HMAC-SHA256 + RFC 3394 AES-256 Key Wrap keychain, boot BFU lockscreen, power-button re-lock, and Settings -> Passcode management verified on device (`bfa95d69`); Goodix FOD BiometricKit pending |
 | Install, Storage & Dual-Boot | ✅ | RAM boot, large xattr restore and archive export CRC verified on thyme. Persistent `darwin` UFS APFS `/` + `24 GiB` HFSX `/private/var`, persistent `/var/jb -> /private/var/hakios/jb`, Stage 5 `boot_b` cable-free dual-boot with 10 s OpenCore Boot Menu, `ab_switch_back()` / `bBootLunEn` auto-return to Android `_a`, zero-touch `boot-hakios.sh --auto`, and stock `Files.app` ("On My iPhone" `LocalStorageFileProvider` HFS + subfolder `fpfs_pkg_dirstat` fix) verified on device. See [install status](../../docs/install-safe.md). |
 | Background Services | 🚧 | `launchd`, `locationd`, `wifid`, `CommCenter`, `backboardd` live; `coreduetd`/`biomed` denied to drop idle load from `14.82` to `~1.2`; deep-sleep alarm/notifications pending |
 | Networking | 🚧 | IPv4/IPv6, DNS, HTTPS TLS work; VPN (`utun`), proxy UI, Personal Hotspot pending |
@@ -134,7 +134,7 @@ remains open until that test passes.
 |---|---|---|
 | LAN OpenSSH | 🚧 Hardware | Pinned SSH & SFTP verified from WSL2 and native Windows OpenSSH (with USB DHCP discovery); macOS/Linux hosts pending. |
 | Live diagnostics | 🚧 | Kernel logs, DWC3 telemetry, and 1080×2340 PNG screenshots verified over SSH and authenticated USB; unified syslog & service control pending. |
-| EFI USB handoff | 🚧 Hardware | EFI fastboot detach, XNU gadget takeover (`DSTS.DEVCTRLHLT=1`), and timed return to Android verified. |
+| EFI USB handoff | ✅ Hardware | EFI fastboot detach, XNU gadget takeover (`DSTS.DEVCTRLHLT=1`), standalone `boot_b` (`from_usb == 0`) `usb_gadget=2` handoff (`1209:0001` + `lockdown-usb` + `hdb --usb` shell), and timed return to Android verified. |
 | USB Gadget enumeration and endpoints | 🚧 Hardware | Native WinUSB passed 1,536 bulk round trips and interleaved Lockdown/diagnostics/AFC across software reattach; physical cable replug pending. |
 | usbmux, lockdown and trust | 🚧 Hardware | `libimobiledevice` QueryType/GetValue, Pair/ValidatePair, and mutual TLS 1.2 verified with RAM approval; interactive trust alert pending. |
 | Standard iOS device services | 🚧 Hardware | `diagnostics_relay` (live battery/charging/GasGauge telemetry), `installation_proxy` (USB IPA & unpacked `.app` directory install/uninstall/browse), `notification_proxy`, `springboardservices`, 4 MiB AFC transfer, `ideviceinstaller -l`, and `idevicescreenshot` verified; USB syslog pending. |
