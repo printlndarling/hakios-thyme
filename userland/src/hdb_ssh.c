@@ -72,7 +72,7 @@ main(void)
 		fprintf(stderr, "hdb: development credentials or OpenSSH are missing\n");
 		return 1;
 	}
-	for (unsigned seconds = 0; seconds < 120; seconds++) {
+	for (;;) {
 		if (hdb_wifi_address(peer, local, sizeof(local))) {
 			char listen[sizeof("ListenAddress=") + INET_ADDRSTRLEN];
 			char allow[sizeof("AllowUsers=root@") + INET_ADDRSTRLEN];

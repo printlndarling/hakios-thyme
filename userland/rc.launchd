@@ -3,6 +3,7 @@
 # com.apple.private.persona-mgmt entitlement, which the kernel's stand-in AMFI
 # reads from the signature (src/persona_test.c).
 /redwood/bin/persona_test alloc
+/redwood/bin/keybag_load
 
 # Experiment: hand process 1 over to the real Darwin launchd.
 exec /sbin/launchd.darwin

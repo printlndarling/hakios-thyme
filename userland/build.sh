@@ -153,7 +153,7 @@ DARWIN_JOBS=${JOBS-"
 	com.apple.syslogd com.apple.distnoted.xpc.daemon com.apple.diagnosticd com.apple.fseventsd
 	com.apple.containermanagerd com.apple.containermanagerd.system com.apple.runningboardd
 	com.apple.backboardd com.apple.mobile.usermanagerd com.apple.mobilegestalt.xpc com.apple.lsd
-	com.apple.powerd com.apple.analyticsd com.apple.logd_helper
+	com.apple.mobile.keybagd com.apple.powerd com.apple.analyticsd com.apple.logd_helper
 	com.apple.iconservices.iconservicesagent com.apple.pluginkit.pkd
 	com.apple.SpringBoard
 "}
@@ -386,6 +386,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		$DYN -o obj/persona_test src/persona_test.c &&
 			{ ${LDID:-ldid} -Ssrc/persona_test.entitlements obj/persona_test 2>/dev/null ||
 			  echo "build.sh: no ldid: persona_test is unsigned, and the persona syscalls will be refused"; }
+		# load persisted /private/var/keybags/systembag.kb into AppleKeyStore before launchd starts
+		$DYN -framework CoreFoundation -framework IOKit -o obj/keybag_load src/keybag_load.c
 		# the setup-completion preferences a new phone has and this port never wrote (src/setup_seed.c)
 		$DYN -framework CoreFoundation -o obj/setup_seed src/setup_seed.c
 		# whether MobileContainerManager can make an app container at all, which is what
@@ -638,6 +640,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/clcheck ] && cp obj/clcheck root/bin/
 	[ -f obj/reach_test ] && cp obj/reach_test root/bin/
 	[ -f obj/persona_test ] && cp obj/persona_test root/bin/
+	[ -f obj/keybag_load ] && cp obj/keybag_load root/bin/
 	[ -f obj/setup_seed ] && cp obj/setup_seed root/bin/
 	[ -f obj/mcm_test ] && cp obj/mcm_test root/bin/
 	[ -f obj/hk_download ] && cp obj/hk_download root/bin/
