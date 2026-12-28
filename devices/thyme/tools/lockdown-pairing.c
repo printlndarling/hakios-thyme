@@ -39,7 +39,7 @@ read_approval(void)
 	size_t length = 0;
 	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
 	    (st.st_mode & 077) == 0 && st.st_size > 0 && st.st_size <= (off_t)sizeof(bytes) &&
-	    fstatfs(fd, &fs) == 0 && strcmp(fs.f_fstypename, "ramfs") == 0) {
+	    fstatfs(fd, &fs) == 0 && (strcmp(fs.f_fstypename, "ramfs") == 0 || strcmp(fs.f_fstypename, "hfs") == 0)) {
 		while (length < (size_t)st.st_size) {
 			ssize_t n = read(fd, bytes + length, (size_t)st.st_size - length);
 			if (n < 0 && errno == EINTR) {

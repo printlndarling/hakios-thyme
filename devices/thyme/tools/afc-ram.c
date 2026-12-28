@@ -62,7 +62,7 @@ static bool
 on_ramfs(int fd)
 {
 	struct statfs fs;
-	return fstatfs(fd, &fs) == 0 && strcmp(fs.f_fstypename, "ramfs") == 0;
+	return fstatfs(fd, &fs) == 0 && (strcmp(fs.f_fstypename, "ramfs") == 0 || strcmp(fs.f_fstypename, "hfs") == 0);
 }
 
 void
