@@ -119,6 +119,7 @@ public:
 	uint8_t *                       kpixels;        /* where the pixel memory starts in the kernel, either way */
 	uint32_t                        drawn;          /* the GPU's last submission that names the pixels (0: none; hakios.gpu.cpp) */
 	bool                            gpu_written;    /* a cached surface was written by the GPU and needs invalidation */
+	uint32_t                        display_readers;/* display threads currently copying this surface (hakios.gpu.cpp) */
 	struct minisurf_result          info;           /* addresses not filled in */
 	struct minisurf_plane           planes[MINISURF_MAX_PLANES];
 	OSDictionary *                  values;
@@ -130,6 +131,7 @@ public:
 	init(void) APPLE_KEXT_OVERRIDE
 	{
 		gpu_written = false;
+		display_readers = 0;
 		return OSObject::init();
 	}
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
@@ -167,8 +169,12 @@ void            MiniIOSurfaceCost(uint32_t * made, uint64_t * making, uint32_t *
 void            MiniIOSurfaceClearKept(void);
 /* Wait, for so many milliseconds at most, until the GPU is done with a surface's pixels (hakios.gpu.cpp). */
 bool            MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds);
+bool            MiniIOSurfaceBeginRead(MiniIOSurface * surface, uint64_t milliseconds);
+void            MiniIOSurfaceEndRead(MiniIOSurface * surface);
 MiniIOSurface * MiniIOSurfaceCreateSimple(uint32_t width, uint32_t height, uint32_t pixelFormat);
 void            MiniIOSurfaceDrop(MiniIOSurface * surface);
+void            MiniIOSurfaceHoldUse(MiniIOSurface * surface);
+void            MiniIOSurfaceDropUse(MiniIOSurface * surface);
 /* A Mach send right for the surface in the task (what IOSurfaceCreateMachPort gives); 0 on failure. */
 mach_port_name_t MiniIOSurfaceMakeSendRight(task_t task, MiniIOSurface * surface);
 

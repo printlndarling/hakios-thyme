@@ -783,6 +783,32 @@ MiniIOSurfaceDrop(MiniIOSurface * s)
 	IOLockUnlock(gSurfaceLock);
 }
 
+void
+MiniIOSurfaceHoldUse(MiniIOSurface * s)
+{
+	if (s == NULL || gSurfaceLock == NULL) {
+		return;
+	}
+	IOLockLock(gSurfaceLock);
+	s->useCount[0]++;
+	s->shared()->useCount = (uint64_t) s->useCount[1] << 32 | s->useCount[0];
+	IOLockUnlock(gSurfaceLock);
+}
+
+void
+MiniIOSurfaceDropUse(MiniIOSurface * s)
+{
+	if (s == NULL || gSurfaceLock == NULL) {
+		return;
+	}
+	IOLockLock(gSurfaceLock);
+	if (s->useCount[0] != 0) {
+		s->useCount[0]--;
+		s->shared()->useCount = (uint64_t) s->useCount[1] << 32 | s->useCount[0];
+	}
+	IOLockUnlock(gSurfaceLock);
+}
+
 MiniIOSurface *
 MiniIOSurfaceCreateSimple(uint32_t width, uint32_t height, uint32_t pixelFormat)
 {

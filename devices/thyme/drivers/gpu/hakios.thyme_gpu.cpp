@@ -185,7 +185,7 @@ static bool gGPUCached;                         /* boot-arg gpu_cached=1 */
 static struct {
 	uint64_t since, flushing, waiting, taking;      /* times of the processor's clock */
 	uint64_t flushed;                       /* bytes sent out of the cache */
-	uint32_t submissions, commands, buffers, surfaces, waits, over;
+	uint32_t submissions, commands, buffers, surfaces, waits, over, display_waits;
 	uint32_t made, given_again;             /* buffers of their own made for programs, and of those kept ones given again */
 	uint64_t making;                        /* ... and the time it took to make the others */
 } gGPUStat;
@@ -254,6 +254,61 @@ MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds)
 		IOLockUnlock(gGPULock);
 	}
 	return done;
+}
+
+bool
+MiniIOSurfaceBeginRead(MiniIOSurface * surface, uint64_t milliseconds)
+{
+	bool done = true;
+
+	if (surface == NULL) {
+		return true;
+	}
+	if (gGPULock != NULL) {
+		IOLockLock(gGPULock);
+		uint32_t fence = surface->drawn;
+		bool ready = hakios_gpu_ready();
+		bool stable = fence == 0 || !ready;
+		done = stable;
+		for (unsigned retry = 0; ready && fence != 0 && retry < 4; retry++) {
+			done = gpuWait(fence, milliseconds);
+			if (!done) break;
+			uint32_t latest = surface->drawn;
+			if (latest == fence) {
+				stable = true;
+				break;
+			}
+			fence = latest;
+			if (fence == 0) {
+				stable = true;
+				break;
+			}
+		}
+		if (done && ready && !stable) done = false;
+		if (done && ready && stable && surface->gpu_written) {
+			hakios_gpu_from_memory(surface->kpixels, surface->info.allocSize);
+			surface->gpu_written = false;
+		}
+		surface->display_readers++;
+		IOLockUnlock(gGPULock);
+	}
+	return done;
+}
+
+void
+MiniIOSurfaceEndRead(MiniIOSurface * surface)
+{
+	if (surface == NULL || gGPULock == NULL) {
+		return;
+	}
+	IOLockLock(gGPULock);
+	if (surface->display_readers != 0) {
+		surface->display_readers--;
+		if (surface->display_readers == 0) {
+			IOLockWakeup(gGPULock, &surface->display_readers, false);
+		}
+	}
+	IOLockUnlock(gGPULock);
 }
 
 /*
@@ -1266,7 +1321,7 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 	struct msm_gem_submit_cmd * cmds = NULL;
 	uint64_t addresses[GPU_SUBMIT_CMDS];
 	uint32_t words[GPU_SUBMIT_CMDS], count = 0;
-	uint64_t began, nanos, again;
+	uint64_t began, nanos;
 	IOReturn ret = kIOReturnBadArgument;
 
 	if (request->nr_cmds == 0 || request->nr_cmds > GPU_SUBMIT_CMDS || request->nr_bos == 0 || request->nr_bos > GPU_SUBMIT_BOS) {
@@ -1286,6 +1341,28 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 		goto out;
 	}
 	IOLockLock(gGPULock);
+	/* Hold off GPU writes into any IOSurface currently being copied to the display. */
+	for (uint32_t i = 0; i < request->nr_bos; i++) {
+		if (!(bos[i].flags & MSM_SUBMIT_BO_WRITE)) {
+			continue;
+		}
+		struct gpu_buffer * b = buffer(bos[i].handle);
+
+		if (b != NULL && b->surface != NULL && b->surface->display_readers > 0) {
+			MiniIOSurface * surf = b->surface;
+			uint64_t deadline;
+
+			surf->retain();
+			gGPUStat.display_waits++;
+			clock_interval_to_deadline(50, kMillisecondScale, &deadline);
+			while (surf->display_readers > 0) {
+				if (IOLockSleepDeadline(gGPULock, &surf->display_readers, deadline, THREAD_UNINT) == THREAD_TIMED_OUT) {
+					break;
+				}
+			}
+			surf->release();
+		}
+	}
 	/*
 	 * The GPU reads memory and writes memory. What this processor's cache holds of an IOSurface
 	 * (somebody has written it, or has read it, as the display's driver does, and the GPU is to
@@ -1298,7 +1375,6 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 	 * ordinary memory (gpu_cached=1).
 	 */
 	began = mach_absolute_time();
-	nanoseconds_to_absolutetime(GPU_PUSH_AGAIN_MS * NSEC_PER_MSEC, &again);
 	for (uint32_t i = 0; i < request->nr_bos; i++) {
 		struct gpu_buffer * b = buffer(bos[i].handle);
 
@@ -1308,8 +1384,7 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 		if (b->surface != NULL) {
 			uint32_t seed = b->surface->shared()->seed;
 
-			if (seed == b->seed && !b->seen && began - b->pushed < again &&
-			    !(bos[i].flags & MSM_SUBMIT_BO_WRITE)) {
+			if (b->surface->gpu_written && seed == b->seed && !b->seen) {
 				continue;
 			}
 			b->seed = seed;
@@ -1535,13 +1610,13 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 		IOLog("HakiosGPU: %u submissions in %llu ms: %u command buffers and %u buffers named, %llu KB out of the cache "
 		    "in %llu us a submission; the GPU worked %llu us on each of %u (%u under 0.1 ms, %u under 0.25, %u under 0.5, "
 		    "%u under 1, %u under 2, %u under 4, %u longer; %llu ms in all); %u waits of %llu us, %u over before they "
-		    "began; %u IOSurfaces taken as buffers in %llu us each; %u buffers, %llu MB\n",
+		    "began; %u IOSurfaces taken as buffers in %llu us each; %u buffers, %llu MB, %u disp_waits\n",
 		    gGPUStat.submissions, nanos / NSEC_PER_MSEC, gGPUStat.commands, gGPUStat.buffers,
 		    (gGPUStat.flushed >> 10) / gGPUStat.submissions, flushing / NSEC_PER_USEC / gGPUStat.submissions,
 		    timed ? worked / timed : 0, timed, by[0], by[1], by[2], by[3], by[4], by[5], by[6], worked / 1000,
 		    gGPUStat.waits, gGPUStat.waits ? waiting / NSEC_PER_USEC / gGPUStat.waits : 0, gGPUStat.over,
 		    gGPUStat.surfaces, gGPUStat.surfaces ? taking / NSEC_PER_USEC / gGPUStat.surfaces : 0, fBufferCount,
-		    fBufferBytes >> 20);
+		    fBufferBytes >> 20, gGPUStat.display_waits);
 		bzero(&gGPUStat, sizeof(gGPUStat));
 	}
 	IOLockUnlock(gGPULock);

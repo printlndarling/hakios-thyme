@@ -2003,6 +2003,9 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 
 		fSwapSurfaces[slot][layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
+		if (fSwapSurfaces[slot][layer] != NULL) {
+			MiniIOSurfaceHoldUse(fSwapSurfaces[slot][layer]);
+		}
 	}
 	fSwapsWaiting++;
 	IOLockWakeup(fSwapLock, fSwap, true);
@@ -2044,6 +2047,9 @@ IOMobileFramebuffer::presenter(void)
 					uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 
 					surfaces[layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
+					if (surfaces[layer] != NULL) {
+						MiniIOSurfaceHoldUse(surfaces[layer]);
+					}
 				}
 				/*
 				 * Not from a surface the GPU has been asked to draw into since: CoreAnimation has it back, and the
@@ -2064,6 +2070,7 @@ IOMobileFramebuffer::presenter(void)
 				}
 				for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 					if (surfaces[layer] != NULL) {
+						MiniIOSurfaceDropUse(surfaces[layer]);
 						MiniIOSurfaceDrop(surfaces[layer]);
 						surfaces[layer] = NULL;
 					}
@@ -2076,6 +2083,7 @@ IOMobileFramebuffer::presenter(void)
 		/* the frame before is done with now, settled or not */
 		for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 			if (surfaces[layer] != NULL) {
+				MiniIOSurfaceDropUse(surfaces[layer]);
 				MiniIOSurfaceDrop(surfaces[layer]);
 				surfaces[layer] = NULL;
 			}
@@ -2104,6 +2112,7 @@ IOMobileFramebuffer::presenter(void)
 		 */
 		for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 			if (surfaces[layer] != NULL) {
+				MiniIOSurfaceDropUse(surfaces[layer]);
 				MiniIOSurfaceDrop(surfaces[layer]);
 				surfaces[layer] = NULL;
 			}
@@ -2170,10 +2179,15 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	static uint32_t seenSid[8];
 	static uint32_t seenFrames[8];
 
+	bool readHeld[SWAP_LAYERS] = { false };
+
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
-		if (surfaces[layer] != NULL && !MiniIOSurfaceDrawn(surfaces[layer], SWAP_GPU_MS)) {
-			IOLog("MiniIOMobileFramebuffer: swap %u: the GPU is not done with surface %u after %u ms; shown as it is\n",
-			    swapWord(swap, SWAP_ID), swapWord(swap, SWAP_SURFACE(layer)), SWAP_GPU_MS);
+		if (surfaces[layer] != NULL) {
+			readHeld[layer] = true;
+			if (!MiniIOSurfaceBeginRead(surfaces[layer], SWAP_GPU_MS)) {
+				IOLog("MiniIOMobileFramebuffer: swap %u: the GPU is not done with surface %u after %u ms; shown as it is\n",
+				    swapWord(swap, SWAP_ID), swapWord(swap, SWAP_SURFACE(layer)), SWAP_GPU_MS);
+			}
 		}
 	}
 	fStatWaiting += mach_absolute_time() - began;
@@ -2222,6 +2236,9 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 		if (sid != 0 && surfaces[layer] != NULL && !(cleared & (1u << layer))) {
 			newActive[layer] = MiniIOSurfaceCopy(sid);
+			if (newActive[layer] != NULL) {
+				MiniIOSurfaceHoldUse(newActive[layer]);
+			}
 		}
 	}
 	IOLockLock(fLock);
@@ -2624,6 +2641,12 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			}
 		}
 	}
+	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+		if (readHeld[layer]) {
+			MiniIOSurfaceEndRead(surfaces[layer]);
+			readHeld[layer] = false;
+		}
+	}
 	if (blit1 > blit0) {
 		if (cmdTe) {
 			const struct hakios_display_scan * scan = hakios_display_scan();
@@ -2759,9 +2782,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	IOLockUnlock(fLock);
 	for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
 		if (dropActive[layer] != NULL) {
+			MiniIOSurfaceDropUse(dropActive[layer]);
 			MiniIOSurfaceDrop(dropActive[layer]);
 		}
 		if (newActive[layer] != NULL) {
+			MiniIOSurfaceDropUse(newActive[layer]);
 			MiniIOSurfaceDrop(newActive[layer]);
 		}
 	}
