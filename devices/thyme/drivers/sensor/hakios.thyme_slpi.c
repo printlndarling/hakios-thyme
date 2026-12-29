@@ -70,6 +70,8 @@ extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
 extern lck_mtx_t hakios_aop_mailbox_lock;
 extern lck_mtx_t hakios_smem_alloc_lock;
 extern lck_mtx_t hakios_rsc_lock;            /* RPMh's sequencer, shared with the other DSP's driver */
+extern lck_mtx_t hakios_scm_lock;            /* TrustZone SCM calls, shared across ADSP/SLPI/GPU */
+extern boolean_t ml_get_interrupts_enabled(void);
 extern lck_mtx_t hakios_smmu_lock;           /* the apps SMMU's match registers (hakios.wifi.c) */
 extern void *hakios_slpi_dma_alloc(size_t size, uint64_t *physical);
 extern void hakios_slpi_dma_free(void *address, size_t size);
@@ -1473,33 +1475,65 @@ static bool smp2p_agreed, smp2p_restart_acks, smp2p_restart_acked;
 static int32_t
 scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
 {
-	uint64_t session = 0;
+	bool locked = ml_get_interrupts_enabled();
 
 	function |= SCM_64 | SCM_SIP;
 	printf("slpi: %u: about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", step, what, function, first,
 	    second, third);
 	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
-	for (int i = 0; i < 100; i++) {
-		register uint64_t x0 __asm__("x0") = i == 0 ? function : SCM_INTERRUPTED;
-		register uint64_t x1 __asm__("x1") = arguments;
-		register uint64_t x2 __asm__("x2") = first;
-		register uint64_t x3 __asm__("x3") = second;
-		register uint64_t x4 __asm__("x4") = third;
-		register uint64_t x5 __asm__("x5") = 0;
-		register uint64_t x6 __asm__("x6") = session;
-		register uint64_t x7 __asm__("x7") = 0;
+	if (locked) {
+		lck_mtx_lock(&hakios_scm_lock);
+	}
+	for (int retry = 0; retry < 30; retry++) {
+		uint64_t session = 0;
+		bool busy = false;
 
-		__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3), "+r" (x4), "+r" (x5), "+r" (x6),
-		    "+r" (x7) : : "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
-		session = x6;
-		if (x0 != SCM_INTERRUPTED) {
-			printf("slpi: %u: TrustZone returns %d, answer %#llx\n", step, (int32_t)x0, x1);
-			*answer = x1;
-			return (int32_t)x0;
+		for (int i = 0; i < 100; i++) {
+			register uint64_t x0 __asm__("x0") = i == 0 ? function : SCM_INTERRUPTED;
+			register uint64_t x1 __asm__("x1") = arguments;
+			register uint64_t x2 __asm__("x2") = first;
+			register uint64_t x3 __asm__("x3") = second;
+			register uint64_t x4 __asm__("x4") = third;
+			register uint64_t x5 __asm__("x5") = 0;
+			register uint64_t x6 __asm__("x6") = session;
+			register uint64_t x7 __asm__("x7") = 0;
+
+			__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3), "+r" (x4), "+r" (x5), "+r" (x6),
+			    "+r" (x7) : : "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+			session = x6;
+			if (x0 != SCM_INTERRUPTED) {
+				if ((int32_t)x0 == -12 && retry + 1 < 30) {
+					busy = true;
+					break;
+				}
+				if (locked) {
+					lck_mtx_unlock(&hakios_scm_lock);
+				}
+				printf("slpi: %u: TrustZone returns %d, answer %#llx\n", step, (int32_t)x0, x1);
+				*answer = x1;
+				return (int32_t)x0;
+			}
+		}
+		if (!busy) {
+			if (locked) {
+				lck_mtx_unlock(&hakios_scm_lock);
+			}
+			printf("slpi: %u: TrustZone keeps saying the call was interrupted\n", step);
+			return -1;
+		}
+		if (locked) {
+			lck_mtx_unlock(&hakios_scm_lock);
+		}
+		delay_for_interval(10, NSEC_PER_MSEC);
+		if (locked) {
+			lck_mtx_lock(&hakios_scm_lock);
 		}
 	}
-	printf("slpi: %u: TrustZone keeps saying the call was interrupted\n", step);
-	return -1;
+	if (locked) {
+		lck_mtx_unlock(&hakios_scm_lock);
+	}
+	printf("slpi: %u: TrustZone stayed busy after retries\n", step);
+	return -12;
 }
 
 /* The same call with six arguments after the argument description, as the memory-protect calls use. */
@@ -1507,34 +1541,66 @@ static int32_t
 scm6(const char *what, uint64_t function, uint64_t argument_info, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     uint64_t a4, uint64_t a5, uint64_t *answer)
 {
-	uint64_t session = 0;
+	bool locked = ml_get_interrupts_enabled();
 
 	function |= SCM_64 | SCM_SIP;
 	printf("slpi: %u: about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx, %#llx, %#llx, %#llx, %#llx\n", step,
 	    what, function, argument_info, a0, a1, a2, a3, a4, a5);
-	for (int i = 0; i < 100; i++) {
-		register uint64_t x0 __asm__("x0") = i == 0 ? function : SCM_INTERRUPTED;
-		register uint64_t x1 __asm__("x1") = argument_info;
-		register uint64_t x2 __asm__("x2") = a0;
-		register uint64_t x3 __asm__("x3") = a1;
-		register uint64_t x4 __asm__("x4") = a2;
-		register uint64_t x5 __asm__("x5") = a3;
-		register uint64_t x6 __asm__("x6") = a4;
-		register uint64_t x7 __asm__("x7") = a5;
+	if (locked) {
+		lck_mtx_lock(&hakios_scm_lock);
+	}
+	for (int retry = 0; retry < 30; retry++) {
+		uint64_t session = 0;
+		bool busy = false;
 
-		__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3), "+r" (x4), "+r" (x5), "+r" (x6),
-		    "+r" (x7) : : "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
-		session = x6;
-		if (x0 != SCM_INTERRUPTED) {
-			printf("slpi: %u: TrustZone returns %d, answer %#llx\n", step, (int32_t)x0, x1);
-			if (answer != NULL) {
-				*answer = x1;
+		for (int i = 0; i < 100; i++) {
+			register uint64_t x0 __asm__("x0") = i == 0 ? function : SCM_INTERRUPTED;
+			register uint64_t x1 __asm__("x1") = argument_info;
+			register uint64_t x2 __asm__("x2") = a0;
+			register uint64_t x3 __asm__("x3") = a1;
+			register uint64_t x4 __asm__("x4") = a2;
+			register uint64_t x5 __asm__("x5") = a3;
+			register uint64_t x6 __asm__("x6") = a4;
+			register uint64_t x7 __asm__("x7") = a5;
+
+			__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3), "+r" (x4), "+r" (x5), "+r" (x6),
+			    "+r" (x7) : : "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+			session = x6;
+			if (x0 != SCM_INTERRUPTED) {
+				if ((int32_t)x0 == -12 && retry + 1 < 30) {
+					busy = true;
+					break;
+				}
+				if (locked) {
+					lck_mtx_unlock(&hakios_scm_lock);
+				}
+				printf("slpi: %u: TrustZone returns %d, answer %#llx\n", step, (int32_t)x0, x1);
+				if (answer != NULL) {
+					*answer = x1;
+				}
+				return (int32_t)x0;
 			}
-			return (int32_t)x0;
+		}
+		if (!busy) {
+			if (locked) {
+				lck_mtx_unlock(&hakios_scm_lock);
+			}
+			printf("slpi: %u: TrustZone keeps saying the call was interrupted\n", step);
+			return -1;
+		}
+		if (locked) {
+			lck_mtx_unlock(&hakios_scm_lock);
+		}
+		delay_for_interval(10, NSEC_PER_MSEC);
+		if (locked) {
+			lck_mtx_lock(&hakios_scm_lock);
 		}
 	}
-	printf("slpi: %u: TrustZone keeps saying the call was interrupted\n", step);
-	return -1;
+	if (locked) {
+		lck_mtx_unlock(&hakios_scm_lock);
+	}
+	printf("slpi: %u: TrustZone stayed busy after retries\n", step);
+	return -12;
 }
 
 static uint32_t

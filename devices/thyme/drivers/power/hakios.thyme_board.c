@@ -14,6 +14,7 @@
  *   ufshc      ufs: the UFS host controller ("ufs_mem")                                 0x01d84000
  *   spmi_core, spmi_cnfg, spmi_obsrvr   buttons: the PMIC arbiter                       0x0c440000 ...
  */
+#include <kern/locks.h>
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
 #include <sys/hakios.board.h>
@@ -25,6 +26,9 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 SYSCTL_DECL(_kern_hakios);
 
 static vm_offset_t rpmh_stats_va;
+
+static LCK_GRP_DECLARE(hakios_scm_lock_group, "hakios-scm");
+LCK_MTX_DECLARE(hakios_scm_lock, &hakios_scm_lock_group);
 
 static int
 board_sysctl_soc_sleep(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
