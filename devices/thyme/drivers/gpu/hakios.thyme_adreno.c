@@ -97,6 +97,7 @@
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
+#include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
@@ -133,6 +134,10 @@ static uint32_t gpu_slumber;
 static bool gpu_slumbered;
 static uint32_t gpu_slumber_entries, gpu_slumber_exits, gpu_slumber_errs;
 static uint32_t gpu_slumber_fail_step, gpu_slumber_fail_val;
+static uint32_t gpu_boost;
+static uint64_t gpu_boost_until;
+static bool gpu_boosted;
+static uint32_t gpu_boost_count;
 extern bool hakios_display_is_blanked(void);
 
 SYSCTL_INT(_kern_hakios, OID_AUTO, gpu_freq_mhz,
@@ -2094,12 +2099,13 @@ sysctl_gmu_pm(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused in
 		cx_busy = rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS);
 	}
 	snprintf(buf, sizeof(buf),
-	    "freq=%d opp=%d sw=%d cx_on=%d cx_gdsc=%#x gx_gdsc=%#x cx_gmu=%#x rpmh_pwr=%#x rpmh_ctrl=%#x sptprac=%#x ifpc=%#x cx_busy=%#x oob=%u/%d/%u/%u/%u slumber=%u/%d/%u/%u/%u/%u/%#x",
+	    "freq=%d opp=%d sw=%d cx_on=%d cx_gdsc=%#x gx_gdsc=%#x cx_gmu=%#x rpmh_pwr=%#x rpmh_ctrl=%#x sptprac=%#x ifpc=%#x cx_busy=%#x oob=%u/%d/%u/%u/%u slumber=%u/%d/%u/%u/%u/%u/%#x boost=%u/%d/%u",
 	    gpu_freq_mhz, gpu_perf_level, gpu_dvfs_switches, cx_on ? 1 : 0,
 	    cx_gdsc, gx_gdsc, cx_gmu, rpmh_pwr, rpmh_ctrl, sptprac, ifpc, cx_busy,
 	    gpu_oob_idle, gpu_oob_held ? 1 : 0, gpu_oob_releases, gpu_oob_acquires, gpu_oob_errs,
 	    gpu_slumber, gpu_slumbered ? 1 : 0, gpu_slumber_entries, gpu_slumber_exits, gpu_slumber_errs,
-	    gpu_slumber_fail_step, gpu_slumber_fail_val);
+	    gpu_slumber_fail_step, gpu_slumber_fail_val,
+	    gpu_boost, gpu_boosted ? 1 : 0, gpu_boost_count);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
 
@@ -3995,6 +4001,22 @@ gpu_exit_slumber_locked(void)
 	return false;
 }
 
+void hakios_gpu_touch_boost(void);
+void
+hakios_gpu_touch_boost(void)
+{
+	uint64_t deadline;
+
+	if (gpu_boost == 0 || !gpu_dvfs_running || gpu_dvfs_stopping) {
+		return;
+	}
+	clock_interval_to_deadline(600, NSEC_PER_MSEC, &deadline);
+	os_atomic_store(&gpu_boost_until, deadline, release);
+	if (!os_atomic_load(&gpu_boosted, acquire)) {
+		thread_wakeup((event_t)&gpu_boost_until);
+	}
+}
+
 uint32_t
 hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
 {
@@ -4055,6 +4077,9 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 	ring(gpu_fence);
 	ring_send();
 	gpu_dvfs_submits++;
+	if (gpu_boost != 0 && gpu_perf_level <= 1) {
+		hakios_gpu_touch_boost();
+	}
 	if (gpu_oob_idle != 0 || gpu_slumber != 0) {
 		lck_mtx_lock(&gpu_hfi_lock);
 		gpu_submit_active--;
@@ -4372,9 +4397,17 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 	printf("adreno: dvfs: active at %u MHz (level %u, levels 305..587 MHz)\n",
 	    level_khz[cur_level] / 1000, cur_level);
 	while (!gpu_dvfs_stopping) {
-		sleep_ms(250);
+		assert_wait_timeout((event_t)&gpu_boost_until, THREAD_UNINT, 250, NSEC_PER_MSEC);
+		thread_block(THREAD_CONTINUE_NULL);
 		if (gpu_dvfs_stopping) {
 			break;
+		}
+		bool boost_now = gpu_boost != 0 &&
+		    mach_absolute_time() < os_atomic_load(&gpu_boost_until, acquire);
+		bool was_boosted = os_atomic_load(&gpu_boosted, acquire);
+		os_atomic_store(&gpu_boosted, boost_now, release);
+		if (boost_now && !was_boosted) {
+			gpu_boost_count++;
 		}
 		uint32_t now_submits = gpu_dvfs_submits;
 		uint32_t delta = now_submits - last_submits;
@@ -4427,6 +4460,13 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 				target = 1;
 			} else if (idle_ticks >= 2 && cur_level == 5) {
 				target = 3;
+			}
+		}
+		if (boost_now) {
+			uint32_t floor_lvl = gpu_boost >= 2 ? 5u : 4u;
+			idle_ticks = 0;
+			if (target < floor_lvl) {
+				target = floor_lvl;
 			}
 		}
 		if (gpu_slumber != 0) {
@@ -4567,6 +4607,7 @@ hakios_adreno_init(void)
 
 				(void)PE_parse_boot_argn("gpu_dvfs", &dvfs_en, sizeof(dvfs_en));
 				(void)PE_parse_boot_argn("gpu_slumber", &gpu_slumber, sizeof(gpu_slumber));
+				(void)PE_parse_boot_argn("gpu_boost", &gpu_boost, sizeof(gpu_boost));
 				if (dvfs_en != 0 && umi_a650 && core_is_on && gmu_talks) {
 					thread_t dvfs_thr;
 

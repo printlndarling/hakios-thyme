@@ -214,6 +214,7 @@ gltrace_uniforms	u
 glwait	u
 glyes	u
 gpu	k
+gpu_boost	k
 gpu_cached	k
 gpu_dvfs	k
 gpu_dvfs_work	k

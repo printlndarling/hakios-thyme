@@ -101,12 +101,14 @@ touch_gpio(unsigned pin, unsigned mux, unsigned pull, unsigned drive, bool out, 
 }
 
 extern void hakios_cpufreq_touch_boost(void);
+extern void hakios_gpu_touch_boost(void);
 
 static void
 touch_report(uint32_t mask, const int *x, const int *y)
 {
 	if (mask != 0) {
 		hakios_cpufreq_touch_boost();
+		hakios_gpu_touch_boost();
 	}
 	for (unsigned id = 0; id < TOUCH_MAX; ++id) {
 		uint32_t bit = 1u << id;
