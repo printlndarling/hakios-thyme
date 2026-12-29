@@ -9,6 +9,7 @@ All code changes were isolated on separate branches, measured independently, and
 - Display `SwapWait` sync (default off): `e3a9e434` (`fb_swapwait=1`)
 - Dynamic SLPI HID throttling (default off): `2a556586` (`sensor_dyn=1`)
 - Thermal injection test hook: `9c1a927a` (`kern.hakios.thermal_inject_dc`)
+- iOS thermal pressure bridge daemon: `f9e443de` (`/redwood/bin/thermald`)
 
 ---
 
@@ -140,6 +141,7 @@ raw h=[000f0040,000f0048,000f00a8,80860000] r0=[64736f61,00000000,00000000,00000
   - Before (`0`): `pressure nominal (0)`, `big cores row 17 of 17 (2419 MHz)`, `throttles=0`.
   - During (`820`): **`pressure heavy (2)`**, **`big cores row 0 of 17 (710 MHz of 2419)`**, **`throttles=6`**, `cpu_freq_mhz: 1171 710 1190`.
   - After (`0`): stepped smoothly back up (`row 0 → row 5 [1286 MHz] → row 12 [1958 MHz]`).
+  - **iOS Thermal Pressure Bridge (`f9e443de`)**: Added `/redwood/bin/thermald` (`userland/src/thermald.c`, launched from `rc.jobs.ssh`) polling `kern.hakios.thermal_pressure` (`0..4`) every 2 s and publishing `com.apple.system.thermalpressurelevel` (`0/10/20/30/40`) via `notify_set_state`/`notify_post`. Live verification: `kernel=0 darwin=0` → (`thermal_inject_dc=820`) **`kernel=2 darwin=20`** (`0.0%` daemon CPU).
   Next step is bridging read-only `tsens` / battery thermal zones into iOS `thermalmonitord`/CLPC while keeping local safety limits authoritative and reporting uncalibrated power caps as unsupported.
 - **P2.2 Goodix FOD / BiometricKit (iOS 16.5 Static Audit & No-SEP Boundary)**: Persistent `HKS2` keybag + RFC 3394 keychain and BFU lockscreen are operational. `goodix,fingerprint` GPIOs (`10/23/24`) are surveyed only; `BiometricKit` integration requires a device-specific Goodix SPI/HAL daemon (distinct from K90's `mi_fp`+`QBT` stack) and explicit documentation that without hardware SEP, biometric matching is software-trusted rather than SEP-isolated.
 - **P2.3 Productization**:
