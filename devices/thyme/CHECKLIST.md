@@ -40,7 +40,7 @@ Status legend:
 | Hall Sensor | `hall_key` (`TLMM SOUTH GPIO14`) | P2 | ❌ | RAZ/XPU-guarded at `0x0f50e000`; polling disabled |
 | NFC Controller | `qcom,nq-nci` (`0x28` QUP1 `gpio4/5`) | P1 | 🚧 | `/dev/hakios-nfc` NCI 2.0 initialization and NFC-A polling start/stop verified with [the RAM scene](docs/ram-boot.md#nfc-a-passive-polling). Physical tag activation, NDEF and CoreNFC remain open. |
 | IR Blaster | `ir-spi@0` (`gpio116`) | P2 | ✅ | `/dev/hakios-ir` 38 kHz NEC TX ready |
-| Under-Display Fingerprint (FOD) | `goodix,fingerprint` | P1 | ❌ | GPIOs surveyed (`10/23/24`); SPI/BiometricKit HAL pending |
+| Under-Display Fingerprint (FOD) | `goodix,fingerprint` | P1 | ❌ | GPIOs surveyed (`10/23/24`); SPI/BiometricKit HAL pending. See [iOS 16.5 design & no-SEP boundary](docs/goodix-fod-design.md). |
 | USB Charging & Fuel Gauge | `PM8150B` + gauge | P0 | ✅ | UEFI battery monitor and guard. [Native FG Gen4 charge, temperature and discharge inputs](docs/power-validation.md#cpu0-uefi-decoupling-and-sm8250-psci_cpu_suspend-lpm-requirements) verified on USB |
 | 33W Wired Fast Charge | `bq25970@0x66` (`QUP15`) + `fsa4480@0x42` | P1 | 🚧 | Live 10 s I2C ADC & USB-C audio switch telemetry; active QC/PD pump control pending |
 | 30W Wireless / 10W Reverse Charge | `idt,p9415@0x3b` / `ln8282@0x55` (`QUP16`) | P1 | ❌ | QUP16 bus probed idle-high; active WLC power/pad bring-up pending |
@@ -57,7 +57,7 @@ Status legend:
 | Capability | Priority | Status | Current Notes |
 |---|---|---|---|
 | All 8 CPU Cores Online | P1 | 🚧 | Protected RAM Boot confirmed 8 of 8 cores, native UFS reads and automatic return to Android. Daily use and installed boot remain to verify. [Probe](docs/power-validation.md#eight-core-ram-boot) |
-| CPU Idle / Deep Sleep | P0 | 🚧 | All 7 XNU cores enter `WFI` (`99.86%` Gold idle residency, `0–27` WFI/s) and `CPU0` enters event-stream `WFE` (`40.5 °C` steady state); `kern.hakios.soc_sleep` (`df01d43d`) reads SM8250 `qcom,rpmh-stats` at `0x0c3f0000` (`aosd` count=0); EL3 `PSCI_CPU_SUSPEND` rail collapse pending. See [P0–P2 report](docs/p0-p2-optimization.md). |
+| CPU Idle / Deep Sleep | P0 | 🚧 | All 7 XNU cores enter `WFI` (`99.86%` Gold idle residency, `0–27` WFI/s) and `CPU0` enters event-stream `WFE` (`40.5 °C` steady state); `kern.hakios.soc_sleep` (`97d8070e`) parses exact SM8250 `0x20`-byte records (`@48:aosd`, `@68:cxsd`, `@88:ddr`, all `0`); EL3 `PSCI 1.1` `psci_wfi=1` retention idle (`d57b0da5`) verified live (`113,972` calls, `0` errs); `rail-pc` `mode=4` + peripheral votes pending. See [P0–P2 report](docs/p0-p2-optimization.md). |
 | GPU Dynamic Frequency Scaling | P1 | ✅ | GMU HFI `305 / 400 / 441.6 / 525 / 587 MHz` runtime scaling verified |
 | VPU Hardware Video Decode | P0 | 🚧 | `venus=1` prepares firmware, `venus=2` cycles GCC/MVS0C power, `venus=3` verifies the reversible MVS0C XO clock path, and `venus=4` also verifies the AXI0 gate. `venus=5` surveyed the non-secure DMA stream on thyme. PAS execution, an owned SMMU mapping and HFI decode remain pending. |
 | VPU Hardware Video Encode | P0 | ❌ | Depends on `pil-venus` HFI encode pipeline |

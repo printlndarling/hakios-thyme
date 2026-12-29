@@ -10,6 +10,8 @@ All code changes were isolated on separate branches, measured independently, and
 - Dynamic SLPI HID throttling (default off): `2a556586` (`sensor_dyn=1`)
 - Thermal injection test hook: `9c1a927a` (`kern.hakios.thermal_inject_dc`)
 - iOS thermal pressure bridge daemon: `f9e443de` (`/redwood/bin/thermald`)
+- SM8250 `0x20`-byte `rpmh-stats` stride & PSCI 1.1 probe: `97d8070e` (`kern.hakios.psci_info`, `psci_test`)
+- Default-off EL3 `PSCI_CPU_SUSPEND(0x1)` retention idle: `d57b0da5` (`psci_wfi=1`)
 
 ---
 
@@ -110,17 +112,21 @@ Measurement rules: fuel-gauge reports (`kern.hakios.battery_current_ma` / `batte
 
 ---
 
-## P1.5 SM8250 AOP Deep Sleep (`0x0c3f0000`) & EL3 PSCI Gap
+## P1.5 SM8250 AOP Deep Sleep (`0x0c3f0000`) & EL3 `PSCI_CPU_SUSPEND` (`97d8070e`, `d57b0da5`)
 
-Read-only `kern.hakios.soc_sleep` maps SM8250 `qcom,rpmh-stats` at `0x0c3f0000`:
+Read-only `kern.hakios.soc_sleep` maps SM8250 `qcom,rpmh-stats` at `0x0c3f0000` with the hardware-verified **`0x20`-byte stride** (`0x48 + 3 × 0x20 = 0xa8`):
 
 ```text
-raw h=[000f0040,000f0048,000f00a8,80860000] r0=[64736f61,00000000,00000000,00000000]
+kern.hakios.soc_sleep: h=[000f0040,000f0048,000f00a8,80860000] @48:aosd(c=0,ms=0) @68:cxsd(c=0,ms=0) @88:ddr(c=0,ms=0)
+kern.hakios.psci_info: ver=1.1 cpu_suspend=3(0x3) set_mode=-1 stat_count=-1
+kern.hakios.psci_test_result: state=0x1 ret=0 us=282
+kern.hakios.psci_wfi_stats: enabled=1 calls=113972 errs=0
 ```
 
-- `0x64736f61` is little-endian ASCII **`"aosd"`** at offset `0x48` with `count=0` (`0x0c3f0048`). The table header indicates two `0x30`-byte records (`0x48` and `0x78`), with the next section at `0xa8`.
-- `aosd count=0` confirms SM8250 is **not** entering SoC-level AOSD sleep yet. Primary blockers:
-  1. Missing EL3 `PSCI_CPU_SUSPEND` rail-collapse idle path (currently `WFI` / `CPU0 WFE`).
+- EL3 **PSCI 1.1** supports `CPU_SUSPEND_64` with Extended StateID + OS-Initiated mode (`cpu_suspend=3`).
+- Default-off **`psci_wfi=1`** (`d57b0da5`) calls `PSCI_CPU_SUSPEND(0x1)` retention directly from `cpu_idle()` via a weak hook in `osfmk/arm64/cpu.c`, live-verified with **`113,972` calls and `0` errors** (zero hangs/panics).
+- `aosd=0`, `cxsd=0`, `ddr=0` confirms retention state `0x1` alone does not rail-collapse the SoC. Remaining blockers for `aosd > 0`:
+  1. `qcom,psci-cpu-mode=4` (`rail-pc` with `qcom,is-reset`, EL1 save/restore + broadcast timer `qcom,clstr-tmr-add`).
   2. Active peripheral votes: display command-mode TE, PCIe0 (`QCA6390` L1.2/M2), PCIe2 (`SDX55M`), and GPU/GMU.
 
 ---
@@ -143,7 +149,7 @@ raw h=[000f0040,000f0048,000f00a8,80860000] r0=[64736f61,00000000,00000000,00000
   - After (`0`): stepped smoothly back up (`row 0 → row 5 [1286 MHz] → row 12 [1958 MHz]`).
   - **iOS Thermal Pressure Bridge (`f9e443de`)**: Added `/redwood/bin/thermald` (`userland/src/thermald.c`, launched from `rc.jobs.ssh`) polling `kern.hakios.thermal_pressure` (`0..4`) every 2 s and publishing `com.apple.system.thermalpressurelevel` (`0/10/20/30/40`) via `notify_set_state`/`notify_post`. Live verification: `kernel=0 darwin=0` → (`thermal_inject_dc=820`) **`kernel=2 darwin=20`** (`0.0%` daemon CPU).
   Next step is bridging read-only `tsens` / battery thermal zones into iOS `thermalmonitord`/CLPC while keeping local safety limits authoritative and reporting uncalibrated power caps as unsupported.
-- **P2.2 Goodix FOD / BiometricKit (iOS 16.5 Static Audit & No-SEP Boundary)**: Persistent `HKS2` keybag + RFC 3394 keychain and BFU lockscreen are operational. `goodix,fingerprint` GPIOs (`10/23/24`) are surveyed only; `BiometricKit` integration requires a device-specific Goodix SPI/HAL daemon (distinct from K90's `mi_fp`+`QBT` stack) and explicit documentation that without hardware SEP, biometric matching is software-trusted rather than SEP-isolated.
+- **P2.2 Goodix FOD / BiometricKit (iOS 16.5 Static Audit & No-SEP Boundary)**: Persistent `HKS2` keybag + RFC 3394 keychain and BFU lockscreen are operational. `goodix,fingerprint` GPIOs (`10/23/24`) are surveyed only; full 5-stage bring-up architecture and no-SEP trust boundary documented in [`goodix-fod-design.md`](goodix-fod-design.md).
 - **P2.3 Productization**:
   - Publish SHA-256 checksums alongside every release artifact.
   - Keep `README.md`, `docs/i18n/README.en.md`, and `devices/thyme/CHECKLIST.md` strictly aligned with live hardware state (leading with zero-VM FairPlay App Store owned-app downloads and cable-free UFS dual-boot).
