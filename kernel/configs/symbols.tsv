@@ -485,6 +485,7 @@ WALLPAPER_FREEZE	arg	wallpaper_freeze	User space	u	inject_sb.c	the wallpaper as 
 WDT	arg	wdt	Touch and buttons	kl	hakios.thyme_keys.c,loader.c	
 WIFI_AGAIN	arg	wifi_again	Wi-Fi	k	hakios.thyme_wifi.c,hakios.wifi.c	start the DSP although the one before it was shut down without having acknowledged a stop: THAT HAS RESET THE PHONE, twice of two
 WIFI_ASK	arg	wifi_ask	Wi-Fi	k	hakios.thyme_wifi.c,hakios.wifi.c	step 14 also asks that service a question (its capabilities) and writes down the beginning of an answer
+WIFI_ASPM	arg	wifi_aspm	Wi-Fi	k	hakios.thyme_qca6390.c	enable QCA6390 PCIe0 ASPM L1 after Mission Mode (default 0)
 WIFI_BA	arg	wifi_ba	Wi-Fi	k	lx_80211.c	
 WIFI_CAL	arg	wifi_cal	Wi-Fi	k	hakios.thyme_wlfw.c,hakios.wlfw.c	
 WIFI_DIRTY	arg	wifi_dirty	Wi-Fi	k	hakios.thyme_wifi.c,hakios.wifi.c	

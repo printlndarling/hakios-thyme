@@ -519,6 +519,7 @@ wdt	kl
 wifi	k
 wifi_again	k
 wifi_ask	k
+wifi_aspm	k
 wifi_ba	k
 wifi_cal	k
 wifi_dirty	k

@@ -13,6 +13,7 @@
 #include <pexpert/device_tree.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
+#include <sys/sysctl.h>
 #include <sys/umi_pcie.h>
 #include <sys/umi_mhi.h>
 #include <sys/hakios.input.h>
@@ -676,6 +677,8 @@ umi_wifi_radio_reset(void)
 	lck_mtx_unlock(&umi_mhi_lock);
 }
 
+static void umi_wifi_apply_aspm(struct umi_pcie *pcie);
+
 int
 umi_wifi_radio_boot(void)
 {
@@ -706,6 +709,7 @@ umi_wifi_radio_boot(void)
 	if (!error) error = umi_mhi_prepare_ready(mhi);
 	if (!error) error = umi_mhi_download_amss(mhi, firmware, size);
 	if (!error) error = umi_mhi_wait_mission(mhi);
+	if (!error) umi_wifi_apply_aspm(pcie);
 	if (!error) error = umi_mhi_start_ipcr(mhi);
 	if (!error) error = umi_mhi_send_qrtr_hello(mhi);
 	if (error) umi_pcie_quiesce(pcie);
@@ -713,6 +717,41 @@ umi_wifi_radio_boot(void)
 out:
 	lck_mtx_unlock(&umi_mhi_lock);
 	return error;
+}
+
+/* Boot-arg wifi_aspm=1: enable QCA6390 PCIe0 ASPM L1 after Mission Mode (default 0). */
+static uint32_t wifi_aspm_enabled;
+static int wifi_aspm_ret = -1;
+static uint32_t wifi_aspm_rc, wifi_aspm_ep;
+
+SYSCTL_DECL(_kern_hakios);
+
+static int
+wifi_sysctl_pcie_pm(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[128];
+	snprintf(buf, sizeof(buf), "enabled=%u ret=%d rc=0x%08x ep=0x%08x",
+	    wifi_aspm_enabled, wifi_aspm_ret, wifi_aspm_rc, wifi_aspm_ep);
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, wifi_pcie_pm,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    wifi_sysctl_pcie_pm, "A", "read-only QCA6390 PCIe0 ASPM L1 status");
+
+static void
+umi_wifi_apply_aspm(struct umi_pcie *pcie)
+{
+	uint32_t aspm = 0;
+	(void)PE_parse_boot_argn("wifi_aspm", &aspm, sizeof(aspm));
+	wifi_aspm_enabled = aspm ? 1u : 0u;
+	if (wifi_aspm_enabled) {
+		wifi_aspm_ret = umi_pcie_enable_aspm_l1(pcie, &wifi_aspm_rc, &wifi_aspm_ep);
+		hakios_tl("UMI Wi-Fi: ASPM L1 enable ret=%d rc=%#x ep=%#x\n",
+		    wifi_aspm_ret, wifi_aspm_rc, wifi_aspm_ep);
+	} else {
+		wifi_aspm_ret = umi_pcie_read_aspm(pcie, &wifi_aspm_rc, &wifi_aspm_ep);
+	}
 }
 
 static int
@@ -753,6 +792,7 @@ umi_wifi_firmware_diagnostic(void *context)
 	if (!error && test->step >= 5) error = umi_mhi_prepare_ready(&mhi);
 	if (!error && test->step >= 6) error = umi_mhi_download_amss(&mhi, firmware, size);
 	if (!error && test->step >= 6) error = umi_mhi_wait_mission(&mhi);
+	if (!error && test->step >= 6) umi_wifi_apply_aspm(pcie);
 	if (!error && test->step >= 7) error = umi_mhi_start_ipcr(&mhi);
 	unsigned received = 0;
 	if (!error && test->step >= 7) error = umi_mhi_send_qrtr_hello(&mhi);

@@ -463,3 +463,55 @@ int umi_pcie_setup_mhi_msi(struct umi_pcie *p, uint64_t address, uint32_t data)
 	}
 	return ENODEV;
 }
+
+static int find_ep_pcie_cap(struct umi_pcie *p, uint32_t *cap_out)
+{
+	uint32_t cap = rd(p, CONF + 0x34) & 0xfc;
+	uint64_t seen = 0;
+	for (unsigned i = 0; i < 48 && cap; i++) {
+		if (cap < 0x40 || cap > 0xfc || (cap & 3) || (seen & (1ull << (cap / 4)))) return EINVAL;
+		seen |= 1ull << (cap / 4);
+		uint32_t header = rd(p, CONF + cap);
+		if (header == UINT32_MAX) return EIO;
+		if ((header & 0xff) == 0x10) {
+			*cap_out = cap;
+			return 0;
+		}
+		cap = (header >> 8) & 0xfc;
+	}
+	return ENODEV;
+}
+
+int umi_pcie_read_aspm(struct umi_pcie *p, uint32_t *rc_lnkctl_out, uint32_t *ep_lnkctl_out)
+{
+	if (!p || !p->io || !p->enumerated || p->failed) return ENODEV;
+	uint32_t ep_cap = 0;
+	int err = find_ep_pcie_cap(p, &ep_cap);
+	if (err) return err;
+	if (rc_lnkctl_out) *rc_lnkctl_out = rd(p, DBI + 0x80);
+	if (ep_lnkctl_out) *ep_lnkctl_out = rd(p, CONF + ep_cap + 0x10);
+	return 0;
+}
+
+int umi_pcie_enable_aspm_l1(struct umi_pcie *p, uint32_t *rc_lnkctl_out, uint32_t *ep_lnkctl_out)
+{
+	if (!p || !p->io || !p->enumerated || p->failed) return ENODEV;
+	uint32_t ep_cap = 0;
+	int err = find_ep_pcie_cap(p, &ep_cap);
+	if (err) return err;
+	uint32_t rc_lnkcap = rd(p, DBI + 0x7c);
+	uint32_t ep_lnkcap = rd(p, CONF + ep_cap + 0x0c);
+	if (rc_lnkcap == UINT32_MAX || ep_lnkcap == UINT32_MAX) return EIO;
+	if (!(rc_lnkcap & BIT(11)) || !(ep_lnkcap & BIT(11))) return ENOTSUP;
+	uint32_t rc_ctl = rd(p, DBI + 0x80);
+	uint32_t ep_ctl = rd(p, CONF + ep_cap + 0x10);
+	if (rc_ctl == UINT32_MAX || ep_ctl == UINT32_MAX) return EIO;
+	/* Enable ASPM L1 on RC first, then EP (and Clock PM on EP when supported). */
+	wr(p, DBI + 0x80, ((rc_ctl & 0xffffu) & ~3u) | 2u);
+	uint32_t ep_new = ((ep_ctl & 0xffffu) & ~3u) | 2u;
+	if (ep_lnkcap & BIT(18)) ep_new |= BIT(8);
+	wr(p, CONF + ep_cap + 0x10, ep_new);
+	if (rc_lnkctl_out) *rc_lnkctl_out = rd(p, DBI + 0x80);
+	if (ep_lnkctl_out) *ep_lnkctl_out = rd(p, CONF + ep_cap + 0x10);
+	return 0;
+}

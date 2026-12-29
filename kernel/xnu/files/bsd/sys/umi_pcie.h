@@ -26,6 +26,8 @@ int umi_pcie_enumerate(struct umi_pcie *, const struct umi_pcie_io *);
 int umi_pcie_enable_dma(struct umi_pcie *);
 int umi_pcie_prepare_radio(struct umi_pcie *);
 int umi_pcie_setup_mhi_msi(struct umi_pcie *, uint64_t address, uint32_t data);
+int umi_pcie_read_aspm(struct umi_pcie *, uint32_t *rc_lnkctl_out, uint32_t *ep_lnkctl_out);
+int umi_pcie_enable_aspm_l1(struct umi_pcie *, uint32_t *rc_lnkctl_out, uint32_t *ep_lnkctl_out);
 /* Hold endpoint in reset before returning to loader. Rail/clock votes remain
  * until hardware reset; shared supplies are never disabled here. */
 void umi_pcie_quiesce(struct umi_pcie *);
