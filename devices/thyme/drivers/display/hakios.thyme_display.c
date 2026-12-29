@@ -344,12 +344,45 @@ send_backlight(uint32_t level)
 }
 
 static bool
+send_dcs_short1(uint8_t cmd)
+{
+	bool ok = false;
+
+	for (unsigned attempt = 0; attempt < 3 && !ok; attempt++) {
+		if (attempt != 0) {
+			delay_for_interval(5, NSEC_PER_MSEC);
+		}
+		wait_dma_idle_brief();
+		ok = dsi_send_short(&cmd, 1);
+	}
+	return ok;
+}
+
+static bool
 send_display_power(bool on)
 {
-	uint8_t cmd = on ? 0x29u : 0x28u;
+	bool ok = true;
 
-	wait_dma_idle_brief();
-	return dsi_send_short(&cmd, 1);
+	if (on) {
+		if (disp_blank_enabled >= 2u) {
+			ok = send_dcs_short1(0x11u);
+			delay_for_interval(120, NSEC_PER_MSEC);
+		}
+		if (!send_dcs_short1(0x29u)) {
+			ok = false;
+		}
+	} else {
+		if (!send_dcs_short1(0x28u)) {
+			ok = false;
+		}
+		if (disp_blank_enabled >= 2u) {
+			delay_for_interval(20, NSEC_PER_MSEC);
+			if (!send_dcs_short1(0x10u)) {
+				ok = false;
+			}
+		}
+	}
+	return ok;
 }
 
 /*
@@ -629,21 +662,15 @@ apply_backlight_locked(const char *tag)
 		level = permille_to_level(eff);
 	}
 	if (disp_blank_enabled && display_blanked && level > 0) {
-		bool pon = false;
-		for (unsigned attempt = 0; attempt < 3 && !pon; attempt++) {
-			if (attempt != 0) {
-				delay_for_interval(5, NSEC_PER_MSEC);
-			}
-			pon = send_display_power(true);
-		}
+		bool pon = send_display_power(true);
 		if (pon) {
 			display_blanked = false;
 			display_blank_on_count++;
 		} else {
 			display_blank_errs++;
 		}
-		tell("display: THYME DCS 0x29 DISPLAY_ON (%s, on=%u errs=%u)\n",
-		    pon ? "ok" : "failed", display_blank_on_count, display_blank_errs);
+		tell("display: THYME mode=%u wake (%s, on=%u errs=%u)\n",
+		    disp_blank_enabled, pon ? "ok" : "failed", display_blank_on_count, display_blank_errs);
 	}
 	uint32_t last_level = os_atomic_load(&brightness_last_level, relaxed);
 	if (level != last_level) {
@@ -665,21 +692,15 @@ apply_backlight_locked(const char *tag)
 		}
 	}
 	if (disp_blank_enabled && !display_blanked && level == 0) {
-		bool poff = false;
-		for (unsigned attempt = 0; attempt < 3 && !poff; attempt++) {
-			if (attempt != 0) {
-				delay_for_interval(5, NSEC_PER_MSEC);
-			}
-			poff = send_display_power(false);
-		}
+		bool poff = send_display_power(false);
 		if (poff) {
 			display_blanked = true;
 			display_blank_off_count++;
 		} else {
 			display_blank_errs++;
 		}
-		tell("display: THYME DCS 0x28 DISPLAY_OFF (%s, off=%u errs=%u)\n",
-		    poff ? "ok" : "failed", display_blank_off_count, display_blank_errs);
+		tell("display: THYME mode=%u blank (%s, off=%u errs=%u)\n",
+		    disp_blank_enabled, poff ? "ok" : "failed", display_blank_off_count, display_blank_errs);
 	}
 }
 
@@ -996,8 +1017,8 @@ sysctl_display_blank(__unused struct sysctl_oid *oidp, __unused void *arg1, __un
 	char buf[96];
 
 	lck_mtx_lock(&brightness_mtx);
-	snprintf(buf, sizeof(buf), "enabled=%u blanked=%u off=%u on=%u errs=%u",
-	    disp_blank_enabled ? 1u : 0u, display_blanked ? 1u : 0u,
+	snprintf(buf, sizeof(buf), "mode=%u blanked=%u off=%u on=%u errs=%u",
+	    disp_blank_enabled, display_blanked ? 1u : 0u,
 	    display_blank_off_count, display_blank_on_count, display_blank_errs);
 	lck_mtx_unlock(&brightness_mtx);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
