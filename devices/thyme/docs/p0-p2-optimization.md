@@ -172,7 +172,12 @@ kern.hakios.psci_wfi_stats: enabled=1 calls=113972 errs=0
 
 Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_hz=90` (`millihz=89003`), `brightness=319`, Wi-Fi ON, SIM absent, USB attached (`sensor_dyn=1 psci_wfi=1 wifi_aspm=1 pcie2_aspm=1 disp_blank=1 gpu_oob_idle=2 thermal_hid=1 dl_scroll_max=1 touch_i2c_us=2 touch_raw=1 cpufreq_startup=30`).
 
-> **Measurement caveat**: Fuel-gauge `battery_current_ma = -168 mA` (`3820 mV`, `31%` SOC) was sampled with **USB attached**, so it reflects net USB-charged gauge flow and **cannot** be mixed with battery-only discharge or external USB wattmeter W readings.
+> **Measurement caveat**: Fuel-gauge `battery_current_ma = -168 mA` (`3820 mV`, `31%` SOC) above was a **stale boot-time UEFI snapshot** (without `pmic_fg=2`). Enabling **`pmic_fg=2`** with read-only **`kern.hakios.pmic_fg_live`** (`1ac81402`, live PM8150B Fuel Gauge Gen4, **positive `ma` = net battery DISCHARGE**) revealed real net discharge even with PC USB attached:
+> - **Screen-ON 90 Hz (post-boot active, `1075/1056/1862 MHz`)**: `soc=28% mv=3357 ma=+1162 mA` (`~3.90 W` net drain), `63.1 °C`.
+> - **Active swipe (`300/1171/1516 MHz`, GPU `587 MHz`)**: `soc=28% mv=3387 ma=+1117 mA` (`~3.78 W` net drain), `64.2 °C`.
+> - **Screen-OFF blanked standby (20 s, `300/710/844 MHz`, GPU `305 MHz`, `oob=2/0/7/6/0`, `disp_blank=1`)**: `soc=28% mv=3620 ma=+278 mA` (`~1.01 W` net drain), `48.7 °C`.
+>
+> **Why drain felt fast**: PC USB supplies only `~500 mA`, so active use (`+1.1–1.3 A` net) and even screen-off standby (`+278 mA` net, since `aosd=0` and GPU `gx_gdsc` stays powered) continuously drain the battery even while plugged in.
 
 | Tier | Duration | SoC / Batt Temp | `backboardd` / `SpringBoard` / `thermald` | CPU / GPU MHz | Key Counters |
 | --- | --- | --- | --- | --- | --- |
