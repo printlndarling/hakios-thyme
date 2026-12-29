@@ -111,6 +111,10 @@ static uint64_t epss_startup_deadline;
 static uint64_t epss_touch_boost_until;
 static bool epss_touch_boosted;
 static bool cpufreq_dvfs_active;
+static uint32_t cpu_boost;
+SYSCTL_UINT(_kern_hakios, OID_AUTO, cpu_boost,
+    CTLFLAG_RD | CTLFLAG_ANYBODY, &cpu_boost, 0,
+    "CPU touch-boost mode (0=default, 1=high 800ms, 2=max 600ms)");
 static int cpu_dvfs_switches;
 static bool ddr_voted;
 static uint32_t ddr_active_vote;
@@ -356,7 +360,8 @@ hakios_cpufreq_touch_boost(void)
 	if (!cpufreq_dvfs_active) {
 		return;
 	}
-	clock_interval_to_deadline(1500, NSEC_PER_MSEC, &deadline);
+	uint32_t hold_ms = cpu_boost >= 2 ? 600u : (cpu_boost == 1 ? 800u : 1500u);
+	clock_interval_to_deadline(hold_ms, NSEC_PER_MSEC, &deadline);
 	os_atomic_store(&epss_touch_boost_until, deadline, release);
 	if (!os_atomic_load(&epss_touch_boosted, acquire)) {
 		thread_wakeup((event_t)&epss_touch_boost_until);
@@ -434,11 +439,13 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 			const int mid_r = idle_r + (cap - idle_r) / 3;
 			int target = epss_cur_row[d];
 
-			if (max_busy[d] >= 90) {
+			if (max_busy[d] >= 90 || (cpu_boost != 0 && max_busy[d] >= 75)) {
 				quiet_ticks[d] = 0;
 				busy_ticks[d]++;
 				if (target < mid_r) {
 					target = mid_r;
+				} else if (cpu_boost != 0 && busy_ticks[d] >= 1 && target < cap) {
+					target = MIN(cap, target + 2);
 				} else if (busy_ticks[d] >= 6 && target < cap) {
 					target = MIN(cap, target + 1);
 				}
@@ -466,7 +473,9 @@ cpufreq_dvfs_thread(void *arg __unused, wait_result_t wr __unused)
 				}
 			}
 			if (touch_boost) {
-				const int boost_r = idle_r + (cap - idle_r) / 2;
+				const int boost_r = cpu_boost >= 2 ? cap :
+				    (cpu_boost == 1 ? (idle_r + ((cap - idle_r) * 3) / 4) :
+				    (idle_r + (cap - idle_r) / 2));
 				quiet_ticks[d] = 0;
 				if (target < boost_r) {
 					target = boost_r;
@@ -991,6 +1000,7 @@ hakios_cpufreq_init(void)
 		cores[domain_of(topology->cpus[i].phys_id)]++;
 	}
 	PE_parse_boot_argn("cpufreq_dvfs", &dvfs, sizeof(dvfs));
+	(void)PE_parse_boot_argn("cpu_boost", &cpu_boost, sizeof(cpu_boost));
 	if (dvfs != 0 && PE_parse_boot_argn("cpufreq_startup", &startup, sizeof(startup)) && startup != 0 && startup <= 600) {
 		uint32_t seconds = startup == 1 ? STARTUP_DURATION_S : startup;
 

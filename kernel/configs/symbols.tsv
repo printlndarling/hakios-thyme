@@ -96,6 +96,7 @@ CAM_VBLANK	arg	cam_vblank	Cameras	k	hakios.camera.c,hakios.thyme_camera.c
 CC_FADE	arg	cc_fade	User space	u	inject_sb.c	
 CDSP	arg	cdsp	Touch and buttons	k	hakios.thyme_keys.c	
 CPU0_RESET_AFTER	arg	cpu0_reset_after	Loader	l	loader.c	
+CPU_BOOST	arg	cpu_boost	Chip, thermal and PMIC	k	hakios.thyme_cpufreq.c	
 CPUFREQ_DVFS	arg	cpufreq_dvfs	Chip, thermal and PMIC	k	hakios.thyme_cpufreq.c	
 CPUFREQ_STARTUP	arg	cpufreq_startup	Chip, thermal and PMIC	k	hakios.thyme_cpufreq.c	
 CPULOAD	arg	cpuload	Chip, thermal and PMIC	k	hakios.cpufreq.c,hakios.thyme_cpufreq.c	every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture)

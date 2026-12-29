@@ -102,6 +102,7 @@ cam_vblank	k
 cc_fade	u
 cdsp	k
 cpu0_reset_after	l
+cpu_boost	k
 cpufreq	k
 cpufreq_dvfs	k
 cpufreq_startup	k
