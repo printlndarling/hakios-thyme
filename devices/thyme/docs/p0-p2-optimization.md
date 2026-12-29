@@ -150,7 +150,11 @@ kern.hakios.psci_wfi_stats: enabled=1 calls=113972 errs=0
   - During (`820`): **`pressure heavy (2)`**, **`big cores row 0 of 17 (710 MHz of 2419)`**, **`throttles=6`**, `cpu_freq_mhz: 1171 710 1190`.
   - After (`0`): stepped smoothly back up (`row 0 → row 5 [1286 MHz] → row 12 [1958 MHz]`).
   - **iOS Thermal Pressure Bridge (`f9e443de`)**: Added `/redwood/bin/thermald` (`userland/src/thermald.c`, launched from `rc.jobs.ssh`) polling `kern.hakios.thermal_pressure` (`0..4`) every 2 s and publishing `com.apple.system.thermalpressurelevel` (`0/10/20/30/40`) via `notify_set_state`/`notify_post`. Live verification: `kernel=0 darwin=0` → (`thermal_inject_dc=820`) **`kernel=2 darwin=20`** (`0.0%` daemon CPU).
-  Next step is bridging read-only `tsens` / battery thermal zones into iOS `thermalmonitord`/CLPC while keeping local safety limits authoritative and reporting uncalibrated power caps as unsupported.
+  - **Virtual HID Thermal Sensors (`thermal_hid=1`, default `0`, `4e2ca22d`)**: Exposed `"HakiOS SoC Thermal"` (`0xff00/0x0005`, `kern.hakios.thermal_hottest`) and `"HakiOS Battery Thermal"` (`0xff00/0x0005`, `kern.hakios.thermal` battery line) via virtual `IOHIDServiceClient` `copyEvent` (`type=15`) in `userland/src/inject.c`, plus `/redwood/bin/thermald --check-hid`. Live verification on `boot_b`:
+    - Idle: `hid[HakiOS Battery Thermal]=34.0C`, `hid[HakiOS SoC Thermal]=57.6C`, `kernel=0 darwin=0`.
+    - Inject `820` (`82.0 °C`): `hid[HakiOS Battery Thermal]=34.0C`, **`hid[HakiOS SoC Thermal]=82.0C`**, **`kernel=2 darwin=20`**.
+    - Reset `0`: `hid[HakiOS Battery Thermal]=34.0C`, `hid[HakiOS SoC Thermal]=59.2C` (`thermald` `0.0%` CPU).
+  Local safety limits remain authoritative and uncalibrated power caps stay reported as unsupported.
 - **P2.2 Goodix FOD / BiometricKit (iOS 16.5 Static Audit & No-SEP Boundary)**: Persistent `HKS2` keybag + RFC 3394 keychain and BFU lockscreen are operational. `goodix,fingerprint` GPIOs (`10/23/24`) are surveyed only; full 5-stage bring-up architecture and no-SEP trust boundary documented in [`goodix-fod-design.md`](goodix-fod-design.md).
 - **P2.3 Productization**:
   - Publish SHA-256 checksums alongside every release artifact.
