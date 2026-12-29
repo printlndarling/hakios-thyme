@@ -371,6 +371,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			{ ${LDID:-ldid} -Ssrc/umi_gnssd.entitlements obj/umi_gnssd 2>/dev/null || true; }
 		# WeatherDaemon's switches for the mobile user (src/weatherprefs.c)
 		$DYN -framework CoreFoundation -o obj/weatherprefs src/weatherprefs.c
+		# Thermal pressure bridge: kern.hakios.thermal_pressure -> com.apple.system.thermalpressurelevel
+		$DYN -o obj/thermald src/thermald.c
 		# fairplayd's two Mach service names, answered by a logger (src/fairplaystub.c; FAIRPLAYSTUB=1 scene)
 		if [ -n "${FAIRPLAYSTUB:-}" ]; then
 			# (the SDK has no libxpc to link: the calls resolve from the system's own at run time)
@@ -636,6 +638,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/loc_test ] && cp obj/loc_test root/bin/
 	[ -f obj/umi_gnssd ] && cp obj/umi_gnssd root/bin/
 	[ -f obj/weatherprefs ] && cp obj/weatherprefs root/bin/
+	[ -f obj/thermald ] && cp obj/thermald root/bin/
 	[ -f obj/plistcat ] && cp obj/plistcat root/bin/
 	[ -f obj/clcheck ] && cp obj/clcheck root/bin/
 	[ -f obj/reach_test ] && cp obj/reach_test root/bin/

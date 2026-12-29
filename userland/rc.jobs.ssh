@@ -7,6 +7,7 @@
 /redwood/bin/hdb_ssh &
 /var/jb/usr/bin/touch /private/var/tmp/hakios-lockdown-autopair
 /redwood/bin/lockdown-usb &
+/redwood/bin/thermald &
 /redwood/bin/rwtouch wait 25 notify com.hakios.unlock wait 2 swipe 0.5 0.985 0.5 0.3 200
 /redwood/bin/killby weatherd
 /redwood/bin/killby WeatherWidget
