@@ -46,6 +46,17 @@ extern void loader_log_putc(char c);
 #define SSPP_SRC_YSTRIDE0          0x024u
 #define SSPP_SRC_FORMAT            0x030u
 #define SSPP_SRC_UNPACK_PATTERN    0x034u
+#define APPS_SMMU_PHYS             0x15000000UL
+#define APPS_SMMU_SIZE             0x2000UL
+#define SMMU_SCR0                  0x000u
+#define SMMU_IDR0                  0x020u
+#define SMMU_SMR(n)                (0x800u + 4u * (n))
+#define SMMU_S2CR(n)               (0xc00u + 4u * (n))
+#define MDP_CTL_LAYER0             0x000u
+#define MDP_CTL_FLUSH              0x018u
+#define MDP_CTL_LAYER0_EXT         0x040u
+#define SSPP_SRC_IMG_SIZE          0x004u
+#define SSPP_SRC_OP_MODE           0x038u
 
 #define INTF_TIMING_ENGINE_EN      0x000
 #define INTF_TEAR_MDP_VSYNC_SEL    0x280
@@ -1048,16 +1059,20 @@ sysctl_display_blank(__unused struct sysctl_oid *oidp, __unused void *arg1, __un
 }
 
 static vm_offset_t mdp_base;
+static vm_offset_t dpu_smmu_base;
 
 static int
 sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
     struct sysctl_req *req)
 {
-	char buf[768];
+	char buf[1024];
 	int off;
 
 	if (mdp_base == 0) {
 		mdp_base = ml_io_map(MDP_PHYS, MDP_SIZE);
+	}
+	if (dpu_smmu_base == 0) {
+		dpu_smmu_base = ml_io_map(APPS_SMMU_PHYS, APPS_SMMU_SIZE);
 	}
 	if (mdp_base == 0) {
 		return SYSCTL_OUT(req, "unmapped", 9);
@@ -1072,7 +1087,11 @@ sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 		uint32_t act = rd(mdp_base, cb + MDP_CTL_ACTIVE_CFG);
 		if (intf_act != 0 || fetch != 0) {
 			off += snprintf(buf + off, sizeof(buf) - (size_t)off,
-			    " ctl%u(intf=%#x,fetch=%#x,top=%#x,act=%#x)", i, intf_act, fetch, top, act);
+			    " ctl%u(intf=%#x,fetch=%#x,top=%#x,act=%#x,fl=%#x,l0=%#x,l0e=%#x)",
+			    i, intf_act, fetch, top, act,
+			    rd(mdp_base, cb + MDP_CTL_FLUSH),
+			    rd(mdp_base, cb + MDP_CTL_LAYER0),
+			    rd(mdp_base, cb + MDP_CTL_LAYER0_EXT));
 		}
 	}
 	for (uint32_t i = 0; i < 4 && off > 0 && (size_t)off < sizeof(buf); i++) {
@@ -1080,10 +1099,11 @@ sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 		uint32_t addr = rd(mdp_base, vb + SSPP_SRC0_ADDR);
 		if (addr != 0) {
 			off += snprintf(buf + off, sizeof(buf) - (size_t)off,
-			    " vig%u(addr=%#x,src=%#x,out=%#x,str=%#x,fmt=%#x,unp=%#x)",
-			    i, addr, rd(mdp_base, vb + SSPP_SRC_SIZE), rd(mdp_base, vb + SSPP_OUT_SIZE),
-			    rd(mdp_base, vb + SSPP_SRC_YSTRIDE0), rd(mdp_base, vb + SSPP_SRC_FORMAT),
-			    rd(mdp_base, vb + SSPP_SRC_UNPACK_PATTERN));
+			    " vig%u(addr=%#x,src=%#x,img=%#x,out=%#x,str=%#x,fmt=%#x,unp=%#x,op=%#x)",
+			    i, addr, rd(mdp_base, vb + SSPP_SRC_SIZE), rd(mdp_base, vb + SSPP_SRC_IMG_SIZE),
+			    rd(mdp_base, vb + SSPP_OUT_SIZE), rd(mdp_base, vb + SSPP_SRC_YSTRIDE0),
+			    rd(mdp_base, vb + SSPP_SRC_FORMAT), rd(mdp_base, vb + SSPP_SRC_UNPACK_PATTERN),
+			    rd(mdp_base, vb + SSPP_SRC_OP_MODE));
 		}
 	}
 	for (uint32_t i = 0; i < 4 && off > 0 && (size_t)off < sizeof(buf); i++) {
@@ -1095,6 +1115,26 @@ sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 			    i, addr, rd(mdp_base, db + SSPP_SRC_SIZE), rd(mdp_base, db + SSPP_OUT_SIZE),
 			    rd(mdp_base, db + SSPP_SRC_YSTRIDE0), rd(mdp_base, db + SSPP_SRC_FORMAT),
 			    rd(mdp_base, db + SSPP_SRC_UNPACK_PATTERN));
+		}
+	}
+	if (dpu_smmu_base != 0 && off > 0 && (size_t)off < sizeof(buf)) {
+		uint32_t scr0 = rd(dpu_smmu_base, SMMU_SCR0);
+		uint32_t idr0 = rd(dpu_smmu_base, SMMU_IDR0);
+		uint32_t num_smr = idr0 & 0xffu;
+		if (num_smr > 128u) {
+			num_smr = 128u;
+		}
+		off += snprintf(buf + off, sizeof(buf) - (size_t)off, " smmu(scr0=%#x,n=%u", scr0, num_smr);
+		for (uint32_t n = 0; n < num_smr && off > 0 && (size_t)off < sizeof(buf); n++) {
+			uint32_t smr = rd(dpu_smmu_base, SMMU_SMR(n));
+			if ((smr & 0x80000000u) != 0 && (smr & 0x7f00u) == 0x800u) {
+				uint32_t s2cr = rd(dpu_smmu_base, SMMU_S2CR(n));
+				off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+				    " [%u]=%#x/%#x", n, smr, s2cr);
+			}
+		}
+		if (off > 0 && (size_t)off < sizeof(buf)) {
+			off += snprintf(buf + off, sizeof(buf) - (size_t)off, ")");
 		}
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
