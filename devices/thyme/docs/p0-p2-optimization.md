@@ -191,6 +191,10 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 > - **100 ms A/B ramp (`OPEN_SETTINGS_1` / `FAST_HOME_SWIPE`, `boot_b`)**:
 >   - `gpu_boost=0`: `t=100ms 305 MHz` → `t=200ms 400 MHz` → `t=300ms 441 MHz` → `t=500ms 587 MHz` (after animation ended).
 >   - `gpu_boost=1`: **`t=100ms 525 MHz`** (`OPEN_SETTINGS_1`) and **`t=100ms 587 MHz`** (`FAST_HOME_SWIPE`), cleanly returning to **`305 MHz` (`opp=1`)** at idle (`boost=1/0/10`, `slumber=1/0/2/2/0/0/0`, `errs=0`).
+>
+> **CPU Touch/Burst Boost (`cpu_boost=1|2`, default `0`)**:
+> - Raises touch-boost floor from 50% to 75% (`cpu_boost=1`, `800 ms` hold) or 100% (`cpu_boost=2`, `600 ms` hold) and escalates burst rows by `+2` at `max_busy >= 75%` instead of waiting 6 ticks (1.2 s) at `>= 90%`.
+> - Live fast-swipe check (`boot_b`): CPU jumped from `[787 1286 1516] MHz` (`cpu_boost=0`) to **`[1804 2419 2841] MHz`** (`cpu_boost=1`), eliminating mid-swipe CPU ceiling starvation (`SWIPE_RIGHT` steady `d_sel6=18..27` per 50 ms). Trade-off: post-boot burst peak reached `74.0 °C` / `3.24 V` (`+1488 mA`) at `soc=20%` — keep `cpu_boost` default `0` for thermal/battery headroom.
 
 | Tier | Duration | SoC / Batt Temp | `backboardd` / `SpringBoard` / `thermald` | CPU / GPU MHz | Key Counters |
 | --- | --- | --- | --- | --- | --- |
