@@ -1608,9 +1608,11 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 	uint64_t acf_size = 0;
 	uint32_t changes, ones, sync_changes, sync_ones;
 	bool ok = false;
+	const char *stage = "start";
 
 	lck_mtx_lock(&sound_lock);
 	if (sound_stopping()) {
+		snprintf(sound_state, sizeof(sound_state), "stopped:cancelled");
 		lck_mtx_unlock(&sound_lock);
 		thread_terminate(current_thread());
 		return;
@@ -1624,6 +1626,8 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		    "the port, a stream with a test tone, and the amplifiers"), seconds);
 	}
 	if (level >= 3 && !umi_profile) {
+		stage = "acf";
+		snprintf(sound_state, sizeof(sound_state), "stage=%s", stage);
 		acf = hakios_adsp_fw_file("aw882xx_acf.bin", &acf_size);
 		if (acf == NULL) {
 			say("sound: no /fw/aw882xx_acf.bin: put the phone's /vendor/etc/aw882xx_acf.bin into fw-audio/ and run SYSTEM=1 "
@@ -1632,6 +1636,8 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 	}
 	if (level >= 2) {
+		stage = "shared_get";
+		snprintf(sound_state, sizeof(sound_state), "stage=%s", stage);
 		lck_mtx_lock(&hakios_smmu_lock);
 		ok = shared_get(0);
 		lck_mtx_unlock(&hakios_smmu_lock);
@@ -1641,6 +1647,8 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		ok = false;
 		hakios_adsp_apr_events(events);
 	}
+	stage = "afe_on";
+	snprintf(sound_state, sizeof(sound_state), "stage=%s", stage);
 	announce(umi_profile ? "UMI MI2S2 pins: GPIO133 SCK, GPIO135 WS, GPIO137 SD1" :
 	    "the TDM pins (GPIO 97 to 100) to the interface, as Android's active state has them");
 	pins_on();
@@ -1657,6 +1665,8 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		ok = true;
 		goto out;
 	}
+	stage = "stream_on";
+	snprintf(sound_state, sizeof(sound_state), "stage=%s", stage);
 	if (sound_stopping() || !stream_on()) {
 		goto out;
 	}
@@ -1664,6 +1674,8 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		uint32_t test_seconds = seconds ? seconds : 1;
 
 		announce("UMI protected speaker test: OTP trims, board limits, firmware and a capped test tone");
+		stage = "speaker_prepare";
+		snprintf(sound_state, sizeof(sound_state), "stage=%s", stage);
 		if (!umi_speaker_prepare(sound_stopping) || sound_stopping() ||
 		    !umi_speaker_start() || !umi_speaker_volume(below, 50)) goto out;
 		if (test_channel == 3) {
@@ -1692,6 +1704,8 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 
 		announce(umi_profile ? "UMI CS35L41 protection, powered down until iOS plays" :
 		    "the amplifiers, set up from Android's Music profile, powered down until iOS plays");
+		stage = "speaker_prepare";
+		snprintf(sound_state, sizeof(sound_state), "stage=%s", stage);
 		if (umi_profile) {
 			if (!umi_speaker_prepare(sound_stopping)) goto out;
 			uint32_t requested_below;
@@ -1705,6 +1719,8 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 			acf = NULL;
 		}
 		if (sound_stopping()) goto out;
+		stage = "feeder";
+		snprintf(sound_state, sizeof(sound_state), "stage=%s", stage);
 		feeder_runs = true;
 		if (kernel_thread_start(feeder_thread, NULL, &feeder) != KERN_SUCCESS) {
 			feeder_runs = false;
@@ -1746,6 +1762,9 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 	say_when("the tone has ended");
 	space_faults();
 out:
+	if (!ok && !watcher_runs) {
+		snprintf(sound_state, sizeof(sound_state), "stopped:%s", stage);
+	}
 	if (acf != NULL) {
 		hakios_adsp_fw_free(acf, acf_size);
 	}
@@ -1763,6 +1782,7 @@ hakios_sound_dsp_up(void)
 	if (!PE_parse_boot_argn("sound", &level, sizeof(level)) || level == 0) {
 		return;
 	}
+	snprintf(sound_state, sizeof(sound_state), "dsp_up");
 	/* THYME only has Cirrus Logic CS35L41 speakers; default to the CS35L41 profile unless adsp_umi=0. */
 	uint32_t umi = 1;
 	(void)PE_parse_boot_argn("adsp_umi", &umi, sizeof(umi));

@@ -103,6 +103,33 @@ enum {
 
 static uint64_t gFBLogged[2];           /* selectors already reported */
 static uint8_t  gFBCalls[128];          /* how many calls of each selector were traced */
+static uint32_t gFBProbeSel6, gFBProbeSel73, gFBProbeSel74, gFBProbePortsMask;
+static uint32_t gFBProbeSel72[kFBNotifyTypes];
+
+SYSCTL_DECL(_kern_hakios);
+
+static int
+fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unused int arg2,
+    struct sysctl_req * req)
+{
+	char buf[384];
+	int off = snprintf(buf, sizeof(buf),
+	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sels=",
+	    gFBProbeSel6, gFBProbeSel73, gFBProbeSel74, gFBProbePortsMask,
+	    gFBProbeSel72[0], gFBProbeSel72[1], gFBProbeSel72[2], gFBProbeSel72[3],
+	    gFBProbeSel72[4], gFBProbeSel72[5], gFBProbeSel72[6], gFBProbeSel72[7]);
+	bool first = true;
+	for (unsigned i = 0; i < 128 && off > 0 && (size_t)off < sizeof(buf); i++) {
+		if (gFBCalls[i] > 0) {
+			off += snprintf(buf + off, sizeof(buf) - (size_t)off, "%s%u", first ? "" : ",", i);
+			first = false;
+		}
+	}
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, fb_probe,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    fb_probe_sysctl, "A", "read-only IOMobileFramebuffer selector 6/72/73/74 probe");
 
 /*
  * The display user space is told about. The system carries the identity of the iPhone X
@@ -2895,6 +2922,7 @@ IOMobileFramebufferUserClient::registerNotificationPort(mach_port_t port, UInt32
 	if (type >= kFBNotifyTypes) {
 		return kIOReturnBadArgument;
 	}
+	gFBProbePortsMask |= (1u << type);
 	IOLockLock(fLock);
 	old = fPorts[type];
 	fPorts[type] = port;
@@ -3058,6 +3086,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		return kIOReturnSuccess;
 
 	case kFBMethodSwapWait:                         /* a swap is on the screen as soon as it is made */
+		gFBProbeSel6++;
 		if (gTouchLat) {
 			hakios_tl("tl: w %llu %#llx %#llx at %llu\n", args->scalarInputCount > 0 ? in[0] : 0,
 			    args->scalarInputCount > 1 ? in[1] : 0, args->scalarInputCount > 2 ? in[2] : 0, micros(mach_absolute_time()));
@@ -3067,13 +3096,16 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	case kFBMethodSwapCancel:
 	case kFBMethodSwapCancelAll:
 	case kFBMethodRequestPowerChange:
+		return kIOReturnSuccess;
 	case kFBMethodChangeFrameInfo:
+		gFBProbeSel73++;
 		return kIOReturnSuccess;
 
 	case kFBMethodNotifications:                    /* in: callback (0 = off), its argument, type, 0 */
 		if (args->scalarInputCount < 3 || in[2] >= kFBNotifyTypes) {
 			return kIOReturnBadArgument;
 		}
+		gFBProbeSel72[in[2]]++;
 		IOLockLock(fLock);
 		fCallbacks[in[2]] = in[0];
 		fRefcons[in[2]] = in[1];
@@ -3085,6 +3117,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		return kIOReturnSuccess;
 
 	case kFBMethodSupportedFrameInfo:               /* in: type; out: how many, and their tags: none */
+		gFBProbeSel74++;
 		if (args->scalarOutputCount >= 1) {
 			out[0] = 0;
 			args->scalarOutputCount = 1;

@@ -21,7 +21,74 @@
 #include <sys/systm.h>
 
 extern void loader_return_sync_hfs(void);
+extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 SYSCTL_DECL(_kern_hakios);
+
+static vm_offset_t rpmh_stats_va;
+
+static int
+board_sysctl_soc_sleep(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[256];
+	if (rpmh_stats_va == 0) {
+		rpmh_stats_va = ml_io_map(0x0c3f0000UL, 0x1000);
+	}
+	if (rpmh_stats_va == 0) {
+		strlcpy(buf, "map_failed", sizeof(buf));
+		return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+	}
+	size_t off = 0;
+	bool ascii_ok = true;
+	for (unsigned i = 0; i < 2; i++) {
+		volatile uint32_t *r = (volatile uint32_t *)(rpmh_stats_va + 0x48 + i * 0x30);
+		uint32_t tag = r[0];
+		uint32_t count = r[1];
+		uint64_t acc = (uint64_t)r[6] | ((uint64_t)r[7] << 32);
+		uint32_t votes = r[8];
+		char t[5];
+		t[0] = (char)(tag & 0xff);
+		t[1] = (char)((tag >> 8) & 0xff);
+		t[2] = (char)((tag >> 16) & 0xff);
+		t[3] = (char)((tag >> 24) & 0xff);
+		t[4] = '\0';
+		if ((unsigned char)t[0] < 0x20 || (unsigned char)t[0] > 0x7e) {
+			ascii_ok = false;
+			break;
+		}
+		for (int k = 1; k < 4; k++) {
+			if (t[k] == '\0') {
+				for (int m = k + 1; m < 4; m++) {
+					if (t[m] != '\0') {
+						ascii_ok = false;
+						break;
+					}
+				}
+				break;
+			}
+			if ((unsigned char)t[k] < 0x20 || (unsigned char)t[k] > 0x7e) {
+				ascii_ok = false;
+				break;
+			}
+		}
+		if (!ascii_ok) {
+			break;
+		}
+		off += snprintf(buf + off, sizeof(buf) - off, "%s%s(c=%u,ms=%llu,v=0x%x)",
+		    i ? " " : "", t, count, (unsigned long long)(acc / 19200ULL), votes);
+	}
+	if (!ascii_ok) {
+		volatile uint32_t *h = (volatile uint32_t *)rpmh_stats_va;
+		volatile uint32_t *r = (volatile uint32_t *)(rpmh_stats_va + 0x48);
+		snprintf(buf, sizeof(buf),
+		    "raw h=[%08x,%08x,%08x,%08x] r0=[%08x,%08x,%08x,%08x]",
+		    h[0], h[1], h[2], h[3], r[0], r[1], r[2], r[3]);
+	}
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, soc_sleep,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_soc_sleep, "A", "read-only SM8250 qcom,rpmh-stats AOP sleep counters");
 
 static int
 board_sysctl_cold_reboot(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,

@@ -90,6 +90,7 @@
 #include <sys/errno.h>
 #include <sys/kauth.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -3330,6 +3331,22 @@ static bool (*const steps[STEPS])(void) = {
 
 static bool keep;                       /* the DSP and the link stay up while the system runs (adsp_keep, adsp=1) */
 static uint32_t start_delay_seconds;
+
+SYSCTL_DECL(_kern_hakios);
+
+static int
+adsp_sysctl_state(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[256];
+	snprintf(buf, sizeof(buf),
+	    "step=%u/%u dsp_started=%d audio_up=%d keep=%d last=%s",
+	    step, (unsigned)STEPS, dsp_started ? 1 : 0, audio_up ? 1 : 0, keep ? 1 : 0, last_write);
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, adsp_state,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    adsp_sysctl_state, "A", "read-only ADSP bring-up state");
 
 static void
 steps_over(uint32_t done)
