@@ -156,6 +156,7 @@ FB_INTF	arg	fb_intf	GPU and display	k	MiniIOMobileFramebuffer.cpp	the registers 
 FB_MEASURE	arg	fb_measure	GPU and display	k	MiniIOMobileFramebuffer.cpp	how often the panel is really refreshed
 FB_PRI	arg	fb_pri	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_QUEUE	arg	fb_queue	GPU and display	k	MiniIOMobileFramebuffer.cpp	
+FB_SWAPWAIT	arg	fb_swapwait	GPU and display	k	MiniIOMobileFramebuffer.cpp	make SwapWait (selector 6) wait until the swap has been presented (default 0)
 FB_TE_SYNC	arg	fb_te_sync	GPU and display	k	hakios.thyme_display.c	
 FB_THREADS	arg	fb_threads	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FBHEIGHT	arg	fbheight	GPU and display	k	MiniIOMobileFramebuffer.cpp	

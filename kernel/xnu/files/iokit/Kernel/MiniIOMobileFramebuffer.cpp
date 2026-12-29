@@ -108,16 +108,21 @@ static uint32_t gFBProbeSel72[kFBNotifyTypes];
 
 SYSCTL_DECL(_kern_hakios);
 
+/* Boot-arg fb_swapwait=1: make SwapWait (selector 6) wait until the swap has been presented (default 0). */
+static TUNABLE(uint32_t, gFBSwapWait, "fb_swapwait", 0);
+static uint32_t gFBSwapWaitWaits, gFBSwapWaitTimeouts;
+
 static int
 fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unused int arg2,
     struct sysctl_req * req)
 {
 	char buf[384];
 	int off = snprintf(buf, sizeof(buf),
-	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sels=",
+	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u sels=",
 	    gFBProbeSel6, gFBProbeSel73, gFBProbeSel74, gFBProbePortsMask,
 	    gFBProbeSel72[0], gFBProbeSel72[1], gFBProbeSel72[2], gFBProbeSel72[3],
-	    gFBProbeSel72[4], gFBProbeSel72[5], gFBProbeSel72[6], gFBProbeSel72[7]);
+	    gFBProbeSel72[4], gFBProbeSel72[5], gFBProbeSel72[6], gFBProbeSel72[7],
+	    gFBSwapWait, gFBSwapWaitWaits, gFBSwapWaitTimeouts);
 	bool first = true;
 	for (unsigned i = 0; i < 128 && off > 0 && (size_t)off < sizeof(buf); i++) {
 		if (gFBCalls[i] > 0) {
@@ -516,6 +521,7 @@ public:
 	uint32_t        fWidth, fHeight;        /* the display as user space sees it */
 	MiniIOSurface * fDefaultSurface;
 	uint32_t        fSwapID;
+	uint32_t        fPresentedSwapID;
 	uint32_t        fSwapsShown;
 	uint32_t        fLayersShown;           /* which layers the last swap had a surface in */
 	MiniIOSurface * fActiveLayer[SWAP_LAYERS]; /* retained upper layers (1..SWAP_LAYERS-1) kept across swaps */
@@ -615,6 +621,7 @@ public:
 	void publishRefresh(void);
 	MiniIOSurface * defaultSurface(void);
 	void present(const uint8_t * swap);
+	void waitSwap(uint32_t swapID);
 	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
 	void settle(const uint8_t * swap, MiniIOSurface ** surfaces);
 	bool fSettling;                 /* drawing the last frame again, filtered (fb_filter=2) */
@@ -2040,6 +2047,29 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 }
 
 void
+IOMobileFramebuffer::waitSwap(uint32_t swapID)
+{
+	if (swapID == 0) {
+		return;
+	}
+	IOLockLock(fSwapLock);
+	if ((int32_t)(swapID - fPresentedSwapID) > 0) {
+		AbsoluteTime deadline;
+		clock_interval_to_deadline(200, kMillisecondScale, &deadline);
+		gFBSwapWaitWaits++;
+		while ((int32_t)(swapID - fPresentedSwapID) > 0) {
+			if (IOLockSleepDeadline(fSwapLock, &fPresentedSwapID, deadline, THREAD_ABORTSAFE) == THREAD_TIMED_OUT) {
+				if ((int32_t)(swapID - fPresentedSwapID) > 0) {
+					gFBSwapWaitTimeouts++;
+				}
+				break;
+			}
+		}
+	}
+	IOLockUnlock(fSwapLock);
+}
+
+void
 IOMobileFramebuffer::presenterMain(void * self, wait_result_t result __unused)
 {
 	((IOMobileFramebuffer *) self)->presenter();
@@ -2130,6 +2160,13 @@ IOMobileFramebuffer::presenter(void)
 			show(swap, surfaces);
 			lastFrame = mach_absolute_time();
 		}
+		IOLockLock(fSwapLock);
+		uint32_t presentedID = swapWord(swap, SWAP_ID);
+		if ((int32_t)(presentedID - fPresentedSwapID) > 0) {
+			fPresentedSwapID = presentedID;
+		}
+		IOLockWakeup(fSwapLock, &fPresentedSwapID, false);
+		IOLockUnlock(fSwapLock);
 		unsettled = gFilter == 2 && !fFilterFrame;
 		/*
 		 * The surfaces are let go of as soon as their pixels are in the panel's memory, not when the next frame comes:
@@ -3085,8 +3122,11 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		fOwner->present((const uint8_t *) args->structureInput);
 		return kIOReturnSuccess;
 
-	case kFBMethodSwapWait:                         /* a swap is on the screen as soon as it is made */
+	case kFBMethodSwapWait:                         /* wait for swap presentation when fb_swapwait=1 */
 		gFBProbeSel6++;
+		if (gFBSwapWait != 0 && args->scalarInputCount >= 1 && in[0] != 0) {
+			fOwner->waitSwap((uint32_t)in[0]);
+		}
 		if (gTouchLat) {
 			hakios_tl("tl: w %llu %#llx %#llx at %llu\n", args->scalarInputCount > 0 ? in[0] : 0,
 			    args->scalarInputCount > 1 ? in[1] : 0, args->scalarInputCount > 2 ? in[2] : 0, micros(mach_absolute_time()));

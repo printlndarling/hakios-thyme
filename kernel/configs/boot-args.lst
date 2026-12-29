@@ -165,6 +165,7 @@ fb_intf	k
 fb_measure	k
 fb_pri	k
 fb_queue	k
+fb_swapwait	k
 fb_te_sync	k
 fb_threads	k
 fbheight	k
