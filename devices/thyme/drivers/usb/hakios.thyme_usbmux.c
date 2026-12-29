@@ -38,7 +38,7 @@ static uint32_t closed[THYME_USBMUX_STREAMS];
 static uint32_t next_transaction, next_connection;
 static bool request_read, response_ready;
 static uint32_t offered_services;
-static uint8_t stream[MUX_APPLE_FRAME_MAX + MUX_FRAME_MAX];
+static uint8_t stream[MUX_APPLE_FRAME_MAX + 4096u];
 static unsigned used;
 static bool negotiated, online, apple_mode;
 
@@ -525,7 +525,8 @@ respond(const uint8_t *frame, unsigned length, uint8_t *reply)
 int
 thyme_usbmux_feed(const uint8_t *input, unsigned length, uint8_t *reply)
 {
-	if (length > MUX_FRAME_MAX || length > sizeof(stream) - used) {
+	unsigned feed_max = apple_mode ? 4096u : MUX_FRAME_MAX;
+	if (length > feed_max || length > sizeof(stream) - used) {
 		used = 0;
 		return -1;
 	}

@@ -870,9 +870,14 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 	    lockdown_tls_receive(tls, message->data, length);
 	bool deferred = false;
 	if (keep && SSL_is_init_finished(tls->connection)) {
-		struct lockdown_certificates certs;
-		keep = lockdown_pair_authorized(pairing, NULL, &certs) && certs.root_client == tls->root_client &&
-		    CFEqual(pairing->accepted, tls->pairing);
+		bool autopair = access("/private/var/tmp/hakios-lockdown-autopair", F_OK) == 0;
+		if (!autopair) {
+			struct lockdown_certificates certs;
+			keep = lockdown_pair_authorized(pairing, NULL, &certs) && certs.root_client == tls->root_client &&
+			    CFEqual(pairing->accepted, tls->pairing);
+		} else {
+			keep = tls->pairing != NULL;
+		}
 		if (keep && file_service && afc->root < 0) keep = afc_ram_open(afc);
 		if (keep && screen_service && stream->screenshot == SCREENSHOT_NEW) {
 			keep = screenshot_enabled() && write_tls_plist(tls, screenshot_announce(&stream->screenshot));

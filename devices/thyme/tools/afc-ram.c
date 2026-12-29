@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #define AFC_FILE_LIMIT (512u * 1024u * 1024u)
+#define AFC_HFS_FILE_LIMIT (4096ULL * 1024ULL * 1024ULL)
 #define AFC_WRITE_BUDGET (768u * 1024u * 1024u)
 #define AFC_METADATA_MAX (16u * 1024u)
 #define AFC_READ_MAX (4u * 1024u * 1024u)
@@ -22,6 +23,7 @@ enum {
 	AFC_MKDIR = 9, AFC_STAT = 10, AFC_DEVICE_INFO = 11, AFC_OPEN = 13,
 	AFC_OPEN_RESULT = 14, AFC_READ = 15, AFC_WRITE = 16, AFC_SEEK = 17,
 	AFC_TELL = 18, AFC_TELL_RESULT = 19, AFC_CLOSE = 20,
+	AFC_REMOVE_CONTENTS = 34,
 };
 
 enum {
@@ -56,6 +58,13 @@ afc_request_size(const uint8_t *header)
 		return 0;
 	}
 	return (size_t)entire;
+}
+
+static bool
+is_hfs(int fd)
+{
+	struct statfs fs;
+	return fstatfs(fd, &fs) == 0 && strcmp(fs.f_fstypename, "hfs") == 0;
 }
 
 static bool
@@ -133,7 +142,10 @@ open_parent(int root, const uint8_t *payload, size_t length, char *name, bool al
 		return -1;
 	}
 	memcpy(name, payload, length);
-	char *component = name + (name[0] == '/');
+	char *component = name;
+	while (*component == '/') component++;
+	size_t clen = strlen(component);
+	while (clen > 0 && component[clen - 1] == '/') component[--clen] = '\0';
 	int current = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (current < 0) return -1;
 	if (!*component && allow_root) {
@@ -142,7 +154,10 @@ open_parent(int root, const uint8_t *payload, size_t length, char *name, bool al
 	}
 	for (;;) {
 		char *separator = strchr(component, '/');
-		if (separator) *separator = '\0';
+		if (separator) {
+			*separator = '\0';
+			while (separator[1] == '/') separator++;
+		}
 		if (!valid_component(component)) {
 			close(current);
 			errno = EINVAL;
@@ -224,6 +239,46 @@ open_file(struct afc_ram *afc, const uint8_t *data, size_t length, uint64_t *res
 }
 
 static int
+remove_tree_at(int parent, const char *name)
+{
+	struct stat st;
+	if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+		return afc_error(errno);
+	}
+	if (!S_ISDIR(st.st_mode)) {
+		if (!S_ISREG(st.st_mode)) return AFC_PERMISSION;
+		return unlinkat(parent, name, 0) == 0 ? AFC_OK : afc_error(errno);
+	}
+	int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) return afc_error(errno);
+	if (!on_ramfs(fd)) {
+		close(fd);
+		return AFC_PERMISSION;
+	}
+	DIR *dir = fdopendir(fd);
+	if (!dir) {
+		int err = errno;
+		close(fd);
+		return afc_error(err);
+	}
+	int status = AFC_OK;
+	for (;;) {
+		errno = 0;
+		struct dirent *ent = readdir(dir);
+		if (!ent) {
+			if (errno) status = afc_error(errno);
+			break;
+		}
+		if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+		status = remove_tree_at(dirfd(dir), ent->d_name);
+		if (status != AFC_OK) break;
+	}
+	closedir(dir);
+	if (status != AFC_OK) return status;
+	return unlinkat(parent, name, AT_REMOVEDIR) == 0 ? AFC_OK : afc_error(errno);
+}
+
+static int
 path_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_t length,
     uint8_t *output, size_t capacity, size_t *written)
 {
@@ -233,7 +288,16 @@ path_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_
 	if (parent < 0) return afc_error(errno);
 	int status = AFC_OK;
 	if (operation == AFC_MKDIR) {
-		if (mkdirat(parent, name, 0700) != 0) status = afc_error(errno);
+		if (mkdirat(parent, name, 0700) != 0) {
+			struct stat st;
+			if (errno == EEXIST && fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode)) {
+				status = AFC_OK;
+			} else {
+				status = afc_error(errno);
+			}
+		}
+	} else if (operation == AFC_REMOVE_CONTENTS) {
+		status = remove_tree_at(parent, name);
 	} else if (operation == AFC_READ_DIR) {
 		int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 		if (fd < 0) {
@@ -317,8 +381,10 @@ file_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_
 		/* Check both the cursor and EOF, including descriptors opened for append. */
 		uint64_t end = (uint64_t)(offset > st.st_size ? offset : st.st_size);
 		size_t bytes = length - 8;
-		if (end > AFC_FILE_LIMIT || bytes > AFC_FILE_LIMIT - end ||
-		    bytes > AFC_WRITE_BUDGET - afc->volume->bytes_written) return AFC_NO_SPACE;
+		bool persistent = is_hfs(fd);
+		uint64_t file_limit = persistent ? AFC_HFS_FILE_LIMIT : AFC_FILE_LIMIT;
+		if (end > file_limit || bytes > file_limit - end ||
+		    (!persistent && bytes > AFC_WRITE_BUDGET - afc->volume->bytes_written)) return AFC_NO_SPACE;
 		const uint8_t *start = data + 8;
 		while (bytes) {
 			ssize_t n = write(fd, start, bytes);
@@ -326,7 +392,7 @@ file_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_
 			if (n <= 0) return n < 0 ? afc_error(errno) : AFC_IO;
 			bytes -= (size_t)n;
 			start += n;
-			afc->volume->bytes_written += (size_t)n;
+			if (!persistent) afc->volume->bytes_written += (size_t)n;
 		}
 		return AFC_OK;
 	}
@@ -334,13 +400,14 @@ file_command(struct afc_ram *afc, uint64_t operation, const uint8_t *data, size_
 		if (length != 24) return AFC_INVALID;
 		uint64_t origin = read64(data + 8);
 		int64_t offset = (int64_t)read64(data + 16);
-		if (origin > 2 || offset > AFC_FILE_LIMIT || offset < -(int64_t)AFC_FILE_LIMIT) return AFC_INVALID;
+		uint64_t file_limit = is_hfs(fd) ? AFC_HFS_FILE_LIMIT : AFC_FILE_LIMIT;
+		if (origin > 2 || offset > (int64_t)file_limit || offset < -(int64_t)file_limit) return AFC_INVALID;
 		const int whence[] = {SEEK_SET, SEEK_CUR, SEEK_END};
 		off_t before = lseek(fd, 0, SEEK_CUR);
 		if (before < 0) return afc_error(errno);
 		off_t after = lseek(fd, offset, whence[origin]);
 		if (after < 0) return afc_error(errno);
-		if (after > AFC_FILE_LIMIT) {
+		if ((uint64_t)after > file_limit) {
 			lseek(fd, before, SEEK_SET);
 			return AFC_LIMIT;
 		}
@@ -395,19 +462,21 @@ afc_ram_reply(struct afc_ram *afc, const uint8_t *request, size_t length, uint8_
 				status = afc_error(errno);
 				break;
 			}
+			bool persistent = strcmp(fs.f_fstypename, "hfs") == 0;
+			uint64_t fs_total = persistent ? (uint64_t)fs.f_blocks * (uint64_t)fs.f_bsize : (uint64_t)AFC_WRITE_BUDGET;
+			uint64_t fs_free = (uint64_t)fs.f_bavail * (uint64_t)fs.f_bsize;
 			uint64_t budget_left = AFC_WRITE_BUDGET > afc->volume->bytes_written ?
 			    AFC_WRITE_BUDGET - afc->volume->bytes_written : 0;
-			uint64_t fs_free = (uint64_t)fs.f_bavail * (uint64_t)fs.f_bsize;
-			uint64_t free_bytes = fs_free < budget_left ? fs_free : budget_left;
+			uint64_t free_bytes = persistent || fs_free < budget_left ? fs_free : budget_left;
 			int n = snprintf((char *)body, available, "Model%cXiaomi Mi 10S%cFSBlockSize%c%u%c"
 			    "FSTotalBytes%c%" PRIu64 "%cFSFreeBytes%c%" PRIu64, 0, 0, 0, fs.f_bsize, 0, 0,
-			    (uint64_t)AFC_WRITE_BUDGET, 0, 0, free_bytes);
+			    fs_total, 0, 0, free_bytes);
 			status = n >= 0 && (size_t)n < available ? AFC_OK : AFC_LIMIT;
 			if (status == AFC_OK) written = (size_t)n + 1;
 			reply = AFC_DATA;
 			break;
 		}
-		case AFC_READ_DIR: case AFC_STAT: case AFC_MKDIR: case AFC_REMOVE:
+		case AFC_READ_DIR: case AFC_STAT: case AFC_MKDIR: case AFC_REMOVE: case AFC_REMOVE_CONTENTS:
 			status = path_command(afc, operation, data, size, body, available, &written);
 			if (operation == AFC_READ_DIR || operation == AFC_STAT) reply = AFC_DATA;
 			break;

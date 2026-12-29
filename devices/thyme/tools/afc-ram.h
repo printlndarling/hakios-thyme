@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define AFC_HEADER_SIZE 40u
-#define AFC_REQUEST_MAX (1024u * 1024u + AFC_HEADER_SIZE + 8u)
+#define AFC_REQUEST_MAX (16u * 1024u * 1024u + AFC_HEADER_SIZE + 8u)
 
 struct afc_handle {
 	int fd;

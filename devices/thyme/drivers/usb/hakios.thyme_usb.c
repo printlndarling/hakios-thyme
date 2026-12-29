@@ -62,6 +62,7 @@ void hakios_thyme_usb_quiesce(void);
 #define TRB_RESIDUAL            0x00ffffffu
 #define FULL_SPEED_PACKET       64u
 #define HIGH_SPEED_PACKET       512u
+#define BULK_OUT_BUFFER_SIZE    4096u
 #define BULK_OUT                2u
 #define BULK_IN                 3u
 #define BULK_ENDPOINTS          ((1u << BULK_OUT) | (1u << BULK_IN))
@@ -106,6 +107,9 @@ static uint32_t old_session;
 static bool session_owned;
 static int vbus_override;
 static uint64_t dma_pa;
+static uint8_t bulk_out_buf[BULK_OUT_BUFFER_SIZE] __attribute__((aligned(4096)));
+static uint64_t bulk_out_pa;
+static unsigned bulk_queued_length, active_polls;
 static thread_call_t event_call;
 static unsigned event_slot, configuration, active_ep, resource;
 static enum usb_phase phase;
@@ -221,6 +225,9 @@ lockdown_dev_write(__unused dev_t dev, struct uio *uio, __unused int flags)
 		bool accepted = lockdown_open &&
 		    thyme_usbmux_submit(message, (unsigned)size - THYME_LOCKDOWN_HEADER_SIZE);
 		lck_mtx_unlock(&mux_lock);
+		if (accepted && event_call != NULL) {
+			thread_call_enter(event_call);
+		}
 		error = accepted ? 0 : ESTALE;
 	}
 	kfree_data(message, sizeof(*message));
@@ -328,7 +335,12 @@ update_vbus(void)
 static uint64_t
 usb_pa(const void *ptr)
 {
-	return dma_pa + ((uintptr_t)ptr - (uintptr_t)&dma);
+	uintptr_t addr = (uintptr_t)ptr;
+	uintptr_t out_base = (uintptr_t)bulk_out_buf;
+	if (addr >= out_base && addr < out_base + sizeof(bulk_out_buf)) {
+		return bulk_out_pa + (addr - out_base);
+	}
+	return dma_pa + (addr - (uintptr_t)&dma);
 }
 
 static bool
@@ -390,14 +402,29 @@ queue_control(unsigned ep, unsigned type, const void *buffer, unsigned length)
 	return true;
 }
 
+static inline bool
+use_large_bulk_out(void)
+{
+	return profile == 3 && bulk_packet == HIGH_SPEED_PACKET;
+}
+
+static inline unsigned
+bulk_out_length(void)
+{
+	return use_large_bulk_out() ? BULK_OUT_BUFFER_SIZE : bulk_packet;
+}
+
 static bool
 queue_bulk(unsigned ep, unsigned length)
 {
-	flush_dcache64((uintptr_t)dma.echo, sizeof(dma.echo), 0);
-	if (!start_transfer(ep, TRB_NORMAL, dma.echo, length, &bulk_resource)) {
+	void *buf = (ep == BULK_OUT && use_large_bulk_out()) ? (void *)bulk_out_buf : (void *)dma.echo;
+	size_t flush_len = (buf == (void *)bulk_out_buf) ? sizeof(bulk_out_buf) : sizeof(dma.echo);
+	flush_dcache64((uintptr_t)buf, flush_len, 0);
+	if (!start_transfer(ep, TRB_NORMAL, buf, length, &bulk_resource)) {
 		return false;
 	}
 	bulk_ep = ep;
+	bulk_queued_length = length;
 	return true;
 }
 
@@ -434,7 +461,7 @@ configure_bulk(unsigned config)
 		}
 	}
 	wr(DALEPENA, rd(DALEPENA) | BULK_ENDPOINTS);
-	return queue_bulk(BULK_OUT, bulk_packet);
+	return queue_bulk(BULK_OUT, is_usbmux_profile() ? bulk_out_length() : bulk_packet);
 }
 
 static bool
@@ -457,10 +484,10 @@ send_mux(unsigned response)
 }
 
 static bool
-pump_usbmux(unsigned received)
+pump_usbmux(const uint8_t *in, unsigned received)
 {
 	lck_mtx_lock(&mux_lock);
-	int response = thyme_usbmux_feed(dma.echo, received, dma.echo);
+	int response = thyme_usbmux_feed(in, received, dma.echo);
 	/* If an unsupported complete frame was consumed, check for another in the same transfer. */
 	while (response < 0) {
 		mux_invalid++;
@@ -474,7 +501,7 @@ pump_usbmux(unsigned received)
 		return send_mux((unsigned)response);
 	}
 	/* Keep the OUT pipe idle until this request is answered. */
-	return pending || queue_bulk(BULK_OUT, bulk_packet);
+	return pending || queue_bulk(BULK_OUT, bulk_out_length());
 }
 
 static bool
@@ -504,22 +531,25 @@ complete_bulk(unsigned ep)
 	unsigned residual = trb->count & TRB_RESIDUAL;
 	bulk_ep = 0;
 	if (ep == BULK_OUT) {
-		if (residual > bulk_packet) {
+		if (residual > bulk_queued_length) {
 			return false;
 		}
+		bool large = use_large_bulk_out();
+		uint8_t *buf = large ? bulk_out_buf : dma.echo;
+		size_t flush_len = large ? sizeof(bulk_out_buf) : sizeof(dma.echo);
 		/* Discard cache lines fetched while the controller owned the OUT buffer. */
-		flush_dcache64((uintptr_t)dma.echo, sizeof(dma.echo), 0);
-		echo_length = bulk_packet - residual;
+		flush_dcache64((uintptr_t)buf, flush_len, 0);
+		echo_length = bulk_queued_length - residual;
 		bulk_out_packets++;
 		bulk_out_bytes += (int)echo_length;
-		return is_usbmux_profile() ? pump_usbmux(echo_length) : queue_bulk(BULK_IN, echo_length);
+		return is_usbmux_profile() ? pump_usbmux(buf, echo_length) : queue_bulk(BULK_IN, echo_length);
 	}
 	if (residual != 0) {
 		return false;
 	}
 	bulk_in_packets++;
 	bulk_in_bytes += (int)echo_length;
-	return is_usbmux_profile() ? pump_usbmux(0) : queue_bulk(BULK_OUT, bulk_packet);
+	return is_usbmux_profile() ? pump_usbmux(dma.echo, 0) : queue_bulk(BULK_OUT, bulk_packet);
 }
 
 static bool
@@ -878,6 +908,14 @@ hakios_thyme_usb_quiesce(void)
 }
 
 static void
+schedule_events_us(unsigned delay_us)
+{
+	uint64_t deadline;
+	clock_interval_to_deadline(delay_us, NSEC_PER_USEC, &deadline);
+	thread_call_enter_delayed(event_call, deadline);
+}
+
+static void
 schedule_events(unsigned delay_ms)
 {
 	uint64_t deadline;
@@ -930,31 +968,46 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 	update_vbus();
 	hw_control = (int)rd(DCTL);
 	hw_status = (int)rd(DSTS);
-	unsigned bytes = rd(GEVNTCOUNT) & GEVNT_COUNT_MASK;
-	if (bytes > sizeof(dma.events)) {
-		hakios_thyme_usb_quiesce();
-		os_atomic_store(&stage, USB_FAILED, relaxed);
-		return;
-	}
-	for (unsigned i = 0; i < bytes / 4; i++) {
-		uint32_t *slot = &dma.events[event_slot];
-		flush_dcache64((uintptr_t)slot, sizeof(*slot), 0);
-		uint32_t event = *slot;
-		event_slot = (event_slot + 1) % (sizeof(dma.events) / sizeof(*slot));
-		wr(GEVNTCOUNT, 4);
-		event_count++;
-		if (!process_event(event)) {
+	bool activity = false;
+	for (unsigned pass = 0; pass < 32; pass++) {
+		unsigned bytes = rd(GEVNTCOUNT) & GEVNT_COUNT_MASK;
+		if (bytes > sizeof(dma.events)) {
 			hakios_thyme_usb_quiesce();
 			os_atomic_store(&stage, USB_FAILED, relaxed);
 			return;
 		}
+		for (unsigned i = 0; i < bytes / 4; i++) {
+			activity = true;
+			uint32_t *slot = &dma.events[event_slot];
+			flush_dcache64((uintptr_t)slot, sizeof(*slot), 0);
+			uint32_t event = *slot;
+			event_slot = (event_slot + 1) % (sizeof(dma.events) / sizeof(*slot));
+			wr(GEVNTCOUNT, 4);
+			event_count++;
+			if (!process_event(event)) {
+				hakios_thyme_usb_quiesce();
+				os_atomic_store(&stage, USB_FAILED, relaxed);
+				return;
+			}
+		}
+		if (is_usbmux_profile() && !poll_mux_reply()) {
+			hakios_thyme_usb_quiesce();
+			os_atomic_store(&stage, USB_FAILED, relaxed);
+			return;
+		}
+		if ((rd(GEVNTCOUNT) & GEVNT_COUNT_MASK) == 0) {
+			break;
+		}
 	}
-	if (is_usbmux_profile() && !poll_mux_reply()) {
-		hakios_thyme_usb_quiesce();
-		os_atomic_store(&stage, USB_FAILED, relaxed);
-		return;
+	if (activity) {
+		active_polls = 20;
+		schedule_events_us(50);
+	} else if (active_polls > 0) {
+		active_polls--;
+		schedule_events_us(50);
+	} else {
+		schedule_events(1);
 	}
-	schedule_events(1);
 }
 
 static bool
@@ -1037,8 +1090,9 @@ thyme_usb_start(void)
 	hs_phy = (volatile uint32_t *)(scratch + QSCRATCH_HS_PHY_CTRL);
 	base = ml_io_map(DWC3_PA, 0x1000);
 	dma_pa = kvtophys((vm_offset_t)&dma);
+	bulk_out_pa = kvtophys((vm_offset_t)bulk_out_buf);
 	event_call = thread_call_allocate_with_options(poll_events, NULL, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
-	if (base == 0 || dma_pa == 0 || event_call == NULL || !take_controller()) {
+	if (base == 0 || dma_pa == 0 || bulk_out_pa == 0 || event_call == NULL || !take_controller()) {
 		hakios_thyme_usb_quiesce();
 		os_atomic_store(&stage, USB_FAILED, relaxed);
 		printf("thyme USB: start failed, DSTS=%#x command=%#x\n", hw_status, last_command);
