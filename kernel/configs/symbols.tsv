@@ -153,6 +153,7 @@ FB_DUMP	arg	fb_dump	GPU and display	k	MiniIOMobileFramebuffer.cpp	the pixels of 
 FB_DUMP_EVERY	arg	fb_dump_every	GPU and display	k	MiniIOMobileFramebuffer.cpp	after the first, another sample every E seconds -- a band that comes and goes is followed frame after frame
 FB_DUMP_TIMES	arg	fb_dump_times	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_FILTER	arg	fb_filter	GPU and display	k	MiniIOMobileFramebuffer.cpp	the picture is scaled to the panel nearest neighbour, as it once was
+FB_FRAMEINFO	arg	fb_frameinfo	GPU and display	k	MiniIOMobileFramebuffer.cpp	advertise Presentation_time via selector 74 and emit TE-aligned Type 3 FrameInfo (default 0)
 FB_HZ	arg	fb_hz	GPU and display	k	MiniIOMobileFramebuffer.cpp,hakios.thyme_display.c	
 FB_INTF	arg	fb_intf	GPU and display	k	MiniIOMobileFramebuffer.cpp	the registers of the display interface the panel is on, for a port
 FB_MEASURE	arg	fb_measure	GPU and display	k	MiniIOMobileFramebuffer.cpp	how often the panel is really refreshed

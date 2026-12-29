@@ -111,18 +111,24 @@ SYSCTL_DECL(_kern_hakios);
 /* Boot-arg fb_swapwait=1: make SwapWait (selector 6) wait until the swap has been presented (default 0). */
 static TUNABLE(uint32_t, gFBSwapWait, "fb_swapwait", 0);
 static uint32_t gFBSwapWaitWaits, gFBSwapWaitTimeouts;
+/* Boot-arg fb_frameinfo=1: advertise Presentation_time via selector 74 and emit TE-aligned Type 3 FrameInfo (default 0). */
+static TUNABLE(uint32_t, gFBFrameInfo, "fb_frameinfo", 0);
+static uint32_t gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut;
+static uint32_t gFBProbeSel73Mask, gFBProbeFISent, gFBProbeFIErrs;
 
 static int
 fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unused int arg2,
     struct sysctl_req * req)
 {
-	char buf[384];
+	char buf[512];
 	int off = snprintf(buf, sizeof(buf),
-	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u sels=",
+	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u fi=%u/%u/%u/0x%x/%u:%u:%u sels=",
 	    gFBProbeSel6, gFBProbeSel73, gFBProbeSel74, gFBProbePortsMask,
 	    gFBProbeSel72[0], gFBProbeSel72[1], gFBProbeSel72[2], gFBProbeSel72[3],
 	    gFBProbeSel72[4], gFBProbeSel72[5], gFBProbeSel72[6], gFBProbeSel72[7],
-	    gFBSwapWait, gFBSwapWaitWaits, gFBSwapWaitTimeouts);
+	    gFBSwapWait, gFBSwapWaitWaits, gFBSwapWaitTimeouts,
+	    gFBFrameInfo, gFBProbeFISent, gFBProbeFIErrs, gFBProbeSel73Mask,
+	    gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut);
 	bool first = true;
 	for (unsigned i = 0; i < 128 && off > 0 && (size_t)off < sizeof(buf); i++) {
 		if (gFBCalls[i] > 0) {
@@ -508,6 +514,8 @@ swapWord(const uint8_t * swap, unsigned offset)
 
 struct RowJob;
 
+class IOMobileFramebufferUserClient;
+
 class IOMobileFramebuffer : public IOService
 {
 	OSDeclareDefaultStructors(IOMobileFramebuffer);
@@ -622,6 +630,11 @@ public:
 	MiniIOSurface * defaultSurface(void);
 	void present(const uint8_t * swap);
 	void waitSwap(uint32_t swapID);
+	IOLock *        fFIClientLock;
+	IOMobileFramebufferUserClient * fFIClient;
+	void setFrameInfoClient(IOMobileFramebufferUserClient * client);
+	void clearFrameInfoClient(IOMobileFramebufferUserClient * client);
+	void notifyFrameInfo(uint32_t swapID, uint64_t presentTime);
 	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
 	void settle(const uint8_t * swap, MiniIOSurface ** surfaces);
 	bool fSettling;                 /* drawing the last frame again, filtered (fb_filter=2) */
@@ -855,6 +868,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	}
 	fLock = IOLockAlloc();
 	fSwapLock = IOLockAlloc();
+	fFIClientLock = IOLockAlloc();
 	if (panel_thread_start(&IOMobileFramebuffer::presenterMain, this, &thread) != KERN_SUCCESS) {
 		IOLog("MiniIOMobileFramebuffer: no thread to put frames on the panel with\n");
 		return false;
@@ -2026,7 +2040,11 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 		if (IOLockSleepDeadline(fSwapLock, &fSwapsWaiting, deadline, THREAD_UNINT) == THREAD_TIMED_OUT &&
 		    fSwapsWaiting >= swapQueue()) {
 			fStatLost++;                    /* (the GPU has stopped answering: the frame before is waiting for it) */
+			uint32_t droppedID = swapWord(swap, SWAP_ID);
 			IOLockUnlock(fSwapLock);
+			if (gFBFrameInfo != 0) {
+				notifyFrameInfo(droppedID, mach_absolute_time());
+			}
 			return;
 		}
 	}
@@ -2167,6 +2185,25 @@ IOMobileFramebuffer::presenter(void)
 		}
 		IOLockWakeup(fSwapLock, &fPresentedSwapID, false);
 		IOLockUnlock(fSwapLock);
+		if (gFBFrameInfo != 0) {
+			uint64_t fiNow = mach_absolute_time();
+			uint64_t fiTime = fiNow;
+			if (&hakios_display_scan != NULL && &hakios_display_next_frame_ns != NULL) {
+				const struct hakios_display_scan * scan = hakios_display_scan();
+				if (scan != NULL && scan->frame_ns > 0) {
+					uint64_t ahead_ns = hakios_display_next_frame_ns();
+					if (ahead_ns > 0 && ahead_ns <= scan->frame_ns) {
+						uint64_t since_te_ns = scan->frame_ns - ahead_ns;
+						uint64_t since_te;
+						nanoseconds_to_absolutetime(since_te_ns, &since_te);
+						if (fiNow >= since_te) {
+							fiTime = fiNow - since_te;
+						}
+					}
+				}
+			}
+			notifyFrameInfo(presentedID, fiTime);
+		}
 		unsettled = gFilter == 2 && !fFilterFrame;
 		/*
 		 * The surfaces are let go of as soon as their pixels are in the panel's memory, not when the next frame comes:
@@ -2871,6 +2908,7 @@ class IOMobileFramebufferUserClient : public IOUserClient
 	thread_call_t           fVSyncCall;
 	uint64_t                fVSyncCount;
 	uint64_t                fVSyncTime;             /* when the refresh being waited for is due */
+	uint32_t                fFrameInfoMask;
 	bool                    fVSyncRunning;
 	bool                    fClosed;
 
@@ -2879,6 +2917,7 @@ class IOMobileFramebufferUserClient : public IOUserClient
 	void armVSync(void);
 
 public:
+	void sendFrameInfo(uint32_t swapID, uint64_t presentTime);
 	virtual bool initWithTask(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties) APPLE_KEXT_OVERRIDE;
 	virtual bool start(IOService * provider) APPLE_KEXT_OVERRIDE;
 	virtual IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
@@ -2920,6 +2959,9 @@ IOMobileFramebufferUserClient::clientClose(void)
 		fClosed = true;
 		IOLockUnlock(fLock);
 	}
+	if (fOwner != NULL) {
+		fOwner->clearFrameInfoClient(this);
+	}
 	if (fVSyncCall != NULL) {
 		thread_call_cancel_wait(fVSyncCall);
 	}
@@ -2932,6 +2974,9 @@ IOMobileFramebufferUserClient::clientClose(void)
 void
 IOMobileFramebufferUserClient::free(void)
 {
+	if (fOwner != NULL) {
+		fOwner->clearFrameInfoClient(this);
+	}
 	if (fVSyncCall != NULL) {
 		thread_call_cancel_wait(fVSyncCall);
 		thread_call_free(fVSyncCall);
@@ -3134,11 +3179,26 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		return kIOReturnSuccess;
 	case kFBMethodSwapSignal:
 	case kFBMethodSwapCancel:
+		if (gFBFrameInfo != 0 && args->scalarInputCount >= 1 && in[0] != 0) {
+			fOwner->notifyFrameInfo((uint32_t)in[0], mach_absolute_time());
+		}
+		return kIOReturnSuccess;
 	case kFBMethodSwapCancelAll:
 	case kFBMethodRequestPowerChange:
 		return kIOReturnSuccess;
 	case kFBMethodChangeFrameInfo:
 		gFBProbeSel73++;
+		if (gFBFrameInfo != 0) {
+			uint32_t mask = (args->scalarInputCount >= 2 && in[0] == 3) ? (uint32_t)in[1] :
+			    (args->scalarInputCount >= 1 ? (uint32_t)in[0] : 0);
+			gFBProbeSel73Mask = mask;
+			IOLockLock(fLock);
+			fFrameInfoMask = mask;
+			IOLockUnlock(fLock);
+			if (mask != 0) {
+				fOwner->setFrameInfoClient(this);
+			}
+		}
 		return kIOReturnSuccess;
 
 	case kFBMethodNotifications:                    /* in: callback (0 = off), its argument, type, 0 */
@@ -3154,10 +3214,46 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			armVSync();
 		}
 		IOLockUnlock(fLock);
+		if (gFBFrameInfo != 0 && in[2] == 3 && in[0] != 0) {
+			fOwner->setFrameInfoClient(this);
+		}
 		return kIOReturnSuccess;
 
-	case kFBMethodSupportedFrameInfo:               /* in: type; out: how many, and their tags: none */
+	case kFBMethodSupportedFrameInfo:               /* in: type; out: how many, and their tags */
 		gFBProbeSel74++;
+		gFBProbeSel74ScIn = args->scalarInputCount;
+		gFBProbeSel74ScOut = args->scalarOutputCount;
+		gFBProbeSel74StOut = args->structureOutputSize;
+		if (gFBFrameInfo != 0) {
+			uint64_t idx = args->scalarInputCount >= 1 ? in[0] : 0;
+			if (idx == 0) {
+				if (args->scalarOutputCount >= 2) {
+					out[0] = 1;
+					out[1] = 0;
+					args->scalarOutputCount = 2;
+				} else if (args->scalarOutputCount >= 1) {
+					out[0] = 1;
+					args->scalarOutputCount = 1;
+				}
+				if (args->structureOutput != NULL && args->structureOutputSize > 0) {
+					bzero(args->structureOutput, args->structureOutputSize);
+					strlcpy((char *)args->structureOutput, "Presentation_time", args->structureOutputSize);
+				}
+				return kIOReturnSuccess;
+			}
+			if (args->scalarOutputCount >= 2) {
+				out[0] = 1;
+				out[1] = idx;
+				args->scalarOutputCount = 2;
+			} else if (args->scalarOutputCount >= 1) {
+				out[0] = 1;
+				args->scalarOutputCount = 1;
+			}
+			if (args->structureOutput != NULL && args->structureOutputSize > 0) {
+				bzero(args->structureOutput, args->structureOutputSize);
+			}
+			return kIOReturnBadArgument;
+		}
 		if (args->scalarOutputCount >= 1) {
 			out[0] = 0;
 			args->scalarOutputCount = 1;
@@ -3210,6 +3306,69 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 }
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+void
+IOMobileFramebuffer::setFrameInfoClient(IOMobileFramebufferUserClient * client)
+{
+	if (fFIClientLock == NULL) {
+		return;
+	}
+	IOLockLock(fFIClientLock);
+	fFIClient = client;
+	IOLockUnlock(fFIClientLock);
+}
+
+void
+IOMobileFramebuffer::clearFrameInfoClient(IOMobileFramebufferUserClient * client)
+{
+	if (fFIClientLock == NULL) {
+		return;
+	}
+	IOLockLock(fFIClientLock);
+	if (fFIClient == client) {
+		fFIClient = NULL;
+	}
+	IOLockUnlock(fFIClientLock);
+}
+
+void
+IOMobileFramebuffer::notifyFrameInfo(uint32_t swapID, uint64_t presentTime)
+{
+	if (gFBFrameInfo == 0 || swapID == 0 || fFIClientLock == NULL) {
+		return;
+	}
+	IOLockLock(fFIClientLock);
+	if (fFIClient != NULL) {
+		fFIClient->sendFrameInfo(swapID, presentTime);
+	}
+	IOLockUnlock(fFIClientLock);
+}
+
+void
+IOMobileFramebufferUserClient::sendFrameInfo(uint32_t swapID, uint64_t presentTime)
+{
+	OSAsyncReference64 ref;
+	io_user_reference_t args[4];
+
+	if (fLock == NULL) {
+		return;
+	}
+	IOLockLock(fLock);
+	if (!fClosed && fCallbacks[3] != 0 && fPorts[3] != NULL && (fFrameInfoMask & 1u) != 0) {
+		setAsyncReference64(ref, fPorts[3], fCallbacks[3], fRefcons[3], fTask);
+		args[0] = (1u << 31) | 0x1u;
+		args[1] = swapID;
+		args[2] = (uint32_t)presentTime;
+		args[3] = (uint32_t)(presentTime >> 32);
+		IOReturn r = sendAsyncResult64WithOptions(ref, kIOReturnSuccess, args, 4, kIOUserNotifyOptionCanDrop);
+		if (r == kIOReturnSuccess) {
+			gFBProbeFISent++;
+		} else {
+			gFBProbeFIErrs++;
+		}
+	}
+	IOLockUnlock(fLock);
+}
 
 /*
  * IOMobileFramebuffer.framework counts the displays it should wait for by looking for

@@ -162,6 +162,7 @@ fb_dump	k
 fb_dump_every	k
 fb_dump_times	k
 fb_filter	k
+fb_frameinfo	k
 fb_hz	k
 fb_intf	k
 fb_measure	k
