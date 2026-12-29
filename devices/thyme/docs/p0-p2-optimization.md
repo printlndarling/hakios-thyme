@@ -7,6 +7,8 @@ All code changes were isolated on separate branches, measured independently, and
 - Read-only probes: `df01d43d` (`kern.hakios.fb_probe`, `kern.hakios.soc_sleep`, `kern.hakios.adsp_state`, `sound_state` stage milestones)
 - Intermittent no-sound fix: `43e6a2bc` (`hakios_scm_lock` + `EBUSY (-12)` retry across ADSP / SLPI / Adreno)
 - Display `SwapWait` sync (default off): `e3a9e434` (`fb_swapwait=1`)
+- Dynamic SLPI HID throttling (default off): `2a556586` (`sensor_dyn=1`)
+- Thermal injection test hook: `9c1a927a` (`kern.hakios.thermal_inject_dc`)
 
 ---
 
@@ -122,9 +124,23 @@ raw h=[000f0040,000f0048,000f00a8,80860000] r0=[64736f61,00000000,00000000,00000
 
 ---
 
+## P0.3 Idle CPU Root Cause & Dynamic SLPI HID Throttling (`sensor_dyn=1`, default `0`, `2a556586`)
+
+- **Root cause**: Per-thread profiling of `backboardd` at 0 fps desktop idle showed `PRI 63R` / `PRI 31T` threads burning `21.4–21.7%` CPU continuously. `userland/src/inject.c` `sensor_thread()` already tracked `ReportInterval` in `sensor_meta[0..2]->report_interval_us` but ignored it, unconditionally polling `kern.hakios.sensor_state` every `4 ms` and dispatching `450` HID Mach IPC events/s (`200 Hz` accel + `200 Hz` gyro + `50 Hz` mag).
+- **Fix**: Added default-off `sensor_dyn=1` throttling polling and HID dispatch to each sensor's active `ReportInterval` (5 Hz accel fallback when screen on, suspended when screen off; `poll_us` clamped to `4–100 ms`).
+- **A/B Results (`fb_hz=60`, UFS `boot_b`, 15 s settled desktop idle)**:
+  - **`sensor_dyn=0`**: `backboardd` **`21.7%`** (`+3.26 s` / 15 s), `SpringBoard` `0.7%`.
+  - **`sensor_dyn=1`**: `backboardd` **`0.0%`** (**`+0.22 s` / 15 s = `1.47%`**, **`-93.2%`** reduction; every thread `0.0%`), `SpringBoard` **`0.0%`** (`+0.33 s`), CPUs pinned at `300 / 710 / 844 MHz`, GPU at `305 MHz`, temp dropped `51.0 → 45.5 °C` (`-5.5 °C`) in 15 s. `Compass.app` launched and remained alive.
+
+---
+
 ## P2 Audits & Productization Summary
 
-- **P2.1 Thermal CLPC Layering**: `thyme` already runs `thermal=1` with live `tsens0/1` readout (`cpu-1-*` limit `75 °C`, stop `115 °C`, `battery_stop=40 °C`) and EPSS throttling. Next step is bridging read-only `tsens` / battery thermal zones into iOS `thermalmonitord`/CLPC while keeping local safety limits authoritative and reporting uncalibrated power caps as unsupported.
+- **P2.1 Thermal CLPC Layering & Live Throttle Verification (`9c1a927a`)**: Added root-only `kern.hakios.thermal_inject_dc` (capped at `100.0 °C`, default `0`) to `devices/thyme/drivers/power/hakios.thyme_thermal.c`. Live test injecting `820` (`82.0 °C` on `cpu-1-0`, limit `75.0 °C`):
+  - Before (`0`): `pressure nominal (0)`, `big cores row 17 of 17 (2419 MHz)`, `throttles=0`.
+  - During (`820`): **`pressure heavy (2)`**, **`big cores row 0 of 17 (710 MHz of 2419)`**, **`throttles=6`**, `cpu_freq_mhz: 1171 710 1190`.
+  - After (`0`): stepped smoothly back up (`row 0 → row 5 [1286 MHz] → row 12 [1958 MHz]`).
+  Next step is bridging read-only `tsens` / battery thermal zones into iOS `thermalmonitord`/CLPC while keeping local safety limits authoritative and reporting uncalibrated power caps as unsupported.
 - **P2.2 Goodix FOD / BiometricKit (iOS 16.5 Static Audit & No-SEP Boundary)**: Persistent `HKS2` keybag + RFC 3394 keychain and BFU lockscreen are operational. `goodix,fingerprint` GPIOs (`10/23/24`) are surveyed only; `BiometricKit` integration requires a device-specific Goodix SPI/HAL daemon (distinct from K90's `mi_fp`+`QBT` stack) and explicit documentation that without hardware SEP, biometric matching is software-trusted rather than SEP-isolated.
 - **P2.3 Productization**:
   - Publish SHA-256 checksums alongside every release artifact.

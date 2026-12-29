@@ -34,7 +34,7 @@ Status legend:
 | GPS / everyday location | `SDX55M QMI LOC` + `umi_gnssd` | P0 | ✅ | Operator-confirmed position and map refresh on thyme. Indoor QMI satellite reports verified. Outdoor satellite-only acquisition is tracked separately. |
 | Wi-Fi | `QCA6390` (`PCIe0 / ath11k`) | P0 | ✅ | 2.4/5 GHz WPA2, DHCP/TLS, `CN` locale, 65 s lock/wake, auto-rejoin |
 | Bluetooth | `QCA6390` (`3 Mbaud H4`, `BlueTool`) | P0 | ✅ | Verified headphone connection, A2DP playback, and cross-phone pairing |
-| SLPI Core Sensors | `LSM6DSO` (accel/gyro), `AK0991x` (mag), `BMP285` (baro) | P1 | ✅ | FastRPC live stream + `200 Hz` accel/gyro (`5 ms` HID) + `50 Hz` continuous mag AP fusion (1:1 Compass & Level) + post-delay `QRTR_NEW_LOOKUP` link health fix + pedometer + orient |
+| SLPI Core Sensors | `LSM6DSO` (accel/gyro), `AK0991x` (mag), `BMP285` (baro) | P1 | ✅ | FastRPC live stream + `200 Hz` accel/gyro (`5 ms` HID) + `50 Hz` continuous mag AP fusion (1:1 Compass & Level) + post-delay `QRTR_NEW_LOOKUP` link health fix + pedometer + orient; default-off `sensor_dyn=1` (`2a556586`) cuts idle `backboardd` from `21.7%` to `0.0%` (`+0.22 s`/15 s, `-93.2%`) |
 | Front & Rear Ambient Light | `TCS3701` (under-OLED) & `TSL2540` (rear) | P1 | ✅ | Both streaming over SLPI QRTR -> `backboardd` HID |
 | Proximity (Ultrasonic) | ADSP `Xiaomi Proximity` | P1 | ❌ | Uses ADSP ultrasonic (not SLPI IR); unintegrated |
 | Hall Sensor | `hall_key` (`TLMM SOUTH GPIO14`) | P2 | ❌ | RAZ/XPU-guarded at `0x0f50e000`; polling disabled |
