@@ -38,7 +38,7 @@
 
 ✅ 已验证通过　🟡 部分支持 / 持续完善中　❌ 暂不支持
 
-> 更细粒度的逐项硬件验收与实测日志见 [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md)，里程碑变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+> 更细粒度的逐项硬件验收与实测日志见 [`devices/thyme/CHECKLIST.md`](devices/thyme/CHECKLIST.md)，P0–P2 优化与深睡/温控实测记录见 [`devices/thyme/docs/p0-p2-optimization.md`](devices/thyme/docs/p0-p2-optimization.md)，里程碑变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ### 系统、存储与生态
 
@@ -50,26 +50,26 @@
 | ✅ | **越狱与侧载生态** | 内置 `Sileo`（11 个国内源，修复添源弹窗闪退）、`TrollStore`（修复持久化 UFS 下 `ldid` 初始化）、`TrollApps`（6 个国内源） |
 | ✅ | **天气与基础应用** | 原生 `Weather.app`（Mica `.heic` + `RenderBox`/`WeatherMaps`/`CoreImage` `.metallib`）零闪退流畅滑动；Safari、文件、指南针、百度地图等实机可用 |
 | 🟡 | **App Store 与 FairPlay** | 纯机内零虚拟机 `.cred` 自签发 + `redwood_anisetted` + `sapd`（国区）已通中文目录、Apple ID 登录跨重启持久化、**已购 App 零虚拟机下载 / 解密 / 安装并从桌面直接启动**（实测抖音）；未购免费 App 首次「获取」受限于 Apple GSA 对 clean-room `apple-auth v0.1.3` 返回 `ec=-20970`，iCloud / Apple Pay / APNs / iMessage / FaceTime 暂不支持 |
-| ✅ | **锁屏密码与钥匙串** | 持久化 `HKS2` keybag（`/private/var/keybags/systembag.kb`）、PBKDF2-HMAC-SHA256 + RFC 3394 AES-256 Key Wrap 真实钥匙串加密、开机 BFU 锁屏、电源键重新上锁与设置页密码管理已实机验证（`bfa95d69`）；Goodix 屏下指纹（FOD）BiometricKit 暂未集成 |
+| ✅ | **锁屏密码与钥匙串** | 持久化 `HKS2` keybag（`/private/var/keybags/systembag.kb`）、PBKDF2-HMAC-SHA256 + RFC 3394 AES-256 Key Wrap 真实钥匙串加密、开机 BFU 锁屏、电源键重新上锁与设置页密码管理已实机验证（`bfa95d69`）；Goodix 屏下指纹 Stage 1 `fp=1` 探针已确认 `GPIO 10/23` 受 TZ/XPU 保护，BiometricKit HAL 暂未集成（见[设计文档](devices/thyme/docs/goodix-fod-design.md)） |
 
 ### 显示、图形与交互
 
 | 状态 | 模块 | 说明 |
 | :---: | --- | --- |
-| ✅ | **OLED 显示** | 6.67" 1080×2340 OLED，60 Hz TE 同步（`fb_hz=60`，硬件支持 89.08 Hz）、DCS 亮度调节与最低亮度防黑屏下限 |
-| ✅ | **GPU OpenGL ES 3.2** | Adreno 650 Mesa/Freedreno + GMU DVFS（305–587 MHz）；App 侧 `EAGLContext` + `CAEAGLLayer` 上屏已通，GPU Check **60 PASS / 8 FAIL（ES1/sharegroup）/ 5 SKIP / 1 CRASH** |
+| ✅ | **OLED 显示** | 6.67" 1080×2340 OLED，60/90 Hz（实测 `89.08–89.33 Hz`）TE 同步、DCS 亮度与防黑屏下限；支持默认关闭的 `disp_blank=1` 息屏真关显（DCS `0x28`/`0x29`）、`dl_scroll_max=1` 慢拖 90 Hz 与 `fb_swapwait=1`（60 Hz） |
+| ✅ | **GPU OpenGL ES 3.2** | Adreno 650 Mesa/Freedreno + GMU DVFS（305–587 MHz）；App 侧 `EAGLContext` + `CAEAGLLayer` 上屏已通，GPU Check **60 PASS / 8 FAIL（ES1/sharegroup）/ 5 SKIP / 1 CRASH**；新增 `kern.hakios.gmu_pm` 与默认关闭的 `gpu_oob_idle=1|2` GMU OOB 空闲释放 |
 | 🟡 | **Metal 图形栈** | `userland/metal` + `HakiosMetalCA` 支持 `/var/jb/Applications` 与 `/var/hakios/jb/Applications`（百度地图渲染正常），已补齐在途命令缓冲 `IOSurfaceIncrementUseCount` 与 GPU/显示读写串行化（修复抖音画面黑条/撕裂）及 `@apps` 通用 VideoToolbox 软解回退；Metal Check **58–60 PASS / 0 CRASH**，`metal.mps`/`cvtexture`/`spritekit` 持续补齐 |
-| ✅ | **触控与物理按键** | FocalTech `FTS521` 多点触控与边缘手势；电源键、音量键、组合键截屏与唤醒正常 |
+| ✅ | **触控与物理按键** | FocalTech `FTS521` 多点触控与边缘手势；支持可调 `touch_i2c_us`（实测 `2` 零错误、`kern.hakios.touch_stats`）与默认关闭的 `touch_raw=1` 轻滑直通；电源键、音量键、组合键截屏与唤醒正常 |
 
 ### 通信、定位与传感器
 
 | 状态 | 模块 | 说明 |
 | :---: | --- | --- |
-| 🟡 | **蜂窝与双卡 VoLTE** | 外挂 `SDX55M`（PCIe2/MHI）双卡 LTE 附着（移动 `460-02` / 广电 `460-15`），实机拨通 `1008611` / `10099` VoLTE 并支持抖动缓冲与 PLC/CNG；单射频 DSDS 副卡抢占断续、5G NR 与来电振铃持续完善 |
-| ✅ | **Wi-Fi（QCA6390）** | 2.4/5 GHz WPA2、DHCP/TLS、`CN` 地区码、65 s 锁屏唤醒、断电/踢下线自动重连；WPA3-SAE 与个人热点待完善 |
+| 🟡 | **蜂窝与双卡 VoLTE** | 外挂 `SDX55M`（PCIe2/MHI）双卡 LTE 附着（移动 `460-02` / 广电 `460-15`），实机拨通 `1008611` / `10099` VoLTE 并支持抖动缓冲与 PLC/CNG；新增默认关闭的 `pcie2_aspm=1` PCIe2 ASPM L1；单射频 DSDS 副卡抢占断续、5G NR 与来电振铃持续完善 |
+| ✅ | **Wi-Fi（QCA6390）** | 2.4/5 GHz WPA2、DHCP/TLS、`CN` 地区码、65 s 锁屏唤醒、断电/踢下线自动重连；新增默认关闭的 `wifi_aspm=1` PCIe0 ASPM L1；WPA3-SAE 与个人热点待完善 |
 | ✅ | **蓝牙（QCA6390）** | 3 Mbaud H4、`BlueTool`、耳机配对与 A2DP 播放、跨手机配对已通；HFP/SCO 通话与 AVRCP 按键持续完善 |
 | ✅ | **定位（GNSS）** | `SDX55M QMI LOC` + `umi_gnssd` + Wi-Fi 辅助定位，日常定位与地图刷新正常；室外纯卫星 3D 定位持续验收 |
-| ✅ | **传感器（SLPI）** | `fastrpc_early` 自愈与 `SNS_SERVICE` 延迟重查；`200 Hz` IMU + `50 Hz` 磁力计 AP 融合（原生指南针/水平仪 1:1 跟手）、前后光感、气压计、计步；ADSP 超声波距离传感器未集成 |
+| ✅ | **传感器（SLPI）** | `fastrpc_early` 自愈与 `SNS_SERVICE` 延迟重查；`200 Hz` IMU + `50 Hz` 磁力计 AP 融合（原生指南针/水平仪 1:1 跟手）、前后光感、气压计、计步；新增默认关闭的 `sensor_dyn=1` ReportInterval 动态节流（静置 `backboardd` `21.7% → 0.0%`，`-93.2%`）；ADSP 超声波距离传感器未集成 |
 | 🟡 | **NFC 与红外遥控** | 38 kHz NEC 红外（`/dev/hakios-ir`）已通；`/dev/hakios-nfc` NCI 2.0 初始化与 NFC-A 轮询已验证，实体卡读写与 CoreNFC 待通 |
 
 ### 影像、音频、电源与调试
@@ -77,8 +77,8 @@
 | 状态 | 模块 | 说明 |
 | :---: | --- | --- |
 | 🟡 | **前后摄与闪光灯** | 后摄 108 MP `S5KHMX`（27 MP 输出 + `AK7377` AF/AE/锐度与变焦优化）、前摄 `S5K3T2` 切换、PM8150L 闪光灯与 `mediaserverd` 闪退修复已验证；预览帧率、录像、副摄与 OIS 伺服推进中 |
-| ✅ | **音频与线性马达** | 双 `CS35L41` 立体声外放（已修复瞬态 I2C 错误锁死复位并增加音量 I2C 重试与 HALO 重启清理）+ 顶部听筒通话实时切换、单声道 ADC1 低噪录音（`-47.9 dBFS`）、`AW8697` CoreHaptics 线性震动 |
-| 🟡 | **CPU、电池与温控** | 7 核在线 + EPSS 调频（8 核 RAM 启动已验证），外接供电稳态充电防提示音反复触发，RTC/TRNG/WDT 正常；**当前仍存在异常发热问题**，深睡（EL3 PSCI）与 33 W/无线快充推进中 |
+| ✅ | **音频与线性马达** | 双 `CS35L41` 立体声外放（全局 `hakios_scm_lock` + `EBUSY (-12)` 重试修复冷启动偶发无声、瞬态 I2C 复位与音量重试）+ 顶部听筒通话实时切换、单声道 ADC1 低噪录音（`-47.9 dBFS`）、`AW8697` CoreHaptics 线性震动 |
+| 🟡 | **CPU、电池与温控** | 7 核在线 + EPSS 调频（8 核 RAM 启动已验证），`thermald` 桥接 `com.apple.system.thermalpressurelevel`、`thermal_hid=1` 虚拟 HID 温度传感器（SoC/电池）、`psci_wfi=1` EL3 保持态空闲与 `kern.hakios.soc_sleep`（SM8250 `0x20` 字节 rpmh-stats）已验证；`rail-pc`（`mode=4`、`aosd > 0`）、GPU IFPC/slumber 与 33 W/无线快充推进中 |
 | 🟡 | **CDSP 与视频 VPU** | `ADSP` / `SLPI` / `CDSP` TZ 启动与 FastRPC 已通；Venus VPU 时钟/电源门控与非安全 DMA 已验证，硬解/硬编待通 |
 | ✅ | **调试与主机连接** | LAN SSH、独立 `boot_b` `usb_gadget=3`（`05ac:12a8` + `lockdown-usb` + 自动配对）与爱思助手/系统 `usbmuxd` 共存及 `hdb --usb`（优先经 `usbmuxd`，兜底 `usb_gadget=2` `libusb-1.0`/WinUSB、`hdb_ssh` 自动重试）、流式安装 |
 
