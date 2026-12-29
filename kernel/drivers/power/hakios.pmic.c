@@ -638,7 +638,34 @@ struct pmic_fg_value {
 	uint32_t poll;
 	int value;
 };
-static struct pmic_fg_value pmic_temperature, pmic_current, pmic_soc;
+static struct pmic_fg_value pmic_temperature, pmic_current, pmic_voltage, pmic_soc;
+
+static int
+sysctl_pmic_fg_live(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	struct pmic_fg_value t, c, v, s;
+	char buf[128];
+
+	lck_spin_lock(&pmic_fg_lock);
+	t = pmic_temperature;
+	c = pmic_current;
+	v = pmic_voltage;
+	s = pmic_soc;
+	lck_spin_unlock(&pmic_fg_lock);
+	snprintf(buf, sizeof(buf), "mode=%u soc=%d mv=%d ma=%d temp_c=%d poll=%u",
+	    fg_mode,
+	    s.sampled_at ? s.value : -1,
+	    v.sampled_at ? v.value : -1,
+	    c.sampled_at ? c.value : 0,
+	    t.sampled_at ? t.value : -1,
+	    c.sampled_at ? c.poll : (s.sampled_at ? s.poll : 0u));
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, pmic_fg_live,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_pmic_fg_live, "A", "Live PM8150B Fuel Gauge Gen4 telemetry (pmic_fg=2; positive ma = discharge)");
 
 static bool
 pmic_fg_fresh(const struct pmic_fg_value *cache, int *value, uint32_t *poll)
@@ -731,7 +758,7 @@ pmic_fg_guard_thread(void *parameter, __unused wait_result_t result)
 	unsigned temp_failures = 0, current_failures = 0, soc_failures = 0;
 
 	for (unsigned poll = 1;; poll++) {
-		int degrees, current, soc;
+		int degrees, current, voltage_mv = 0, soc;
 		const char *battery_error = pmic_fg_check_battery(channels);
 		const char *temp_error = battery_error;
 		const char *current_error = battery_error;
@@ -740,7 +767,7 @@ pmic_fg_guard_thread(void *parameter, __unused wait_result_t result)
 
 		if (battery_error == NULL) {
 			temp_error = pmic_fg_read_temperature(channels->rradc, &degrees);
-			current_error = pmic_fg_read_vi(channels->info, NULL, &current);
+			current_error = pmic_fg_read_vi(channels->info, &voltage_mv, &current);
 			soc_error = pmic_fg_read_soc(channels->soc, &soc);
 		}
 		if (temp_error == NULL) {
@@ -753,6 +780,7 @@ pmic_fg_guard_thread(void *parameter, __unused wait_result_t result)
 		}
 		if (current_error == NULL) {
 			pmic_fg_cache_value(&pmic_current, poll, current);
+			pmic_fg_cache_value(&pmic_voltage, poll, voltage_mv);
 			if (report) {
 				say("pmic: fg: current poll %u: %d mA (%u failed)\n", poll, current, current_failures);
 			}
