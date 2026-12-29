@@ -42,6 +42,17 @@ POST: sel6=386 sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=0/0/0 fi=1/1
 - `sel74=1` (`1:1:64`), `sel73=2` (`mask=0x1`), `ports=0x8` (`1 << 3`), `sel72[3]=1`, **`192` TE-aligned Type 3 FrameInfo messages delivered / `0` errors**.
 - Next step: pair `fb_frameinfo=1` with full `flags`-aware `SwapWait` (`bit 31` non-blocking, `bit 0` on-screen vs retired, `bit 1` drain) and evaluate SM8250 DPU zero-copy scanout (`fb_direct`).
 
+### P0.1c Live `fb_frameinfo=1 + fb_swapwait=2` Verification (`flags`-Aware `SwapWait`)
+
+```text
+PRE:  sel6=301  sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=2/2/0/211/0x80000003 fi=1/73/0/0x1/1:1:64
+POST: sel6=1171 sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=2/2/0/782/0x80000003 fi=1/273/0/0x1/1:1:64
+```
+
+- Confirmed iOS 16.5 actively uses all three `SwapWait` flag bits (`0x80000003`: `bit 31` non-blocking query, `bit 1` drain, `bit 0` on-screen vs retired).
+- **`waits=2`, `timeouts=0`, `busy=782` (`kIOReturnBusy`)** across `1,171` calls; **`273` Type 3 FrameInfo deliveries / `0` errors**.
+- Next major step: SM8250 DPU zero-copy scanout (`fb_direct`) to eliminate the `~10.1 MB`/frame CPU `blitPanel()` copy.
+
 ---
 
 ## P0.2 `SwapWait` Presentation Sync (`fb_swapwait=1`, default `0`, `e3a9e434`)
