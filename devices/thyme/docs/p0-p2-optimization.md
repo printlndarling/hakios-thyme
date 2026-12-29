@@ -58,11 +58,12 @@ POST: sel6=1171 sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=2/2/0/782/0
 Read-only probe mapping `MDP 0x0ae01000` (upstream Linux `dpu_6_0_sm8250.h` offsets; zero register writes):
 
 ```text
-kern.hakios.dpu_probe: hw=0x60000000 ctl0(intf=0x2,fetch=0,top=0x20000,act=0x1) vig0(addr=0x9c000000,src=0x9240438,out=0x9240438,str=0x10e0,fmt=0x237ff,unp=0x3020001)
+kern.hakios.dpu_probe: hw=0x60000000 ctl0(intf=0x2,fetch=0,top=0x20000,act=0x1,fl=0,l0=0x1000005,l0e=0) vig0(addr=0x9c000000,src=0x9240438,img=0,out=0x9240438,str=0x10e0,fmt=0x237ff,unp=0x3020001,op=0x80000000) smmu(scr0=0x2c0406,n=87 [4]=0x84020820/0x4)
 ```
 
-- **Active hardware path**: `DPU 6.0.0` (`hw=0x60000000`) → **`CTL_0`** (`intf=0x2` = `INTF_1`, `top=0x20000`, `act=0x1`) → **`SSPP_VIG0`** (`0x0ae05000`, QSEED3 v3.0 capable!) scanning **`0x9c000000`** (`1080×2340`, `str=0x10e0` = `4320 B/row`, `fmt=0x237ff`, `unp=0x3020001`).
-- Unblocks Stage 2 (`fb_direct=1`): switching `VIG0` `SRC0_ADDR` + `CTL_0` flush (instead of copying `~10.1 MB`/frame via CPU `blitPanel()` into `0x9c000000`).
+- **Active hardware path**: `DPU 6.0.0` (`hw=0x60000000`) → **`CTL_0`** (`intf=0x2` = `INTF_1`, `top=0x20000`, `act=0x1`, `l0=0x1000005`, `fl=0`) → **`SSPP_VIG0`** (`0x0ae05000`, QSEED3 v3.0 capable!) scanning **`0x9c000000`** (`1080×2340`, `str=0x10e0` = `4320 B/row`, `fmt=0x237ff`, `unp=0x3020001`, `op=0x80000000`).
+- **`apps_smmu` (`0x15000000`, `scr0=0x2c0406`, `n=87`)**: **`SMR[4]=0x84020820` (`SID 0x0820`, mask `0x0402`) → `S2CR[4]=0x4` (translate via `CB4`)**.
+- Unblocks Stage 2 (`fb_direct=1`): map contiguous scanout surfaces into `CB4` (or check `CB4` identity coverage) and switch `VIG0` `SRC0_ADDR` + `CTL_0` `FLUSH` instead of copying `~10.1 MB`/frame via CPU `blitPanel()`.
 
 ---
 
