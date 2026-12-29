@@ -2,6 +2,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
+#include <sys/sysctl.h>
 #include <kern/clock.h>
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
@@ -32,6 +33,25 @@ void umi_touch_init(void);
 #define TOUCH_MAX_Y 2339u
 static struct { vm_offset_t gpio; bool started, dead; uint32_t active; int x[TOUCH_MAX], y[TOUCH_MAX], sx[TOUCH_MAX], sy[TOUCH_MAX]; } st;
 static int touch_sleep_chan;
+static uint32_t touch_i2c_us = 5;
+static uint32_t touch_events_total, touch_errors_total;
+
+SYSCTL_DECL(_kern_hakios);
+
+static int
+sysctl_touch_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[96];
+
+	snprintf(buf, sizeof(buf), "i2c_us=%u events=%u errors=%u active=%#x",
+	    touch_i2c_us, touch_events_total, touch_errors_total, st.active);
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, touch_stats,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_touch_stats, "A", "FTS521 touch I2C half-period and event/error counters");
 static uint32_t
 touch_rd(vm_offset_t base, uint32_t off)
 {
@@ -132,7 +152,7 @@ touch_report(uint32_t mask, const int *x, const int *y)
 static void
 umi_i2c_delay(void)
 {
-	delay(5); /* approximately 100 kHz */
+	delay(touch_i2c_us); /* tunable bit-bang I2C half-period (default 5 us ~= 100 kHz) */
 }
 
 static void
@@ -443,6 +463,7 @@ umi_touch_run(void)
 			unsigned count = event[7] & 0x1fu;
 			if (event[0]) {
 				++events;
+				touch_events_total = events;
 				umi_fts_event(event);
 			}
 			if (count) {
@@ -451,15 +472,18 @@ umi_touch_run(void)
 				/* Vendor drains all remaining records in one transaction. */
 				if (umi_fts_xfer(&cmd, 1, batch, count * 8)) {
 					++errors;
+					touch_errors_total = errors;
 				} else for (unsigned i = 0; i < count; ++i) {
 					if (batch[i * 8]) {
 						++events;
+						touch_events_total = events;
 						umi_fts_event(batch + i * 8);
 					}
 				}
 			}
 		} else {
 			++errors;
+			touch_errors_total = errors;
 		}
 		if (++ticks % 625u == 0) {
 			printf("UMI FTS: poll=%u events=%u errors=%u irq=%u active=%#x\n",
@@ -486,6 +510,10 @@ void umi_touch_init(void)
     if (!PE_parse_boot_argn("touchscreen", &enabled, sizeof(enabled))) {
         /* umi_touch=1: enable the THYME FTS521 path when the generic touchscreen arg is absent */
         (void)PE_parse_boot_argn("umi_touch", &enabled, sizeof(enabled));
+    }
+    if (PE_parse_boot_argn("touch_i2c_us", &touch_i2c_us, sizeof(touch_i2c_us))) {
+        if (touch_i2c_us < 1u) touch_i2c_us = 1u;
+        if (touch_i2c_us > 10u) touch_i2c_us = 10u;
     }
     if (st.started || enabled != 1) return;
     if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||

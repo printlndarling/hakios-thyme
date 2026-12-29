@@ -467,6 +467,7 @@ torch	kl
 torch_max_s	k
 torch_secs	k
 touch_flip	k
+touch_i2c_us	k
 touch_lat	ku
 touch_poll_us	k
 touch_rate	k
