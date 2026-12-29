@@ -94,6 +94,9 @@ static int brightness_permille = THYME_BL_DEFAULT_PERMILLE;
 static int backlight_factor = 1000;
 static uint32_t brightness_last_level = ~0u;
 static unsigned brightness_logs;
+static uint32_t disp_blank_enabled;
+static bool display_blanked;
+static uint32_t display_blank_off_count, display_blank_on_count, display_blank_errs;
 
 /*
  * The rate the framebuffer may use. It stays 60 until the full panel timing
@@ -338,6 +341,15 @@ send_backlight(uint32_t level)
 	payload[2] = level & 0xff;
 	wait_dma_idle_brief();
 	return dsi_send_long(payload, sizeof(payload));
+}
+
+static bool
+send_display_power(bool on)
+{
+	uint8_t cmd = on ? 0x29u : 0x28u;
+
+	wait_dma_idle_brief();
+	return dsi_send_short(&cmd, 1);
 }
 
 /*
@@ -616,6 +628,23 @@ apply_backlight_locked(const char *tag)
 		int eff = (brightness_permille * backlight_factor + 500) / 1000;
 		level = permille_to_level(eff);
 	}
+	if (disp_blank_enabled && display_blanked && level > 0) {
+		bool pon = false;
+		for (unsigned attempt = 0; attempt < 3 && !pon; attempt++) {
+			if (attempt != 0) {
+				delay_for_interval(5, NSEC_PER_MSEC);
+			}
+			pon = send_display_power(true);
+		}
+		if (pon) {
+			display_blanked = false;
+			display_blank_on_count++;
+		} else {
+			display_blank_errs++;
+		}
+		tell("display: THYME DCS 0x29 DISPLAY_ON (%s, on=%u errs=%u)\n",
+		    pon ? "ok" : "failed", display_blank_on_count, display_blank_errs);
+	}
 	uint32_t last_level = os_atomic_load(&brightness_last_level, relaxed);
 	if (level != last_level) {
 		bool ok = false;
@@ -634,6 +663,23 @@ apply_backlight_locked(const char *tag)
 			tell("display: THYME backlight %s bright=%d factor=%d -> DCS 0x51 level %u (%s)\n",
 			    tag, brightness_permille, backlight_factor, level, ok ? "ok" : "skipped");
 		}
+	}
+	if (disp_blank_enabled && !display_blanked && level == 0) {
+		bool poff = false;
+		for (unsigned attempt = 0; attempt < 3 && !poff; attempt++) {
+			if (attempt != 0) {
+				delay_for_interval(5, NSEC_PER_MSEC);
+			}
+			poff = send_display_power(false);
+		}
+		if (poff) {
+			display_blanked = true;
+			display_blank_off_count++;
+		} else {
+			display_blank_errs++;
+		}
+		tell("display: THYME DCS 0x28 DISPLAY_OFF (%s, off=%u errs=%u)\n",
+		    poff ? "ok" : "failed", display_blank_off_count, display_blank_errs);
 	}
 }
 
@@ -943,6 +989,24 @@ thyme_command_te_calibrate(const char *tag, bool publish)
 	return false;
 }
 
+static int
+sysctl_display_blank(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[96];
+
+	lck_mtx_lock(&brightness_mtx);
+	snprintf(buf, sizeof(buf), "enabled=%u blanked=%u off=%u on=%u errs=%u",
+	    disp_blank_enabled ? 1u : 0u, display_blanked ? 1u : 0u,
+	    display_blank_off_count, display_blank_on_count, display_blank_errs);
+	lck_mtx_unlock(&brightness_mtx);
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, display_blank,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_display_blank, "A", "OLED DCS DISPLAY_OFF/ON blanking state and counters");
+
 SYSCTL_PROC(_kern_hakios, OID_AUTO, backlight_factor,
     CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
     sysctl_backlight_factor, "I", "display backlight factor in permille (0=off..1000=full)");
@@ -999,6 +1063,7 @@ hakios_brightness_init(void)
 	}
 	uint32_t te_sync = 1;
 	(void)PE_parse_boot_argn("fb_te_sync", &te_sync, sizeof(te_sync));
+	(void)PE_parse_boot_argn("disp_blank", &disp_blank_enabled, sizeof(disp_blank_enabled));
 	if (intf1 != 0) {
 		(void)thyme_command_te_calibrate("before", false);
 	}

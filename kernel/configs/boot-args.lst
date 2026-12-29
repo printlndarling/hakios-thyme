@@ -112,6 +112,7 @@ ddr	k
 ddr_rest	k
 ddr_vote	k
 diag_mask	k
+disp_blank	k
 display_probe	k
 epoch	k
 fastrpc_assign	k
