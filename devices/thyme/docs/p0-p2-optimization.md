@@ -165,3 +165,22 @@ kern.hakios.psci_wfi_stats: enabled=1 calls=113972 errs=0
   - Keep `README.md`, `docs/i18n/README.en.md`, and `devices/thyme/CHECKLIST.md` strictly aligned with live hardware state (leading with zero-VM FairPlay App Store owned-app downloads and cable-free UFS dual-boot).
   - Recommended GitHub topics: `arm64`, `ios`, `xnu`, `qualcomm`, `sm8250`, `xiaomi-mi-10s`, `device-porting`, `hakios`.
   - 2-minute one-take demo script: cold boot OpenCore menu → SpringBoard unlock → Wi-Fi/5G/VoLTE call → Baidu Maps Metal rendering → Camera rear/front switch → App Store owned-app launch → USB `05ac:12a8` i4Tools detection.
+
+---
+
+## P1.1 Three-Tier Live Baseline (`boot_b`, `fb_hz=90`, 2026-12-29)
+
+Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_hz=90` (`millihz=89003`), `brightness=319`, Wi-Fi ON, SIM absent, USB attached (`sensor_dyn=1 psci_wfi=1 wifi_aspm=1 pcie2_aspm=1 disp_blank=1 gpu_oob_idle=2 thermal_hid=1 dl_scroll_max=1 touch_i2c_us=2 touch_raw=1 cpufreq_startup=30`).
+
+> **Measurement caveat**: Fuel-gauge `battery_current_ma = -168 mA` (`3820 mV`, `31%` SOC) was sampled with **USB attached**, so it reflects net USB-charged gauge flow and **cannot** be mixed with battery-only discharge or external USB wattmeter W readings.
+
+| Tier | Duration | SoC / Batt Temp | `backboardd` / `SpringBoard` / `thermald` | CPU / GPU MHz | Key Counters |
+| --- | --- | --- | --- | --- | --- |
+| **Screen-ON Idle** | 20 s settled | **`46.3 °C`** / `34 °C` *(was 50.2–51.4 °C)* | **`2.8%`** / **`0.3%`** / `0.0%` *(was 44–46% / 2%)* | `300/710/844` / `305` | `psci_wfi=1,932,677/0`, `ifpc=0x9c40401`, `oob=2/0/8/7/0`, `touch=979/0` |
+| **Desktop Swipe** | 10 × 180 ms | `46.7 → 56.1 °C` | — | `300/1286/1516` / `400` | `sel6=5991 → 6943` (`+952`), `sw=0/0/0` |
+| **Screen-OFF Standby** | 25 s blanked | **`46.3 °C`** / `34 °C` | — | `300/710/844` / `305` | `display_blank=1 off=3 on=2 errs=0`, `psci_wfi=2,183,850/0`, `oob=2/0/10/9/0`, `aosd=0` |
+
+### Remaining Engineering Items (External / Long-Cycle)
+1. **P1.5 Deep Sleep (`aosd > 0`)**: send explicit `HFI_PREPARE_SLUMBER` on screen-off (collapsing `gx_gdsc`/`rpmh_pwr`), then implement SM8250 `rail-pc` (`qcom,psci-cpu-mode=4`, `qcom,is-reset`, EL1 save/restore, `qcom,clstr-tmr-add` broadcast timer) behind a default-off boot-arg.
+2. **P2.2 Goodix FOD**: requires QTEE TA / TZ power-enable path (`GPIO 10/23` are TZ/XPU-guarded) and staging `biometrickitd` / `BiometricKit*.framework` from the iOS 16.5 `20F66` IPSW.
+3. **HW/FW & Instrumentation**: `venus` PAS/SMMU/HFI hardware decode, SM8250 SDE/DPU dual-layer direct scanout (eliminates 10.1 MB CPU `blitPanel()` fast-scroll ghosting in the 2.76 ms 90 Hz TE window), and unplugged / external USB wattmeter W baseline.
