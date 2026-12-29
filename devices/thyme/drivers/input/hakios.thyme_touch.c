@@ -34,6 +34,7 @@ void umi_touch_init(void);
 static struct { vm_offset_t gpio; bool started, dead; uint32_t active; int x[TOUCH_MAX], y[TOUCH_MAX], sx[TOUCH_MAX], sy[TOUCH_MAX]; } st;
 static int touch_sleep_chan;
 static uint32_t touch_i2c_us = 5;
+static uint32_t touch_raw;
 static uint32_t touch_events_total, touch_errors_total;
 
 SYSCTL_DECL(_kern_hakios);
@@ -44,8 +45,8 @@ sysctl_touch_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unus
 {
 	char buf[96];
 
-	snprintf(buf, sizeof(buf), "i2c_us=%u events=%u errors=%u active=%#x",
-	    touch_i2c_us, touch_events_total, touch_errors_total, st.active);
+	snprintf(buf, sizeof(buf), "i2c_us=%u raw=%u events=%u errors=%u active=%#x",
+	    touch_i2c_us, touch_raw ? 1u : 0u, touch_events_total, touch_errors_total, st.active);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
 
@@ -122,7 +123,7 @@ touch_report(uint32_t mask, const int *x, const int *y)
 				int adx = dx < 0 ? -dx : dx;
 				int ady = dy < 0 ? -dy : dy;
 				int nx, ny;
-				if (adx + ady >= 8) {
+				if (touch_raw != 0 || adx + ady >= 8) {
 					st.sx[id] = x[id] << 2;
 					st.sy[id] = y[id] << 2;
 					nx = x[id];
@@ -515,6 +516,7 @@ void umi_touch_init(void)
         if (touch_i2c_us < 1u) touch_i2c_us = 1u;
         if (touch_i2c_us > 10u) touch_i2c_us = 10u;
     }
+    (void)PE_parse_boot_argn("touch_raw", &touch_raw, sizeof(touch_raw));
     if (st.started || enabled != 1) return;
     if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
         SecureDTGetProperty(chosen, "hakios-board", &board, &size) != kSuccess ||

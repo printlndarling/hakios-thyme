@@ -471,6 +471,7 @@ touch_i2c_us	k
 touch_lat	ku
 touch_poll_us	k
 touch_rate	k
+touch_raw	k
 touch_spi_hz	k
 touchscreen	k
 tu_debug	u
