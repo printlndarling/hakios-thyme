@@ -177,7 +177,7 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 > - **Active swipe (`300/1171/1516 MHz`, GPU `587 MHz`)**: `soc=28% mv=3387 ma=+1117 mA` (`~3.78 W` net drain), `64.2 °C`.
 > - **Screen-OFF blanked standby (20 s, `300/710/844 MHz`, GPU `305 MHz`, `oob=2/0/7/6/0`, `disp_blank=1`)**: `soc=28% mv=3620 ma=+278 mA` (`~1.01 W` net drain), `48.7 °C`.
 >
-> **Why drain felt fast**: PC USB supplies only `~500 mA`, so active use (`+1.1–1.3 A` net) and even screen-off standby (`+278 mA` net, since `aosd=0` and GPU `gx_gdsc` stays powered) continuously drain the battery even while plugged in.
+> **Why drain felt fast**: PC USB supplies only `~500 mA`, so active use (`+1.1–1.3 A` net) and even screen-off standby (`+278 mA` net under `disp_blank=1`, **`+310 mA` / `3646 mV` / `48.3 °C`** under `disp_blank=2` `DCS 0x28+0x10` `mode=2 off=2 on=2 errs=0` `9db8fe18`) continuously drain the battery even while plugged in. Because `DCS SLEEP_IN` does **not** reduce the `~280–310 mA` floor, the remaining standby drain is dominated by the **SoC staying awake (`aosd=0`), GPU `gx_gdsc` staying powered, and active PCIe peripherals** — not the OLED DDIC.
 
 | Tier | Duration | SoC / Batt Temp | `backboardd` / `SpringBoard` / `thermald` | CPU / GPU MHz | Key Counters |
 | --- | --- | --- | --- | --- | --- |
