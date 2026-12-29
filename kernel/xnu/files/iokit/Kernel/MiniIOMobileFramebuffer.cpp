@@ -111,6 +111,7 @@ SYSCTL_DECL(_kern_hakios);
 /* Boot-arg fb_swapwait=1: make SwapWait (selector 6) wait until the swap has been presented (default 0). */
 static TUNABLE(uint32_t, gFBSwapWait, "fb_swapwait", 0);
 static uint32_t gFBSwapWaitWaits, gFBSwapWaitTimeouts;
+static uint32_t gFBSwapWaitBusy, gFBSwapWaitFlagsSeen;
 /* Boot-arg fb_frameinfo=1: advertise Presentation_time via selector 74 and emit TE-aligned Type 3 FrameInfo (default 0). */
 static TUNABLE(uint32_t, gFBFrameInfo, "fb_frameinfo", 0);
 static uint32_t gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut;
@@ -122,11 +123,11 @@ fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unuse
 {
 	char buf[512];
 	int off = snprintf(buf, sizeof(buf),
-	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u fi=%u/%u/%u/0x%x/%u:%u:%u sels=",
+	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u/%u/0x%x fi=%u/%u/%u/0x%x/%u:%u:%u sels=",
 	    gFBProbeSel6, gFBProbeSel73, gFBProbeSel74, gFBProbePortsMask,
 	    gFBProbeSel72[0], gFBProbeSel72[1], gFBProbeSel72[2], gFBProbeSel72[3],
 	    gFBProbeSel72[4], gFBProbeSel72[5], gFBProbeSel72[6], gFBProbeSel72[7],
-	    gFBSwapWait, gFBSwapWaitWaits, gFBSwapWaitTimeouts,
+	    gFBSwapWait, gFBSwapWaitWaits, gFBSwapWaitTimeouts, gFBSwapWaitBusy, gFBSwapWaitFlagsSeen,
 	    gFBFrameInfo, gFBProbeFISent, gFBProbeFIErrs, gFBProbeSel73Mask,
 	    gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut);
 	bool first = true;
@@ -629,7 +630,7 @@ public:
 	void publishRefresh(void);
 	MiniIOSurface * defaultSurface(void);
 	void present(const uint8_t * swap);
-	void waitSwap(uint32_t swapID);
+	IOReturn waitSwap(uint32_t swapID, uint32_t flags);
 	IOLock *        fFIClientLock;
 	IOMobileFramebufferUserClient * fFIClient;
 	void setFrameInfoClient(IOMobileFramebufferUserClient * client);
@@ -2064,20 +2065,57 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 	IOLockUnlock(fSwapLock);
 }
 
-void
-IOMobileFramebuffer::waitSwap(uint32_t swapID)
+IOReturn
+IOMobileFramebuffer::waitSwap(uint32_t swapID, uint32_t flags)
 {
-	if (swapID == 0) {
-		return;
+	if (gFBSwapWait == 1) {
+		if (swapID == 0) {
+			return kIOReturnSuccess;
+		}
+		IOLockLock(fSwapLock);
+		if ((int32_t)(swapID - fPresentedSwapID) > 0) {
+			AbsoluteTime deadline;
+			clock_interval_to_deadline(200, kMillisecondScale, &deadline);
+			gFBSwapWaitWaits++;
+			while ((int32_t)(swapID - fPresentedSwapID) > 0) {
+				if (IOLockSleepDeadline(fSwapLock, &fPresentedSwapID, deadline, THREAD_ABORTSAFE) == THREAD_TIMED_OUT) {
+					if ((int32_t)(swapID - fPresentedSwapID) > 0) {
+						gFBSwapWaitTimeouts++;
+					}
+					break;
+				}
+			}
+		}
+		IOLockUnlock(fSwapLock);
+		return kIOReturnSuccess;
 	}
+
+	auto isDone = [&](void) -> bool {
+		if ((flags & 0x2u) != 0 && swapID == 0) {
+			return fSwapsWaiting == 0;
+		}
+		if (swapID == 0) {
+			return true;
+		}
+		if ((flags & 0x1u) != 0) {
+			return (int32_t)(fPresentedSwapID - swapID) >= 0;
+		}
+		return (int32_t)(fPresentedSwapID - swapID) > 0;
+	};
+
 	IOLockLock(fSwapLock);
-	if ((int32_t)(swapID - fPresentedSwapID) > 0) {
+	if (!isDone()) {
+		if ((flags & 0x80000000u) != 0) {
+			gFBSwapWaitBusy++;
+			IOLockUnlock(fSwapLock);
+			return kIOReturnBusy;
+		}
 		AbsoluteTime deadline;
 		clock_interval_to_deadline(200, kMillisecondScale, &deadline);
 		gFBSwapWaitWaits++;
-		while ((int32_t)(swapID - fPresentedSwapID) > 0) {
+		while (!isDone()) {
 			if (IOLockSleepDeadline(fSwapLock, &fPresentedSwapID, deadline, THREAD_ABORTSAFE) == THREAD_TIMED_OUT) {
-				if ((int32_t)(swapID - fPresentedSwapID) > 0) {
+				if (!isDone()) {
 					gFBSwapWaitTimeouts++;
 				}
 				break;
@@ -2085,6 +2123,7 @@ IOMobileFramebuffer::waitSwap(uint32_t swapID)
 		}
 	}
 	IOLockUnlock(fSwapLock);
+	return kIOReturnSuccess;
 }
 
 void
@@ -3167,14 +3206,22 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		fOwner->present((const uint8_t *) args->structureInput);
 		return kIOReturnSuccess;
 
-	case kFBMethodSwapWait:                         /* wait for swap presentation when fb_swapwait=1 */
+	case kFBMethodSwapWait:                         /* wait for swap presentation when fb_swapwait=1|2 */
 		gFBProbeSel6++;
-		if (gFBSwapWait != 0 && args->scalarInputCount >= 1 && in[0] != 0) {
-			fOwner->waitSwap((uint32_t)in[0]);
-		}
-		if (gTouchLat) {
-			hakios_tl("tl: w %llu %#llx %#llx at %llu\n", args->scalarInputCount > 0 ? in[0] : 0,
-			    args->scalarInputCount > 1 ? in[1] : 0, args->scalarInputCount > 2 ? in[2] : 0, micros(mach_absolute_time()));
+		{
+			uint32_t swapID = args->scalarInputCount >= 1 ? (uint32_t)in[0] : 0;
+			uint32_t flags = args->scalarInputCount >= 2 ? (uint32_t)in[1] : 0;
+			gFBSwapWaitFlagsSeen |= flags;
+			if (gTouchLat) {
+				hakios_tl("tl: w %llu %#llx %#llx at %llu\n", args->scalarInputCount > 0 ? in[0] : 0,
+				    args->scalarInputCount > 1 ? in[1] : 0, args->scalarInputCount > 2 ? in[2] : 0, micros(mach_absolute_time()));
+			}
+			if (gFBSwapWait == 1 && swapID != 0) {
+				return fOwner->waitSwap(swapID, flags);
+			}
+			if (gFBSwapWait >= 2) {
+				return fOwner->waitSwap(swapID, flags);
+			}
 		}
 		return kIOReturnSuccess;
 	case kFBMethodSwapSignal:
