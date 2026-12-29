@@ -2416,7 +2416,7 @@ typedef struct {
 static id (*original_display_link_with)(id self, SEL selector, id target, SEL action);
 static void (*original_set_fps)(id self, SEL selector, long fps);
 static void (*original_set_range)(id self, SEL selector, frame_rate_range range);
-static bool dl_say, dl_max = true;
+static bool dl_say, dl_max = true, dl_scroll_max;
 static unsigned dl_said;
 #define DL_SAY_MAX 300
 #define DL_FULL_FOR "UIViewInProcessAnimationManager"
@@ -2464,24 +2464,26 @@ static void
 set_fps(id self, SEL selector, long fps)
 {
 	char who[256];
+	long floor_fps = dl_scroll_max ? 24 : 48;
 
 	if (dl_say && dl_said++ < DL_SAY_MAX) {
 		say("hakios: display link %p asked for %ld a second%s by %s\n", (void *)self, fps, full_rate(self) ? " (dropped)" : "",
 		    caller(__builtin_return_address(0), who, sizeof(who)));
 	}
-	original_set_fps(self, selector, (full_rate(self) || (dl_max && fps >= 48 && fps < 90)) ? 0 : fps);
+	original_set_fps(self, selector, (full_rate(self) || (dl_max && fps >= floor_fps && fps < 90)) ? 0 : fps);
 }
 
 static void
 set_range(id self, SEL selector, frame_rate_range range)
 {
 	char who[256];
+	float floor_fps = dl_scroll_max ? 24.0f : 48.0f;
 
 	if (dl_say && dl_said++ < DL_SAY_MAX) {
 		say("hakios: display link %p asked for %.0f..%.0f, %.0f a second%s by %s\n", (void *)self, range.minimum,
 		    range.maximum, range.preferred, full_rate(self) ? " (dropped)" : "", caller(__builtin_return_address(0), who, sizeof(who)));
 	}
-	if (full_rate(self) || (dl_max && ((range.maximum >= 48.0f && range.maximum < 90.0f) || (range.preferred >= 48.0f && range.preferred < 90.0f)))) {
+	if (full_rate(self) || (dl_max && ((range.maximum >= floor_fps && range.maximum < 90.0f) || (range.preferred >= floor_fps && range.preferred < 90.0f)))) {
 		range = (frame_rate_range){ 0, 0, 0 };
 	}
 	original_set_range(self, selector, range);
@@ -2555,8 +2557,9 @@ display_link_rates(void)
 	}
 	dl_say = boot_arg(arguments, "touch_lat=1");
 	dl_max = !boot_arg(arguments, "dl_max=0");
+	dl_scroll_max = boot_arg(arguments, "dl_scroll_max=1");
 	animation_rates(arguments);
-	if (!dl_say && !dl_max) {
+	if (!dl_say && !dl_max && !dl_scroll_max) {
 		return;
 	}
 	if ((made = class_getClassMethod(link, sel_registerName("displayLinkWithTarget:selector:"))) != NULL) {
@@ -2568,8 +2571,9 @@ display_link_rates(void)
 	if ((range = class_getInstanceMethod(link, sel_registerName("setPreferredFrameRateRange:"))) != NULL) {
 		original_set_range = (void (*)(id, SEL, frame_rate_range))method_setImplementation(range, (IMP)set_range);
 	}
-	say("hakios: display links: made %s, fps %s, range %s%s\n", made ? "ok" : "NO", fps ? "ok" : "NO", range ? "ok" : "NO",
-	    dl_max ? "; " DL_FULL_FOR "'s at the panel's rate (dl_max=1)" : "");
+	say("hakios: display links: made %s, fps %s, range %s%s%s\n", made ? "ok" : "NO", fps ? "ok" : "NO", range ? "ok" : "NO",
+	    dl_max ? "; " DL_FULL_FOR "'s at the panel's rate (dl_max=1)" : "",
+	    dl_scroll_max ? "; dl_scroll_max=1 (24..89 -> panel rate)" : "");
 }
 
 /*
