@@ -178,6 +178,13 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 > - **Screen-OFF blanked standby (20 s, `300/710/844 MHz`, GPU `305 MHz`, `oob=2/0/7/6/0`, `disp_blank=1`)**: `soc=28% mv=3620 ma=+278 mA` (`~1.01 W` net drain), `48.7 °C`.
 >
 > **Why drain felt fast**: PC USB supplies only `~500 mA` (confirmed with `pmic_charge=1`: host port advertises SDP `500 mA`, `fastchg_vbus_mv=5054`, live net discharge remained `+735..+899 mA` during boot and `+742 mA` screen-on at `26%` SOC), so active use (`+1.1–1.3 A` net) and even screen-off standby (`+278 mA` net under `disp_blank=1`, **`+310 mA` / `3646 mV` / `48.3 °C`** under `disp_blank=2` `DCS 0x28+0x10` `mode=2 off=2 on=2 errs=0` `9db8fe18`) continuously drain the battery even while plugged in. Because `DCS SLEEP_IN` does **not** reduce the `~280–310 mA` floor, the remaining standby drain is dominated by the **SoC staying awake (`aosd=0`), GPU `gx_gdsc` staying powered, and active PCIe peripherals** — not the OLED DDIC.
+>
+> **GPU GX Slumber Verification (`gpu_slumber=1`, default `0`, `85e4d34a`)**:
+> - Screen-blank triggers `core_bus_halt(false)` → OOB release → `HFI_PREPARE_SLUMBER` → `GMU_CM3_SYSRESET=1` → `gx_off()` → `RSCC` sleep (leaving `CX_GDSCR` / SMMU alive). Unblank or any GPU submit reloads GMU ITCM/DTCM (`step_gmu_firmware()`) and runs `step_gmu_start..step_core_commands` (`GDSC_SW_COLLAPSE` cleared before `step_core_power()`).
+> - **Live registers** (`boot_b`, `battery_stop=15`, `pcie2_*` OFF, `disp_blank=2`, `gpu_oob_idle=2`, `pmic_fg=2`, `pmic_charge=1`):
+>   - **Slumbered (`BLANK_2`)**: `gx_gdsc=0x222801` (`SW_COLLAPSE=1`, `POWER_ON=0`), `sptprac=0xc0`, `rpmh_pwr=0xf`, `cx_busy=0x71000000`, `slumber=1/1/3/2/0/0/0`.
+>   - **Resumed (`UNBLANK_2`)**: `gx_gdsc=0xf8222800`, `sptprac=0`, `rpmh_pwr=0`, `cx_busy=0x30000000`, `sw=4`, `oob=2/0/6/5/0`, **`slumber=1/0/3/3/0/0/0`** (`3` full cycles, **`0` errors**); swipe verified (`oob=2/1/5/5/0`).
+> - **Settled screen-off net drain (`45 s`, GX collapsed + `pcie2` OFF, 500 mA PC USB SDP)**: **`+167 mA`** (`3682 mV`, **`46.3 °C`**) vs `+258..310 mA` (`3620–3646 mV`, `48.3–48.7 °C`) baseline — a **`~90–140 mA`** drop. Note: with `pcie2_*` ON at `<= 30%` SOC on 500 mA PC USB, the cold-boot surge (`+1377 mA` even without `pcie2`) sags voltage below `3.31 V` and triggers reboot back to Android before SSH.
 
 | Tier | Duration | SoC / Batt Temp | `backboardd` / `SpringBoard` / `thermald` | CPU / GPU MHz | Key Counters |
 | --- | --- | --- | --- | --- | --- |
