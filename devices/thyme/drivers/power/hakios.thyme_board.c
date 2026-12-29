@@ -14,8 +14,10 @@
  *   ufshc      ufs: the UFS host controller ("ufs_mem")                                 0x01d84000
  *   spmi_core, spmi_cnfg, spmi_obsrvr   buttons: the PMIC arbiter                       0x0c440000 ...
  */
+#include <kern/clock.h>
 #include <kern/locks.h>
 #include <libkern/libkern.h>
+#include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <sys/hakios.board.h>
 #include <sys/sysctl.h>
@@ -23,6 +25,7 @@
 
 extern void loader_return_sync_hfs(void);
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+extern boolean_t ml_set_interrupts_enabled(boolean_t enable);
 SYSCTL_DECL(_kern_hakios);
 
 static vm_offset_t rpmh_stats_va;
@@ -30,11 +33,112 @@ static vm_offset_t rpmh_stats_va;
 static LCK_GRP_DECLARE(hakios_scm_lock_group, "hakios-scm");
 LCK_MTX_DECLARE(hakios_scm_lock, &hakios_scm_lock_group);
 
+static int64_t
+psci_smc(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
+{
+	register uint64_t x0 __asm__("x0") = fn;
+	register uint64_t x1 __asm__("x1") = a1;
+	register uint64_t x2 __asm__("x2") = a2;
+	register uint64_t x3 __asm__("x3") = a3;
+	__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : :
+	    "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+	return (int64_t)x0;
+}
+
+static int
+board_sysctl_psci_info(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[192];
+	int64_t ver = psci_smc(0x84000000ULL, 0, 0, 0);
+	int64_t f_susp = psci_smc(0x8400000aULL, 0xc4000001ULL, 0, 0);
+	int64_t f_mode = psci_smc(0x8400000aULL, 0x8400000eULL, 0, 0);
+	int64_t f_stat = psci_smc(0x8400000aULL, 0xc4000011ULL, 0, 0);
+	unsigned maj = (unsigned)((ver >> 16) & 0xffffu);
+	unsigned min = (unsigned)(ver & 0xffffu);
+	snprintf(buf, sizeof(buf),
+	    "ver=%u.%u cpu_suspend=%lld(0x%llx) set_mode=%lld stat_count=%lld",
+	    maj, min,
+	    (long long)f_susp, (unsigned long long)f_susp,
+	    (long long)f_mode, (long long)f_stat);
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, psci_info,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_psci_info, "A", "read-only PSCI version and CPU_SUSPEND feature probe");
+
+static char psci_test_result[96] = "not_run";
+SYSCTL_STRING(_kern_hakios, OID_AUTO, psci_test_result,
+    CTLFLAG_RD | CTLFLAG_LOCKED, psci_test_result, sizeof(psci_test_result),
+    "last PSCI retention CPU_SUSPEND probe result");
+
+static int
+board_sysctl_psci_test(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	int val = 0, error;
+	error = sysctl_handle_int(oidp, &val, 0, req);
+	if (error || req->newptr == USER_ADDR_NULL || val == 0) {
+		return error;
+	}
+	uint32_t state = (uint32_t)val;
+	if ((state & (1u << 30)) != 0) {
+		snprintf(psci_test_result, sizeof(psci_test_result),
+		    "refused:powerdown_state=0x%x", state);
+		return EINVAL;
+	}
+	boolean_t prev = ml_set_interrupts_enabled(FALSE);
+	uint64_t t0 = mach_absolute_time();
+	int64_t ret = psci_smc(0xc4000001ULL, (uint64_t)state, 0, 0);
+	uint64_t t1 = mach_absolute_time();
+	ml_set_interrupts_enabled(prev);
+	uint64_t ns = 0;
+	absolutetime_to_nanoseconds(t1 - t0, &ns);
+	snprintf(psci_test_result, sizeof(psci_test_result),
+	    "state=0x%x ret=%lld us=%llu", state, (long long)ret, (unsigned long long)(ns / 1000ULL));
+	return 0;
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, psci_test,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_psci_test, "I", "one-shot retention-only PSCI_CPU_SUSPEND test (bit 30 must be 0)");
+
+static void
+format_tag(uint32_t tag, char out[12])
+{
+	unsigned char c[4] = {
+		(unsigned char)(tag & 0xff),
+		(unsigned char)((tag >> 8) & 0xff),
+		(unsigned char)((tag >> 16) & 0xff),
+		(unsigned char)((tag >> 24) & 0xff),
+	};
+	bool ok = (c[0] >= 0x20 && c[0] <= 0x7e);
+	if (ok) {
+		for (int k = 1; k < 4; k++) {
+			if (c[k] == 0) {
+				break;
+			}
+			if (c[k] < 0x20 || c[k] > 0x7e) {
+				ok = false;
+				break;
+			}
+		}
+	}
+	if (ok) {
+		snprintf(out, 12, "%c%c%c%c",
+		    c[0], c[1] ? c[1] : ' ', c[2] ? c[2] : ' ', c[3] ? c[3] : ' ');
+		for (int k = 3; k >= 0 && out[k] == ' '; k--) {
+			out[k] = '\0';
+		}
+	} else {
+		snprintf(out, 12, "0x%08x", tag);
+	}
+}
+
 static int
 board_sysctl_soc_sleep(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
     struct sysctl_req *req)
 {
-	char buf[256];
+	char buf[320];
 	if (rpmh_stats_va == 0) {
 		rpmh_stats_va = ml_io_map(0x0c3f0000UL, 0x1000);
 	}
@@ -42,51 +146,20 @@ board_sysctl_soc_sleep(__unused struct sysctl_oid *oidp, __unused void *arg1, __
 		strlcpy(buf, "map_failed", sizeof(buf));
 		return sysctl_handle_string(oidp, buf, sizeof(buf), req);
 	}
-	size_t off = 0;
-	bool ascii_ok = true;
-	for (unsigned i = 0; i < 2; i++) {
-		volatile uint32_t *r = (volatile uint32_t *)(rpmh_stats_va + 0x48 + i * 0x30);
+	volatile uint32_t *h = (volatile uint32_t *)rpmh_stats_va;
+	int off = snprintf(buf, sizeof(buf), "h=[%08x,%08x,%08x,%08x]",
+	    h[0], h[1], h[2], h[3]);
+	static const uint32_t offs[3] = { 0x48, 0x68, 0x88 };
+	for (unsigned i = 0; i < 3 && off > 0 && (size_t)off < sizeof(buf); i++) {
+		volatile uint32_t *r = (volatile uint32_t *)(rpmh_stats_va + offs[i]);
 		uint32_t tag = r[0];
 		uint32_t count = r[1];
 		uint64_t acc = (uint64_t)r[6] | ((uint64_t)r[7] << 32);
-		uint32_t votes = r[8];
-		char t[5];
-		t[0] = (char)(tag & 0xff);
-		t[1] = (char)((tag >> 8) & 0xff);
-		t[2] = (char)((tag >> 16) & 0xff);
-		t[3] = (char)((tag >> 24) & 0xff);
-		t[4] = '\0';
-		if ((unsigned char)t[0] < 0x20 || (unsigned char)t[0] > 0x7e) {
-			ascii_ok = false;
-			break;
-		}
-		for (int k = 1; k < 4; k++) {
-			if (t[k] == '\0') {
-				for (int m = k + 1; m < 4; m++) {
-					if (t[m] != '\0') {
-						ascii_ok = false;
-						break;
-					}
-				}
-				break;
-			}
-			if ((unsigned char)t[k] < 0x20 || (unsigned char)t[k] > 0x7e) {
-				ascii_ok = false;
-				break;
-			}
-		}
-		if (!ascii_ok) {
-			break;
-		}
-		off += snprintf(buf + off, sizeof(buf) - off, "%s%s(c=%u,ms=%llu,v=0x%x)",
-		    i ? " " : "", t, count, (unsigned long long)(acc / 19200ULL), votes);
-	}
-	if (!ascii_ok) {
-		volatile uint32_t *h = (volatile uint32_t *)rpmh_stats_va;
-		volatile uint32_t *r = (volatile uint32_t *)(rpmh_stats_va + 0x48);
-		snprintf(buf, sizeof(buf),
-		    "raw h=[%08x,%08x,%08x,%08x] r0=[%08x,%08x,%08x,%08x]",
-		    h[0], h[1], h[2], h[3], r[0], r[1], r[2], r[3]);
+		char t[12];
+		format_tag(tag, t);
+		off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+		    " @%x:%s(c=%u,ms=%llu)",
+		    offs[i], t, count, (unsigned long long)(acc / 19200ULL));
 	}
 	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
 }
