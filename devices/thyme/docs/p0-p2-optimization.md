@@ -53,6 +53,17 @@ POST: sel6=1171 sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=2/2/0/782/0
 - **`waits=2`, `timeouts=0`, `busy=782` (`kIOReturnBusy`)** across `1,171` calls; **`273` Type 3 FrameInfo deliveries / `0` errors**.
 - Next major step: SM8250 DPU zero-copy scanout (`fb_direct`) to eliminate the `~10.1 MB`/frame CPU `blitPanel()` copy.
 
+### P0.1d Live SM8250 DPU 6.0 Hardware Probe (`kern.hakios.dpu_probe`)
+
+Read-only probe mapping `MDP 0x0ae01000` (upstream Linux `dpu_6_0_sm8250.h` offsets; zero register writes):
+
+```text
+kern.hakios.dpu_probe: hw=0x60000000 ctl0(intf=0x2,fetch=0,top=0x20000,act=0x1) vig0(addr=0x9c000000,src=0x9240438,out=0x9240438,str=0x10e0,fmt=0x237ff,unp=0x3020001)
+```
+
+- **Active hardware path**: `DPU 6.0.0` (`hw=0x60000000`) → **`CTL_0`** (`intf=0x2` = `INTF_1`, `top=0x20000`, `act=0x1`) → **`SSPP_VIG0`** (`0x0ae05000`, QSEED3 v3.0 capable!) scanning **`0x9c000000`** (`1080×2340`, `str=0x10e0` = `4320 B/row`, `fmt=0x237ff`, `unp=0x3020001`).
+- Unblocks Stage 2 (`fb_direct=1`): switching `VIG0` `SRC0_ADDR` + `CTL_0` flush (instead of copying `~10.1 MB`/frame via CPU `blitPanel()` into `0x9c000000`).
+
 ---
 
 ## P0.2 `SwapWait` Presentation Sync (`fb_swapwait=1`, default `0`, `e3a9e434`)
