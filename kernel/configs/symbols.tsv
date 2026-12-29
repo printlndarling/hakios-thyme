@@ -210,6 +210,7 @@ GPU_DVFS_WORK	arg	gpu_dvfs_work	GPU and display	k	hakios.thyme_adreno.c
 GPU_EXACT	arg	gpu_exact	GPU and display	k	hakios.adreno.c,hakios.thyme_adreno.c	
 GPU_KEEP	arg	gpu_keep	GPU and display	k	hakios.gpu.cpp,hakios.thyme_gpu.cpp	
 GPU_LOG	arg	gpu_log	GPU and display	k	hakios.adreno.c,hakios.thyme_adreno.c	
+GPU_OOB_IDLE	arg	gpu_oob_idle	GPU and display	k	hakios.thyme_adreno.c	
 HAPTIC_EFFECT	arg	haptic_effect	Haptics and torch	k	hakios.haptic.c,hakios.thyme_haptic.c	
 HAPTIC_F0_PROBE	arg	haptic_f0_probe	Haptics and torch	k	hakios.thyme_haptic.c	measure the LRA's continuous-mode f0 and BEMF once, then restore its registers
 HAPTIC_F0_TRACE	arg	haptic_f0_trace	Haptics and torch	k	hakios.thyme_haptic.c	print 50 ms f0/BEMF register samples during the continuous-mode probe

@@ -220,6 +220,7 @@ gpu_dvfs_work	k
 gpu_exact	k
 gpu_keep	k
 gpu_log	k
+gpu_oob_idle	k
 hakios_kver	k
 haptic	k
 haptic_effect	k

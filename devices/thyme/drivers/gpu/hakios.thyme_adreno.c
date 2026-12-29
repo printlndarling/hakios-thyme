@@ -125,6 +125,10 @@ static uint32_t gpu_dvfs_work;
 static uint64_t gpu_dvfs_work_ticks;
 static uint32_t gpu_dvfs_completed;
 static int gpu_freq_mhz, gpu_perf_level, gpu_dvfs_switches;
+static uint32_t gpu_oob_idle;
+static bool gpu_oob_held = true;
+static uint32_t gpu_submit_active;
+static uint32_t gpu_oob_releases, gpu_oob_acquires, gpu_oob_errs;
 
 SYSCTL_INT(_kern_hakios, OID_AUTO, gpu_freq_mhz,
     CTLFLAG_RD | CTLFLAG_ANYBODY, &gpu_freq_mhz, 0,
@@ -2085,9 +2089,10 @@ sysctl_gmu_pm(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused in
 		cx_busy = rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS);
 	}
 	snprintf(buf, sizeof(buf),
-	    "freq=%d opp=%d sw=%d cx_on=%d cx_gdsc=%#x gx_gdsc=%#x cx_gmu=%#x rpmh_pwr=%#x rpmh_ctrl=%#x sptprac=%#x ifpc=%#x cx_busy=%#x",
+	    "freq=%d opp=%d sw=%d cx_on=%d cx_gdsc=%#x gx_gdsc=%#x cx_gmu=%#x rpmh_pwr=%#x rpmh_ctrl=%#x sptprac=%#x ifpc=%#x cx_busy=%#x oob=%u/%d/%u/%u/%u",
 	    gpu_freq_mhz, gpu_perf_level, gpu_dvfs_switches, cx_on ? 1 : 0,
-	    cx_gdsc, gx_gdsc, cx_gmu, rpmh_pwr, rpmh_ctrl, sptprac, ifpc, cx_busy);
+	    cx_gdsc, gx_gdsc, cx_gmu, rpmh_pwr, rpmh_ctrl, sptprac, ifpc, cx_busy,
+	    gpu_oob_idle, gpu_oob_held ? 1 : 0, gpu_oob_releases, gpu_oob_acquires, gpu_oob_errs);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
 
@@ -2182,7 +2187,9 @@ step_gmu_start(void)
 	put(&gmu, "sys_bus_config", GMU_SYS_BUS_CONFIG, 1);
 	put(&gmu, "icache_config", GMU_ICACHE_CONFIG, 1);
 	put(&gmu, "dcache_config", GMU_DCACHE_CONFIG, 1);
-	put(&gmu, "pwr_col_inter_frame_ctrl", GMU_PWR_COL_INTER_FRAME_CTRL, 0x9c40400);
+	(void)PE_parse_boot_argn("gpu_oob_idle", &gpu_oob_idle, sizeof(gpu_oob_idle));
+	put(&gmu, "pwr_col_inter_frame_ctrl", GMU_PWR_COL_INTER_FRAME_CTRL,
+	    gpu_oob_idle >= 2 ? 0x9c4040du : 0x9c40400u);
 	set(&gmu, "rpmh_ctrl", GMU_RPMH_CTRL, GMU_RPMH_CTRL_ALL);
 	put(&gmu, "gmu2host_intr_clr", GMU_GMU2HOST_INTR_CLR, 0xffffffff);
 
@@ -3367,10 +3374,38 @@ core_bus_halt(bool for_good)
 static bool core_stuck;                 /* the 3D core has not finished what it was given, and is not waited for */
 
 static void
+gmu_oob_acquire_locked(void)
+{
+	uint32_t granted = 0;
+
+	if (gpu_oob_held || !core_is_on || !gmu_talks || gmu.base == 0) {
+		return;
+	}
+	wr(gmu.base + GMU_HOST2GMU_INTR_SET, GMU_CORE_REQUEST);
+	for (int i = 0; i < 5000 && !(granted & GMU_CORE_GRANTED); i++) {
+		sleep_us(100);
+		granted = rd(gmu.base + GMU_GMU2HOST_INTR_INFO);
+	}
+	wr(gmu.base + GMU_GMU2HOST_INTR_CLR, GMU_CORE_GRANTED);
+	if (granted & GMU_CORE_GRANTED) {
+		gpu_oob_held = true;
+		gpu_oob_acquires++;
+	} else {
+		gpu_oob_errs++;
+	}
+}
+
+static void
 gpu_block_stop(void)
 {
 	uint32_t slumber[3] = { 0, 0, 0 };
 	bool power_off = cx_should_be_stopped;
+
+	if (gpu_oob_idle != 0) {
+		lck_mtx_lock(&gpu_hfi_lock);
+		gmu_oob_acquire_locked();
+		lck_mtx_unlock(&gpu_hfi_lock);
+	}
 
 	step = 0;
 	newest_step = ~0u;
@@ -3844,11 +3879,32 @@ hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
  * Linux's a6xx_submit puts them in the ring. Returns the submission's number; 0: the ring is
  * full and the core is not reading it.
  */
+static void
+gmu_oob_release_locked(void)
+{
+	if (!gpu_oob_held || !core_is_on || !gmu_talks || gpu_submit_active != 0 || gmu.base == 0) {
+		return;
+	}
+	if (core_scratch.memory == 0 ||
+	    *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT) != gpu_fence) {
+		return;
+	}
+	wr(gmu.base + GMU_HOST2GMU_INTR_SET, 1u << 31);
+	gpu_oob_held = false;
+	gpu_oob_releases++;
+}
+
 uint32_t
 hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
 {
 	uint32_t wanted = 26 + 4 * count, room = 0;
 
+	if (gpu_oob_idle != 0) {
+		lck_mtx_lock(&gpu_hfi_lock);
+		gpu_submit_active++;
+		gmu_oob_acquire_locked();
+		lck_mtx_unlock(&gpu_hfi_lock);
+	}
 	for (int i = 0; i < 20000; i++) {
 		room = (rd(gpu.base + CP_RB_RPTR) + RING_WORDS - ring_at - 1) % RING_WORDS;
 		if (room >= wanted) {
@@ -3857,6 +3913,11 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 		sleep_us(100);
 	}
 	if (room < wanted) {
+		if (gpu_oob_idle != 0) {
+			lck_mtx_lock(&gpu_hfi_lock);
+			gpu_submit_active--;
+			lck_mtx_unlock(&gpu_hfi_lock);
+		}
 		return 0;
 	}
 	gpu_times();
@@ -3886,6 +3947,11 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 	ring(gpu_fence);
 	ring_send();
 	gpu_dvfs_submits++;
+	if (gpu_oob_idle != 0) {
+		lck_mtx_lock(&gpu_hfi_lock);
+		gpu_submit_active--;
+		lck_mtx_unlock(&gpu_hfi_lock);
+	}
 	return gpu_fence;
 }
 
@@ -3893,6 +3959,11 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 void
 hakios_gpu_ib1(uint64_t *base, uint32_t *remaining)
 {
+	if (gpu_oob_idle != 0) {
+		lck_mtx_lock(&gpu_hfi_lock);
+		gmu_oob_acquire_locked();
+		lck_mtx_unlock(&gpu_hfi_lock);
+	}
 	if (base != NULL) {
 		*base = (uint64_t)rd(gpu.base + CP_IB1_BASE + 4) << 32 | rd(gpu.base + CP_IB1_BASE);
 	}
@@ -3906,6 +3977,12 @@ void
 hakios_gpu_report(const char *why)
 {
 	uint32_t context = smmu_context(&core_space);
+
+	if (gpu_oob_idle != 0) {
+		lck_mtx_lock(&gpu_hfi_lock);
+		gmu_oob_acquire_locked();
+		lck_mtx_unlock(&gpu_hfi_lock);
+	}
 
 	printf("adreno: gpu: %s: submission %u is the last, the core has done %u; ring: read up to %u, written up to %u; status "
 	    "%#x, interrupts %#x; command processor: fault %#x, interrupts %#x, protection %#x\n", why, gpu_fence,
@@ -4233,6 +4310,11 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 			} else if (idle_ticks >= 2 && cur_level == 5) {
 				target = 3;
 			}
+		}
+		if (gpu_oob_idle != 0 && idle_ticks >= 4 && gpu_oob_held) {
+			lck_mtx_lock(&gpu_hfi_lock);
+			gmu_oob_release_locked();
+			lck_mtx_unlock(&gpu_hfi_lock);
 		}
 		if (target == cur_level) {
 			continue;
