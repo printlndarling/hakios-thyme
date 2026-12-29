@@ -296,6 +296,7 @@ PANEL_TE_DCS	arg	panel_te_dcs	GPU and display	k	hakios.thyme_display.c
 PANEL_TE_PROBE	arg	panel_te_probe	GPU and display	k	hakios.thyme_display.c	count the edges of the panel's TE line itself
 PANEL_TE_RATE	arg	panel_te_rate	GPU and display	k	hakios.thyme_display.c	count the edges of the panel's TE line (the device tree's platform-te-gpio, pin 66) for about a second
 PCIE2_ADDR	hex	pcie2_addr	User space	k	hakios.thyme_pcie2.c	hand the PBL an address other than the file's
+PCIE2_ASPM	arg	pcie2_aspm	User space	k	hakios.thyme_pcie2.c	enable SDX55M PCIe2 ASPM L1 after Mission Mode (default 0)
 PCIE2_BHI	arg	pcie2_bhi	User space	k	hakios.thyme_pcie2.c	
 PCIE2_BHI_BAD	arg	pcie2_bhi_bad	User space	k	hakios.thyme_pcie2.c	zero the real image in place, to keep the file's address and size while its content is wrong
 PCIE2_CARDSUB	arg	pcie2_cardsub	User space	k	hakios.thyme_pcie2.c	

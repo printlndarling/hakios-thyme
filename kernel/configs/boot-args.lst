@@ -316,6 +316,7 @@ panel_te_dcs	k
 panel_te_probe	k
 panel_te_rate	k
 pcie2_addr	k
+pcie2_aspm	k
 pcie2_bhi	k
 pcie2_bhi_bad	k
 pcie2_cardsub	k

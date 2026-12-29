@@ -58,6 +58,26 @@ static int mhi_bb_thread_alive;
 static int mhi_bb_live;
 static bool mhi_bb_data_open;
 static bool mhi_hw_events_ready;
+
+/* Boot-arg pcie2_aspm=1: enable SDX55M PCIe2 ASPM L1 after Mission Mode (default 0). */
+static uint32_t pcie2_aspm_enabled;
+static int pcie2_aspm_ret = -1;
+static uint32_t pcie2_aspm_rc, pcie2_aspm_ep;
+
+SYSCTL_DECL(_kern_hakios);
+
+static int
+pcie2_sysctl_pm(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[128];
+	snprintf(buf, sizeof(buf), "enabled=%u ret=%d rc=0x%08x ep=0x%08x",
+	    pcie2_aspm_enabled, pcie2_aspm_ret, pcie2_aspm_rc, pcie2_aspm_ep);
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, pcie2_pm,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    pcie2_sysctl_pm, "A", "read-only SDX55M PCIe2 ASPM L1 status");
 static uint64_t mhi_bb_data_tx, mhi_bb_data_rx, mhi_bb_data_drop;
 static uint64_t mhi_bb_active_at, mhi_bb_log_at;
 static uint32_t mhi_bb_host_svc[5];
@@ -14932,6 +14952,60 @@ mhi_bb_data_link(struct mhi_channel *out, struct mhi_channel *in, unsigned wda_n
 	if (error) {
 		hakios_tl("pcie2: bridge: IP_HW0 event rings failed (%d)\n", error);
 		return error;
+	}
+	{
+		uint32_t aspm = 0;
+		(void)PE_parse_boot_argn("pcie2_aspm", &aspm, sizeof(aspm));
+		pcie2_aspm_enabled = aspm ? 1u : 0u;
+		uint32_t cap = rd(CONF + 0x34) & 0xfc;
+		uint64_t seen = 0;
+		uint32_t ep_cap = 0;
+		for (unsigned i = 0; i < 48 && cap; i++) {
+			if (cap < 0x40 || cap > 0xfc || (cap & 3) || (seen & (1ull << (cap / 4)))) {
+				break;
+			}
+			seen |= 1ull << (cap / 4);
+			uint32_t hdr = rd(CONF + cap);
+			if (hdr == UINT32_MAX) {
+				break;
+			}
+			if ((hdr & 0xff) == 0x10) {
+				ep_cap = cap;
+				break;
+			}
+			cap = (hdr >> 8) & 0xfc;
+		}
+		if (ep_cap == 0) {
+			pcie2_aspm_ret = ENODEV;
+		} else if (pcie2_aspm_enabled) {
+			uint32_t rc_lnkcap = rd(DBI + 0x7c);
+			uint32_t ep_lnkcap = rd(CONF + ep_cap + 0x0c);
+			if (rc_lnkcap == UINT32_MAX || ep_lnkcap == UINT32_MAX) {
+				pcie2_aspm_ret = EIO;
+			} else if (!(rc_lnkcap & BIT(11)) || !(ep_lnkcap & BIT(11))) {
+				pcie2_aspm_ret = ENOTSUP;
+			} else {
+				uint32_t rc_ctl = rd(DBI + 0x80);
+				uint32_t ep_ctl = rd(CONF + ep_cap + 0x10);
+				if (rc_ctl == UINT32_MAX || ep_ctl == UINT32_MAX) {
+					pcie2_aspm_ret = EIO;
+				} else {
+					wr(DBI + 0x80, ((rc_ctl & 0xffffu) & ~3u) | 2u);
+					uint32_t ep_new = ((ep_ctl & 0xffffu) & ~3u) | 2u;
+					if (ep_lnkcap & BIT(18)) ep_new |= BIT(8);
+					wr(CONF + ep_cap + 0x10, ep_new);
+					pcie2_aspm_rc = rd(DBI + 0x80);
+					pcie2_aspm_ep = rd(CONF + ep_cap + 0x10);
+					pcie2_aspm_ret = 0;
+				}
+			}
+			hakios_tl("pcie2: ASPM L1 enable ret=%d rc=%#x ep=%#x\n",
+			    pcie2_aspm_ret, pcie2_aspm_rc, pcie2_aspm_ep);
+		} else {
+			pcie2_aspm_rc = rd(DBI + 0x80);
+			pcie2_aspm_ep = rd(CONF + ep_cap + 0x10);
+			pcie2_aspm_ret = 0;
+		}
 	}
 	error = mhi_start_channel(8, 100, 4);
 	if (error) {
