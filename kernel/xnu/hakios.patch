@@ -2751,6 +2751,14 @@ index abf7ec7826e8..71fde6aefc7f 100644
  #include <arm/misc_protos.h>
  #include <arm/machine_cpu.h>
  #include <arm/rtclock.h>
+@@ -111,6 +112,7 @@ extern void typhoon_return_from_wfi(void);
+ #if HAS_RETENTION_STATE
+ extern void arm64_retention_wfi(void);
+ #endif
++extern bool hakios_psci_retention_wfi(void) __attribute__((weak));
+ 
+ sysreg_restore_t sysreg_restore __attribute__((section("__DATA, __const"))) = {
+ 	.tcr_el1 = TCR_EL1_BOOT,
 @@ -410,7 +411,7 @@ cpu_signal_internal(cpu_data_t *target_proc,
      unsigned int signal,
      void *p0,
@@ -2821,6 +2829,14 @@ index 94e91306b143..47adda211b61 100644
  #include <arm/misc_protos.h>
  #include <arm/machine_cpu.h>
  #include <arm/rtclock.h>
+@@ -111,6 +112,7 @@ extern void typhoon_return_from_wfi(void);
+ #if HAS_RETENTION_STATE
+ extern void arm64_retention_wfi(void);
+ #endif
++extern bool hakios_psci_retention_wfi(void) __attribute__((weak));
+ 
+ sysreg_restore_t sysreg_restore __attribute__((section("__DATA, __const"))) = {
+ 	.tcr_el1 = TCR_EL1_BOOT,
 @@ -477,6 +478,86 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
  	return ipending || (nirqc != irqc);
  }
@@ -2922,7 +2938,7 @@ index 94e91306b143..47adda211b61 100644
  		platform_cache_idle_enter();
  #endif
  
-@@ -584,6 +670,9 @@ cpu_idle(void)
+@@ -584,12 +671,19 @@ cpu_idle(void)
  		// <rdar://problem/15827409> CPU1 Stuck in WFIWT Because of MMU Prefetch
  		typhoon_prepare_for_wfi();
  #endif
@@ -2930,8 +2946,17 @@ index 94e91306b143..47adda211b61 100644
 +			os_atomic_inc(&hakios_idle_trace[cpu_data_ptr->cpu_number].wfi, relaxed);
 +		}
  		__builtin_arm_dsb(DSB_SY);
++		if (&hakios_psci_retention_wfi != NULL && hakios_psci_retention_wfi()) {
++			/* entered EL3 PSCI retention WFI */
++		} else {
  #if HAS_RETENTION_STATE
- 		arm64_retention_wfi();
+-		arm64_retention_wfi();
++			arm64_retention_wfi();
+ #else
+-		__builtin_arm_wfi();
++			__builtin_arm_wfi();
+ #endif
++		}
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 index e76e7e70ab9c..de13fbcb6c43 100644
 --- a/osfmk/arm64/machine_routines.c

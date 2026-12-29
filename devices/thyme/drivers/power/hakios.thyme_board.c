@@ -18,6 +18,7 @@
 #include <kern/locks.h>
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
+#include <os/atomic_private.h>
 #include <pexpert/pexpert.h>
 #include <sys/hakios.board.h>
 #include <sys/sysctl.h>
@@ -44,6 +45,40 @@ psci_smc(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
 	    "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
 	return (int64_t)x0;
 }
+
+/* Boot-arg psci_wfi=1: use EL3 PSCI_CPU_SUSPEND retention (state 0x1) in cpu_idle() instead of raw WFI (default 0). */
+static TUNABLE(uint32_t, gPSCIWfi, "psci_wfi", 0);
+static uint64_t psci_wfi_calls, psci_wfi_errs;
+
+bool
+hakios_psci_retention_wfi(void)
+{
+	if (gPSCIWfi == 0) {
+		return false;
+	}
+	int64_t ret = psci_smc(0xc4000001ULL, 1ULL, 0, 0);
+	os_atomic_inc(&psci_wfi_calls, relaxed);
+	if (ret != 0) {
+		os_atomic_inc(&psci_wfi_errs, relaxed);
+		return false;
+	}
+	return true;
+}
+
+static int
+board_sysctl_psci_wfi_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[128];
+	snprintf(buf, sizeof(buf), "enabled=%u calls=%llu errs=%llu",
+	    gPSCIWfi ? 1u : 0u,
+	    (unsigned long long)os_atomic_load(&psci_wfi_calls, relaxed),
+	    (unsigned long long)os_atomic_load(&psci_wfi_errs, relaxed));
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, psci_wfi_stats,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_psci_wfi_stats, "A", "read-only EL3 PSCI_CPU_SUSPEND retention idle stats");
 
 static int
 board_sysctl_psci_info(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,

@@ -364,6 +364,7 @@ press_power	k
 press_power_gap	k
 press_power_ms	k
 privs	k
+psci_wfi	k
 rd	kl
 rec_mb	k
 rec_ring	k

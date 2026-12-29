@@ -343,6 +343,7 @@ PRESS_POWER	arg	press_power	Touch and buttons	k	hakios.buttons.c,hakios.thyme_ke
 PRESS_POWER_GAP	arg	press_power_gap	Touch and buttons	k	hakios.thyme_keys.c	
 PRESS_POWER_MS	arg	press_power_ms	Touch and buttons	k	hakios.buttons.c,hakios.thyme_keys.c	
 PRIVS	arg	privs	Security stand-ins	k	kern_minimac.c	
+PSCI_WFI	arg	psci_wfi	Chip, thermal and PMIC	k	hakios.thyme_board.c	use EL3 PSCI_CPU_SUSPEND retention (state 0x1) in cpu_idle() instead of raw WFI (default 0)
 RD	arg	rd	CPU, memory and boot	kl	(patch),loader.c	
 REC_MB	arg	rec_mb	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 REC_RING	arg	rec_ring	GPU and display	k	MiniIOMobileFramebuffer.cpp	
