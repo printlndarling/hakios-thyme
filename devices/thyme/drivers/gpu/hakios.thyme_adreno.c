@@ -2061,6 +2061,39 @@ gmu_chip_id(void)
 {
 	return umi_a650 ? GMU_CHIP_UMI : GMU_CHIP_REDWOOD;
 }
+
+static int
+sysctl_gmu_pm(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[224];
+	uint32_t cx_gdsc = 0, gx_gdsc = 0, cx_gmu = 0;
+	uint32_t rpmh_pwr = 0, rpmh_ctrl = 0, sptprac = 0, ifpc = 0, cx_busy = 0;
+	bool cx_on = false;
+
+	if (gpucc.base != 0) {
+		cx_gdsc = rd(gpucc.base + GPUCC_CX_GDSCR);
+		gx_gdsc = rd(gpucc.base + GPUCC_GX_GDSCR);
+		cx_gmu = rd(gpucc.base + GPUCC_CX_GMU_CBCR);
+		cx_on = cx_is_on();
+	}
+	if (gmu.base != 0 && cx_on) {
+		rpmh_pwr = rd(gmu.base + GMU_RPMH_POWER_STATE);
+		rpmh_ctrl = rd(gmu.base + GMU_RPMH_CTRL);
+		sptprac = rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS);
+		ifpc = rd(gmu.base + GMU_PWR_COL_INTER_FRAME_CTRL);
+		cx_busy = rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS);
+	}
+	snprintf(buf, sizeof(buf),
+	    "freq=%d opp=%d sw=%d cx_on=%d cx_gdsc=%#x gx_gdsc=%#x cx_gmu=%#x rpmh_pwr=%#x rpmh_ctrl=%#x sptprac=%#x ifpc=%#x cx_busy=%#x",
+	    gpu_freq_mhz, gpu_perf_level, gpu_dvfs_switches, cx_on ? 1 : 0,
+	    cx_gdsc, gx_gdsc, cx_gmu, rpmh_pwr, rpmh_ctrl, sptprac, ifpc, cx_busy);
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gmu_pm,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gmu_pm, "A", "Adreno 650 / GMU idle, power-domain, IFPC and RPMh sleep-vote state");
 #define GMU_STARTED_MASK        0x1ff           /* of fw_init_result, for firmware newer than core 0x20010004 */
 #define GMU_STARTED             0x100
 #define GMU_FAILED              0xe00
