@@ -75,6 +75,7 @@ static LCK_GRP_DECLARE(thermal_lck_grp, "hakios-thermal");
 static LCK_MTX_DECLARE(thermal_mtx, &thermal_lck_grp);
 static char thermal_text[3072];
 static int thermal_pressure, thermal_hottest = THERMAL_INVALID, thermal_throttles, thermal_running;
+static int thermal_inject_dc;
 static uint32_t thermal_stop_celsius = 105;
 static uint32_t thermal_battery_stop_celsius;
 static uint32_t thermal_rise_stop;
@@ -97,6 +98,8 @@ SYSCTL_INT(_kern_hakios, OID_AUTO, thermal_throttles, CTLFLAG_RD | CTLFLAG_LOCKE
     "how many times a group of cores was slowed down");
 SYSCTL_INT(_kern_hakios, OID_AUTO, thermal_running, CTLFLAG_RD | CTLFLAG_LOCKED, &thermal_running, 0,
     "1 while the thermal service runs");
+SYSCTL_INT(_kern_hakios, OID_AUTO, thermal_inject_dc, CTLFLAG_RW | CTLFLAG_LOCKED, &thermal_inject_dc, 0,
+    "test-only simulated cpu-1-0 temperature in tenths of C (0=off, max 1000)");
 
 static int
 thermal_sysctl_text(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
@@ -498,6 +501,15 @@ thermal_thread(__unused void *arg, __unused wait_result_t wr)
 		}
 		for (int z = 0; z < THERMAL_ZONES; z++) {
 			readings[z] = read_sensor(hakios_thermal_zones[z].block, hakios_thermal_zones[z].sensor);
+		}
+		int inj = thermal_inject_dc;
+		if (inj > 0) {
+			if (inj > 1000) {
+				inj = 1000;
+			}
+			if (7 < THERMAL_ZONES && inj > readings[7]) {
+				readings[7] = inj;
+			}
 		}
 		int rising_zone = -1;
 		if (thermal_rise_stop == 1 && !thermal_stopping) {
