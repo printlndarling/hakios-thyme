@@ -35,6 +35,7 @@ Because the sensor hardware, HAL, and TA are completely different, **no SM8750/i
 1. **Stage 1 — Kernel Goodix Probe (`/dev/hakios-fp`)**:
    - Survey regulators, reset/IRQ GPIOs (`10/23/24`), and SPI bus ownership.
    - Read Goodix chip ID cleanly without panicking; keep behind default-off `fp=1` boot-arg.
+   - **Live result (`5ae768af`)**: `kern.hakios.fp_state: enabled=1 pwr=0/0 irq=0/0 rst=0x1/0 pulse_irq=0->0->0` — confirms `pwr(10)` is unpowered/low and `irq(23)` stays low across a 5 ms reset pulse; PMIC regulator bring-up is required before SPI chip-ID probe.
 2. **Stage 2 — OLED Local HBM + `FTS521` FOD Region Handoff**:
    - Coordinate finger-down events inside the optical sensor zone from `hakios.thyme_touch.c` with DCS local HBM enable/disable in `hakios.thyme_display.c`.
    - Guarantee fail-safe HBM turn-off on finger lift, timeout, or lock/blank.
