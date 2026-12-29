@@ -1339,6 +1339,12 @@ struct hakios_sensor_state {
 	uint32_t orient_pad;
 };
 
+static uint64_t
+monotonic_us(void)
+{
+	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000ull;
+}
+
 static void *
 sensor_thread(void *arg)
 {
@@ -1346,13 +1352,62 @@ sensor_thread(void *arg)
 	IOHIDServiceClientRef accel_svc = NULL, als_svc = NULL, prox_svc = NULL, gyro_svc = NULL, mag_svc = NULL;
 	uint64_t last_accel = 0, last_als = 0, last_prox = 0, last_gyro = 0, last_mag = 0, last_press = 0;
 	uint64_t last_rear_als = 0, last_step = 0, last_orient = 0;
+	uint64_t last_accel_us = 0, last_gyro_us = 0, last_mag_us = 0;
 	unsigned accel_logged = 0, als_logged = 0, prox_logged = 0, gyro_logged = 0, mag_logged = 0, press_logged = 0;
 	unsigned rear_als_logged = 0, step_logged = 0, orient_logged = 0;
+	bool sensor_dyn = false;
+
+	/* Boot-arg sensor_dyn=1: throttle idle SLPI HID sensor polling/dispatch using ReportInterval (default 0). */
+	{
+		char arguments[1024] = "";
+		size_t arg_size = sizeof(arguments) - 1;
+
+		if (sysctlbyname("kern.bootargs", arguments, &arg_size, NULL, 0) == 0) {
+			sensor_dyn = strstr(arguments, "sensor_dyn=1") != NULL;
+		}
+		if (sensor_dyn) {
+			say("hakios: sensor: sensor_dyn=1 enabled (dynamic ReportInterval throttling)\n");
+		}
+	}
 
 	pthread_setname_np("redwood sensors");
 	for (;;) {
 		struct hakios_sensor_state st;
 		size_t sz = sizeof(st);
+		int accel_iv = 4000, gyro_iv = 4000, mag_iv = 10000;
+		uint32_t poll_us = 4000;
+		uint64_t now_us = 0;
+
+		if (sensor_dyn) {
+			int ri_accel = sensor_meta[0] ? __atomic_load_n(&sensor_meta[0]->report_interval_us, __ATOMIC_ACQUIRE) : 0;
+			int ri_gyro = sensor_meta[1] ? __atomic_load_n(&sensor_meta[1]->report_interval_us, __ATOMIC_ACQUIRE) : 0;
+			int ri_mag = sensor_meta[2] ? __atomic_load_n(&sensor_meta[2]->report_interval_us, __ATOMIC_ACQUIRE) : 0;
+			int tm = touch_mode & 0xff;
+			bool screen_off = (tm == TOUCH_MODE_WAKE || tm == TOUCH_MODE_OFF);
+
+			if (ri_accel > 0) {
+				accel_iv = ri_accel < 4000 ? 4000 : (ri_accel > 200000 ? 200000 : ri_accel);
+			} else {
+				accel_iv = screen_off ? 0 : 200000;
+			}
+			if (ri_gyro > 0) {
+				gyro_iv = ri_gyro < 4000 ? 4000 : (ri_gyro > 200000 ? 200000 : ri_gyro);
+			} else {
+				gyro_iv = 0;
+			}
+			if (ri_mag > 0) {
+				mag_iv = ri_mag < 10000 ? 10000 : (ri_mag > 200000 ? 200000 : ri_mag);
+			} else {
+				mag_iv = 0;
+			}
+			poll_us = 100000;
+			if (ri_accel > 0 && (uint32_t)accel_iv < poll_us) poll_us = (uint32_t)accel_iv;
+			if (ri_gyro > 0 && (uint32_t)gyro_iv < poll_us) poll_us = (uint32_t)gyro_iv;
+			if (ri_mag > 0 && (uint32_t)mag_iv < poll_us) poll_us = (uint32_t)mag_iv;
+			if (poll_us < 4000) poll_us = 4000;
+			if (poll_us > 100000) poll_us = 100000;
+			now_us = monotonic_us();
+		}
 
 		if (sysctlbyname("kern.hakios.sensor_state", &st, &sz, NULL, 0) != 0 || sz != sizeof(st) ||
 		    st.version != 3 || st.flags == 0) {
@@ -1379,7 +1434,8 @@ sensor_thread(void *arg)
 			mag_svc = make_service(client, "HakiOS magnetometer", 0xff00, 0x000a, false);
 			say("hakios: sensor: magnetometer HID service %p\n", (void *)mag_svc);
 		}
-		if (accel_svc != NULL && st.accel_seq != last_accel) {
+		if (accel_svc != NULL && st.accel_seq != last_accel &&
+		    (!sensor_dyn || (accel_iv > 0 && now_us - last_accel_us >= (uint64_t)accel_iv))) {
 			/* Convert m/s^2 (milli-units) to g in Apple HID frame (flat face-up = -1g on Z). */
 			double gx = (double)st.accel_mmps2[0] / -9806.65;
 			double gy = (double)st.accel_mmps2[1] / -9806.65;
@@ -1397,8 +1453,10 @@ sensor_thread(void *arg)
 				}
 			}
 			last_accel = st.accel_seq;
+			last_accel_us = now_us;
 		}
-		if (gyro_svc != NULL && st.gyro_seq != last_gyro) {
+		if (gyro_svc != NULL && st.gyro_seq != last_gyro &&
+		    (!sensor_dyn || (gyro_iv > 0 && now_us - last_gyro_us >= (uint64_t)gyro_iv))) {
 			/* Convert milli-rad/s to deg/s for Apple IOHIDEventCreateGyroEvent. */
 			double dx = (double)st.gyro_mradps[0] * 0.0572957795;
 			double dy = (double)st.gyro_mradps[1] * 0.0572957795;
@@ -1416,8 +1474,10 @@ sensor_thread(void *arg)
 				}
 			}
 			last_gyro = st.gyro_seq;
+			last_gyro_us = now_us;
 		}
-		if (mag_svc != NULL && st.mag_seq != last_mag) {
+		if (mag_svc != NULL && st.mag_seq != last_mag &&
+		    (!sensor_dyn || (mag_iv > 0 && now_us - last_mag_us >= (uint64_t)mag_iv))) {
 			double ux = (double)st.mag_mut[0] / 1000.0;
 			double uy = (double)st.mag_mut[1] / 1000.0;
 			double uz = (double)st.mag_mut[2] / 1000.0;
@@ -1434,6 +1494,7 @@ sensor_thread(void *arg)
 				}
 			}
 			last_mag = st.mag_seq;
+			last_mag_us = now_us;
 		}
 		if (als_svc != NULL && st.als_seq != last_als) {
 			uint32_t lux = st.als_mlux > 0 ? (uint32_t)(st.als_mlux / 1000) : 0;
@@ -1501,7 +1562,7 @@ sensor_thread(void *arg)
 			}
 			last_orient = st.orient_seq;
 		}
-		usleep(4000);
+		usleep(sensor_dyn ? poll_us : 4000);
 	}
 	return NULL;
 }

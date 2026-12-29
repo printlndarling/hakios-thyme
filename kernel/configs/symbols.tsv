@@ -358,6 +358,7 @@ RETURN_PANIC	arg	return_panic	CPU, memory and boot	k	loader_return.c
 ROOT_APFS	arg	root_apfs	User space	u	init.c	the root is to be the Darwin root volume on /dev/DEV -- the phone's flash, read only
 SBX	arg	sbx	Security stand-ins	k	kern_minimac.c	
 SCHED_EQUAL_QUANTUM	arg	sched_equal_quantum	CPU, memory and boot	k	(patch)	
+SENSOR_DYN	arg	sensor_dyn	User space	u	inject.c	throttle idle SLPI HID sensor polling/dispatch using ReportInterval (default 0)
 SERIAL	arg	serial	Loader	l	loader.c	
 SERVREG	arg	servreg	User space	k	hakios.thyme_slpi.c	
 SLPI	arg	slpi	User space	k	hakios.thyme_slpi.c	

@@ -380,6 +380,7 @@ root_apfs	u
 sb_delay	u
 sbx	k
 sched_equal_quantum	k
+sensor_dyn	u
 serial	l
 servreg	k
 slpi	k
