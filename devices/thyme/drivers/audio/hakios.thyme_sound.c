@@ -81,6 +81,7 @@
 #include <os/atomic_private.h>
 #include <pexpert/pexpert.h>
 #include <sys/systm.h>
+#include <sys/sysctl.h>
 #include <sys/hakios.audio.h>
 #include <vm/vm_kern.h>
 
@@ -88,6 +89,11 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern uint64_t kvtophys(vm_offset_t va);
 extern kern_return_t thread_terminate(thread_t thread);
 extern void loader_log_putc(char c);
+
+static char sound_state[192] = "init";
+SYSCTL_DECL(_kern_hakios);
+SYSCTL_STRING(_kern_hakios, OID_AUTO, sound_state, CTLFLAG_RD | CTLFLAG_LOCKED,
+    sound_state, sizeof(sound_state), "sound watcher state");
 
 bool umi_speaker_dsp_test(void);
 bool umi_speaker_prepare(bool (*cancelled)(void));
@@ -1451,6 +1457,12 @@ watch(void)
 		uint64_t now = now_us(), sounded = last_sound_us;
 		uint32_t extra_now, generation_now;
 		bool muted_now;
+
+		snprintf(sound_state, sizeof(sound_state),
+		    "on=%d given_up=%d muted=%d starts=%u fails=%u extra=%u peak=%u fed=%llu age_ms=%llu",
+		    on ? 1 : 0, given_up ? 1 : 0, muted ? 1 : 0, starts, fail_streak, extra, ios_peak,
+		    (unsigned long long)fed_frames,
+		    (unsigned long long)(sounded && now >= sounded ? (now - sounded) / 1000 : 0));
 
 		if (hakios_audio_volume(&extra_now, &muted_now, &generation_now) && generation_now != generation) {
 			generation = generation_now;
