@@ -235,6 +235,20 @@ SYSCTL_INT(_kern_hakios, OID_AUTO, ir_tx_count,
     CTLFLAG_RD | CTLFLAG_ANYBODY, &ir_tx_count, 0,
     "Number of IR NEC frames transmitted via /dev/hakios-ir");
 
+static uint32_t fp_probe_enabled;
+static char fp_state_str[160] = "unprobed";
+
+static int
+sysctl_fp_state(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	return SYSCTL_OUT(req, fp_state_str, strlen(fp_state_str) + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, fp_state,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_fp_state, "A", "Goodix optical FOD Stage 1 GPIO/reset probe state");
+
 static uint32_t
 keys_reg(vm_offset_t base, uint32_t offset)
 {
@@ -2443,8 +2457,33 @@ thyme_charger_probe(void)
 		uint32_t frst_cfg = tlmm_cfg_rd(south_tlmm, UMI_FOD_RST_PIN);
 		uint32_t frst_io = tlmm_io_rd(south_tlmm, UMI_FOD_RST_PIN);
 
-		hakios_tl("UMI fod: pins pwr(10)=%#x/%#x irq(23)=%#x/%#x rst(24)=%#x/%#x\n",
-		    fpwr_cfg, fpwr_io, firq_cfg, firq_io, frst_cfg, frst_io);
+		(void)PE_parse_boot_argn("fp", &fp_probe_enabled, sizeof(fp_probe_enabled));
+		if (fp_probe_enabled != 0) {
+			uint32_t irq_before = firq_io & 1u;
+			uint32_t irq_low, irq_after;
+
+			tlmm_cfg_wr(south_tlmm, UMI_FOD_RST_PIN, 0x203u);
+			tlmm_io_wr(south_tlmm, UMI_FOD_RST_PIN, 0u);
+			delay_for_interval(5, NSEC_PER_MSEC);
+			irq_low = tlmm_io_rd(south_tlmm, UMI_FOD_IRQ_PIN) & 1u;
+			tlmm_io_wr(south_tlmm, UMI_FOD_RST_PIN, 2u);
+			delay_for_interval(10, NSEC_PER_MSEC);
+			irq_after = tlmm_io_rd(south_tlmm, UMI_FOD_IRQ_PIN) & 1u;
+			tlmm_io_wr(south_tlmm, UMI_FOD_RST_PIN, frst_io & 2u);
+			tlmm_cfg_wr(south_tlmm, UMI_FOD_RST_PIN, frst_cfg);
+
+			snprintf(fp_state_str, sizeof(fp_state_str),
+			    "enabled=1 pwr=%#x/%#x irq=%#x/%#x rst=%#x/%#x pulse_irq=%u->%u->%u",
+			    fpwr_cfg, fpwr_io, firq_cfg, firq_io, frst_cfg, frst_io,
+			    irq_before, irq_low, irq_after);
+			hakios_tl("UMI fod: %s\n", fp_state_str);
+		} else {
+			snprintf(fp_state_str, sizeof(fp_state_str),
+			    "enabled=0 pwr=%#x/%#x irq=%#x/%#x rst=%#x/%#x",
+			    fpwr_cfg, fpwr_io, firq_cfg, firq_io, frst_cfg, frst_io);
+			hakios_tl("UMI fod: pins pwr(10)=%#x/%#x irq(23)=%#x/%#x rst(24)=%#x/%#x\n",
+			    fpwr_cfg, fpwr_io, firq_cfg, firq_io, frst_cfg, frst_io);
+		}
 	}
 }
 
