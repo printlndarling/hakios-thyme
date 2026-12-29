@@ -185,6 +185,12 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 >   - **Slumbered (`BLANK_2`)**: `gx_gdsc=0x222801` (`SW_COLLAPSE=1`, `POWER_ON=0`), `sptprac=0xc0`, `rpmh_pwr=0xf`, `cx_busy=0x71000000`, `slumber=1/1/3/2/0/0/0`.
 >   - **Resumed (`UNBLANK_2`)**: `gx_gdsc=0xf8222800`, `sptprac=0`, `rpmh_pwr=0`, `cx_busy=0x30000000`, `sw=4`, `oob=2/0/6/5/0`, **`slumber=1/0/3/3/0/0/0`** (`3` full cycles, **`0` errors**); swipe verified (`oob=2/1/5/5/0`).
 > - **Settled screen-off net drain (`45 s`, GX collapsed + `pcie2` OFF, 500 mA PC USB SDP)**: **`+167 mA`** (`3682 mV`, **`46.3 °C`**) vs `+258..310 mA` (`3620–3646 mV`, `48.3–48.7 °C`) baseline — a **`~90–140 mA`** drop. Note: with `pcie2_*` ON at `<= 30%` SOC on 500 mA PC USB, the cold-boot surge (`+1377 mA` even without `pcie2`) sags voltage below `3.31 V` and triggers reboot back to Android before SSH.
+>
+> **GPU Instant Touch/Submit Boost (`gpu_boost=1`, default `0`)**:
+> - Replaced `sleep_ms(250)` in `gpu_dvfs_thread()` with `assert_wait_timeout(&gpu_boost_until, 250 ms)` woken immediately by `hakios_gpu_touch_boost()` (600 ms hold) from `touch_report()` or idle-to-active `hakios_gpu_submit()` (`gpu_perf_level <= 1`), raising floor to `525 MHz` (level 4; `587 MHz` for `gpu_boost=2`).
+> - **100 ms A/B ramp (`OPEN_SETTINGS_1` / `FAST_HOME_SWIPE`, `boot_b`)**:
+>   - `gpu_boost=0`: `t=100ms 305 MHz` → `t=200ms 400 MHz` → `t=300ms 441 MHz` → `t=500ms 587 MHz` (after animation ended).
+>   - `gpu_boost=1`: **`t=100ms 525 MHz`** (`OPEN_SETTINGS_1`) and **`t=100ms 587 MHz`** (`FAST_HOME_SWIPE`), cleanly returning to **`305 MHz` (`opp=1`)** at idle (`boost=1/0/10`, `slumber=1/0/2/2/0/0/0`, `errs=0`).
 
 | Tier | Duration | SoC / Batt Temp | `backboardd` / `SpringBoard` / `thermald` | CPU / GPU MHz | Key Counters |
 | --- | --- | --- | --- | --- | --- |
