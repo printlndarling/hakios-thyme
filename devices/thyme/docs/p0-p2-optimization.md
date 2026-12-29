@@ -13,6 +13,7 @@ All code changes were isolated on separate branches, measured independently, and
 - SM8250 `0x20`-byte `rpmh-stats` stride & PSCI 1.1 probe: `97d8070e` (`kern.hakios.psci_info`, `psci_test`)
 - Default-off EL3 `PSCI_CPU_SUSPEND(0x1)` retention idle: `d57b0da5` (`psci_wfi=1`)
 - Default-off QCA6390 PCIe0 ASPM L1 enable: `7eb1a394` (`wifi_aspm=1`)
+- Default-off SDX55M PCIe2 ASPM L1 enable: `e718f9f8` (`pcie2_aspm=1`)
 
 ---
 
@@ -128,7 +129,7 @@ kern.hakios.psci_wfi_stats: enabled=1 calls=113972 errs=0
 - Default-off **`psci_wfi=1`** (`d57b0da5`) calls `PSCI_CPU_SUSPEND(0x1)` retention directly from `cpu_idle()` via a weak hook in `osfmk/arm64/cpu.c`, live-verified with **`113,972` calls and `0` errors** (zero hangs/panics).
 - `aosd=0`, `cxsd=0`, `ddr=0` confirms retention state `0x1` alone does not rail-collapse the SoC. Remaining blockers for `aosd > 0`:
   1. `qcom,psci-cpu-mode=4` (`rail-pc` with `qcom,is-reset`, EL1 save/restore + broadcast timer `qcom,clstr-tmr-add`).
-  2. Active peripheral votes: display command-mode TE, PCIe0 (`QCA6390` L1.2/M2 — ASPM L1 + Clock PM now implemented behind default-off **`wifi_aspm=1`** `7eb1a394`, live-verified `rc=0x3012000a ep=0x10120002`, 10/10 pings 0% loss), PCIe2 (`SDX55M`), and GPU/GMU.
+  2. Active peripheral votes: display command-mode TE, PCIe0 (`QCA6390` L1.2/M2 — ASPM L1 + Clock PM now implemented behind default-off **`wifi_aspm=1`** `7eb1a394`, live-verified `rc=0x3012000a ep=0x10120002`, 10/10 pings 0% loss), PCIe2 (`SDX55M` — ASPM L1 + Clock PM now implemented behind default-off **`pcie2_aspm=1`** `e718f9f8`, live-verified `rc=0xb023000a ep=0x10230002`), and GPU/GMU.
 
 ---
 
