@@ -28,7 +28,19 @@ sels=3,4,5,6,8,12,15,17,22,27,28,29,33,50,55,57,68,74,79,84
 
 - `backboardd` queried `SupportedFrameInfo` (`selector 74`) once, received `0`, and **never** called `ChangeFrameInfo` (`selector 73`), `Notifications` (`selector 72` type 3 or type 5), or `registerNotificationPort` (`ports=0x0`).
 - `SwapWait` (`selector 6`) is called on every frame (`sel6=1667..7602`).
-- **Conclusion**: iOS 16.5 `20F66` does **not** subscribe to VSync (`type 5`) or FrameInfo (`type 3`) when `sel 74` advertises `0`; QuartzCore paces itself via `SwapBegin`/`SwapEnd`/`SwapWait`. `FrameInfo` porting is deferred until a separate single-variable probe tests advertising `Presentation_time` under iOS 16.5's selector 74 contract.
+- **Conclusion**: iOS 16.5 `20F66` does **not** subscribe to VSync (`type 5`) or FrameInfo (`type 3`) when `sel 74` advertises `0`; QuartzCore paces itself via `SwapBegin`/`SwapEnd`/`SwapWait`.
+
+### P0.1b Live `fb_frameinfo=1` Verification (iOS 16.5 `20F66`, default `0`)
+
+Advertising `"Presentation_time"` on `selector 74` (`scIn=1, scOut=1, stOut=64`) immediately unlocked native Type 3 FrameInfo subscription in iOS 16.5 `backboardd` on the first boot (no Type 5 VSync subscription):
+
+```text
+PRE:  sel6=21  sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=0/0/0 fi=1/10/0/0x1/1:1:64
+POST: sel6=386 sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=0/0/0 fi=1/192/0/0x1/1:1:64
+```
+
+- `sel74=1` (`1:1:64`), `sel73=2` (`mask=0x1`), `ports=0x8` (`1 << 3`), `sel72[3]=1`, **`192` TE-aligned Type 3 FrameInfo messages delivered / `0` errors**.
+- Next step: pair `fb_frameinfo=1` with full `flags`-aware `SwapWait` (`bit 31` non-blocking, `bit 0` on-screen vs retired, `bit 1` drain) and evaluate SM8250 DPU zero-copy scanout (`fb_direct`).
 
 ---
 
