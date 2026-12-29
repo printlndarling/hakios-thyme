@@ -372,7 +372,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# WeatherDaemon's switches for the mobile user (src/weatherprefs.c)
 		$DYN -framework CoreFoundation -o obj/weatherprefs src/weatherprefs.c
 		# Thermal pressure bridge: kern.hakios.thermal_pressure -> com.apple.system.thermalpressurelevel
-		$DYN -o obj/thermald src/thermald.c
+		$DYN -framework CoreFoundation -framework IOKit -o obj/thermald src/thermald.c
 		# fairplayd's two Mach service names, answered by a logger (src/fairplaystub.c; FAIRPLAYSTUB=1 scene)
 		if [ -n "${FAIRPLAYSTUB:-}" ]; then
 			# (the SDK has no libxpc to link: the calls resolve from the system's own at run time)

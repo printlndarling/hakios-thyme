@@ -429,6 +429,7 @@ SYSSLEEP	arg	syssleep	CPU, memory and boot	k	(patch)
 SYSTRACE	arg	systrace	CPU, memory and boot	k	(patch),user_exception_trace.c	
 SYSTRACE_NAME	arg	systrace_name	CPU, memory and boot	k	(patch)	
 THERMAL_BATTERY_STOP	arg	thermal_battery_stop	Chip, thermal and PMIC	k	hakios.thyme_thermal.c	
+THERMAL_HID	arg	thermal_hid	User space	u	inject.c	expose virtual HID temperature sensors for SoC and battery (default 0)
 THERMAL_LOG	arg	thermal_log	Chip, thermal and PMIC	k	hakios.thermal.c	a summary line this often (0: only on a rise; 60)
 THERMAL_RISE_STOP	arg	thermal_rise_stop	Chip, thermal and PMIC	k	hakios.thyme_thermal.c	
 THERMAL_TM0	arg	thermal_tm0	Chip, thermal and PMIC	k	hakios.thermal.c	

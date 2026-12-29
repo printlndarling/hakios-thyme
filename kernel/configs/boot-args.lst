@@ -454,6 +454,7 @@ systrace	k
 systrace_name	k
 thermal	k
 thermal_battery_stop	k
+thermal_hid	u
 thermal_log	k
 thermal_poll	k
 thermal_rise_stop	k

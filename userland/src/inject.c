@@ -957,10 +957,12 @@ extern IOHIDEventRef IOHIDEventCreateCompassEvent(CFAllocatorRef allocator, uint
     uint32_t options);
 extern IOHIDEventRef IOHIDEventCreateAmbientLightSensorEvent(CFAllocatorRef allocator, uint64_t time, uint32_t level,
     uint32_t options);
+extern IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, uint32_t type, uint64_t time, uint32_t options);
 extern IOHIDEventRef IOHIDEventCreateProximtyEvent(CFAllocatorRef allocator, uint64_t time, uint32_t detection_mask,
     uint32_t options);
 extern void IOHIDEventAppendEvent(IOHIDEventRef parent, IOHIDEventRef child, uint32_t options);
 extern void IOHIDEventSetIntegerValue(IOHIDEventRef event, uint32_t field, CFIndex value);
+extern void IOHIDEventSetFloatValue(IOHIDEventRef event, uint32_t field, double value);
 
 #define HID_CLIENT_SIMPLE               4       /* a client that only sends */
 #define HID_CLIENT_RATE_CONTROLLED      3       /* what IOHIDEventSystemClientCreate() makes */
@@ -979,6 +981,11 @@ extern void IOHIDEventSetIntegerValue(IOHIDEventRef event, uint32_t field, CFInd
 #define DIGITIZER_FROM_EDGE_TIP         0x800   /* not a change: this finger came in over an edge of the screen */
 #define FIELD_IS_BUILT_IN               0x4
 #define FIELD_DIGITIZER_DISPLAY_INTEGRATED 0xb0019
+
+#define HID_PAGE_APPLE_VENDOR           0xff00
+#define HID_USAGE_TEMP_SENSOR           0x0005
+#define HID_EVENT_TYPE_TEMPERATURE      15
+#define HID_FIELD_TEMP_LEVEL            ((15u << 16) | 0u)
 
 #define MAX_FINGERS     10
 
@@ -1026,6 +1033,7 @@ struct service {
 	CFMutableDictionaryRef properties;
 	volatile bool opened;
 	int report_interval_us;
+	int thermal_kind;               /* 0 = none, 1 = SoC hottest, 2 = battery */
 };
 
 /* Dynamic ReportInterval tracking for accel (0), gyro (1), mag (2). */
@@ -1114,9 +1122,59 @@ service_notification(__unused void *target, __unused void *refcon, __unused IOHI
 {
 }
 
+static IOHIDEventRef
+service_copy_event(__unused void *target, void *refcon, __unused IOHIDServiceClientRef service, uint32_t type,
+    __unused IOHIDEventRef matching, __unused uint32_t options)
+{
+	struct service *svc = (struct service *)refcon;
+	double temp_c = 0.0;
+	bool valid = false;
+
+	if (svc == NULL || svc->thermal_kind == 0 || type != HID_EVENT_TYPE_TEMPERATURE) {
+		return NULL;
+	}
+	if (svc->thermal_kind == 1) {
+		int dc = 0;
+		size_t sz = sizeof(dc);
+
+		if (sysctlbyname("kern.hakios.thermal_hottest", &dc, &sz, NULL, 0) == 0 &&
+		    dc > -1000 && dc < 2000) {
+			temp_c = (double)dc / 10.0;
+			valid = true;
+		}
+	} else if (svc->thermal_kind == 2) {
+		char buf[4096];
+		size_t sz = sizeof(buf) - 1;
+
+		if (sysctlbyname("kern.hakios.thermal", buf, &sz, NULL, 0) == 0 && sz > 0) {
+			buf[sz < sizeof(buf) ? sz : sizeof(buf) - 1] = '\0';
+			const char *p = strstr(buf, ", battery ");
+
+			if (p != NULL) {
+				char *end = NULL;
+				double val = strtod(p + 10, &end);
+
+				if (end != p + 10 && val > -50.0 && val < 120.0) {
+					temp_c = val;
+					valid = true;
+				}
+			}
+		}
+	}
+	if (!valid) {
+		return NULL;
+	}
+	IOHIDEventRef ev = IOHIDEventCreate(NULL, HID_EVENT_TYPE_TEMPERATURE, mach_absolute_time(), 0);
+	if (ev != NULL) {
+		IOHIDEventSetFloatValue(ev, HID_FIELD_TEMP_LEVEL, temp_c);
+		IOHIDEventSetIntegerValue(ev, FIELD_IS_BUILT_IN, 1);
+	}
+	return ev;
+}
+
 static const struct virtual_service_callbacks service_callbacks = {
 	.version = 2, .notification = service_notification, .setProperty = service_set_property,
-	.copyProperty = service_copy_property,
+	.copyProperty = service_copy_property, .copyEvent = service_copy_event,
 };
 
 /*
@@ -1131,7 +1189,8 @@ static const struct virtual_service_callbacks service_callbacks = {
  * the service is made again until the server has opened it.
  */
 static IOHIDServiceClientRef
-make_service(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display)
+make_service_ext(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display,
+    int location_id, int thermal_kind)
 {
 	struct service *made = calloc(1, sizeof(*made));
 	IOHIDServiceClientRef service = NULL;
@@ -1157,6 +1216,14 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 	CFDictionarySetValue(properties, CFSTR("Product"), name);
 	CFDictionarySetValue(properties, CFSTR("VendorID"), zero);
 	CFDictionarySetValue(properties, CFSTR("ProductID"), zero);
+	if (location_id != 0) {
+		CFNumberRef loc = number(location_id);
+
+		if (loc != NULL) {
+			CFDictionarySetValue(properties, CFSTR("LocationID"), loc);
+			CFRelease(loc);
+		}
+	}
 	if (display) {
 		CFDictionarySetValue(properties, CFSTR("DisplayIntegrated"), kCFBooleanTrue);
 	}
@@ -1179,6 +1246,7 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 	/* the dictionary stays: it is what service_copy_property() answers from */
 	made->properties = properties;
 	made->report_interval_us = 0;
+	made->thermal_kind = thermal_kind;
 	for (int attempt = 1; attempt <= 20; attempt++) {
 		made->opened = false;
 		service = IOHIDVirtualServiceClientCreateWithCallbacks(client, properties, &service_callbacks, NULL, made);
@@ -1197,6 +1265,19 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 		service = NULL;
 	}
 	return service;
+}
+
+static IOHIDServiceClientRef
+make_service(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display)
+{
+	return make_service_ext(client, product, page, usage, display, 0, 0);
+}
+
+static IOHIDServiceClientRef
+make_thermal_service(IOHIDEventSystemClientRef client, const char *product, int location_id, int thermal_kind)
+{
+	return make_service_ext(client, product, HID_PAGE_APPLE_VENDOR, HID_USAGE_TEMP_SENSOR, false,
+	    location_id, thermal_kind);
 }
 
 /* One frame of the touch screen: the hand, and under it every finger that is down or has just lifted. */
@@ -1355,18 +1436,26 @@ sensor_thread(void *arg)
 	uint64_t last_accel_us = 0, last_gyro_us = 0, last_mag_us = 0;
 	unsigned accel_logged = 0, als_logged = 0, prox_logged = 0, gyro_logged = 0, mag_logged = 0, press_logged = 0;
 	unsigned rear_als_logged = 0, step_logged = 0, orient_logged = 0;
-	bool sensor_dyn = false;
+	bool sensor_dyn = false, thermal_hid = false;
 
 	/* Boot-arg sensor_dyn=1: throttle idle SLPI HID sensor polling/dispatch using ReportInterval (default 0). */
+	/* Boot-arg thermal_hid=1: expose virtual HID temperature sensors for SoC and battery (default 0). */
 	{
 		char arguments[1024] = "";
 		size_t arg_size = sizeof(arguments) - 1;
 
 		if (sysctlbyname("kern.bootargs", arguments, &arg_size, NULL, 0) == 0) {
 			sensor_dyn = strstr(arguments, "sensor_dyn=1") != NULL;
+			thermal_hid = strstr(arguments, "thermal_hid=1") != NULL;
 		}
 		if (sensor_dyn) {
 			say("hakios: sensor: sensor_dyn=1 enabled (dynamic ReportInterval throttling)\n");
+		}
+		if (thermal_hid) {
+			IOHIDServiceClientRef soc_svc = make_thermal_service(client, "HakiOS SoC Thermal", 0x54485301, 1);
+			IOHIDServiceClientRef batt_svc = make_thermal_service(client, "HakiOS Battery Thermal", 0x54484202, 2);
+
+			say("hakios: sensor: thermal HID services soc=%p batt=%p\n", (void *)soc_svc, (void *)batt_svc);
 		}
 	}
 
