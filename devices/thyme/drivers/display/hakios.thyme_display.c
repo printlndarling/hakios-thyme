@@ -768,6 +768,13 @@ hakios_display_backlight_level_2047(void)
 	return (level * THYME_BL_ANDROID_MAX + THYME_BL_MAX_LEVEL / 2) / THYME_BL_MAX_LEVEL;
 }
 
+bool hakios_display_is_blanked(void);
+bool
+hakios_display_is_blanked(void)
+{
+	return display_blanked;
+}
+
 
 /*
  * SM8250 DPU 6.0 command-mode TE synchronization (INTF_1 at 0x0ae6b800).

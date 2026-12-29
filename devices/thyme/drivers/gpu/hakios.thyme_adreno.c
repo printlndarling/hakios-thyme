@@ -129,6 +129,11 @@ static uint32_t gpu_oob_idle;
 static bool gpu_oob_held = true;
 static uint32_t gpu_submit_active;
 static uint32_t gpu_oob_releases, gpu_oob_acquires, gpu_oob_errs;
+static uint32_t gpu_slumber;
+static bool gpu_slumbered;
+static uint32_t gpu_slumber_entries, gpu_slumber_exits, gpu_slumber_errs;
+static uint32_t gpu_slumber_fail_step, gpu_slumber_fail_val;
+extern bool hakios_display_is_blanked(void);
 
 SYSCTL_INT(_kern_hakios, OID_AUTO, gpu_freq_mhz,
     CTLFLAG_RD | CTLFLAG_ANYBODY, &gpu_freq_mhz, 0,
@@ -2070,7 +2075,7 @@ static int
 sysctl_gmu_pm(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
     struct sysctl_req *req)
 {
-	char buf[224];
+	char buf[288];
 	uint32_t cx_gdsc = 0, gx_gdsc = 0, cx_gmu = 0;
 	uint32_t rpmh_pwr = 0, rpmh_ctrl = 0, sptprac = 0, ifpc = 0, cx_busy = 0;
 	bool cx_on = false;
@@ -2089,10 +2094,12 @@ sysctl_gmu_pm(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused in
 		cx_busy = rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS);
 	}
 	snprintf(buf, sizeof(buf),
-	    "freq=%d opp=%d sw=%d cx_on=%d cx_gdsc=%#x gx_gdsc=%#x cx_gmu=%#x rpmh_pwr=%#x rpmh_ctrl=%#x sptprac=%#x ifpc=%#x cx_busy=%#x oob=%u/%d/%u/%u/%u",
+	    "freq=%d opp=%d sw=%d cx_on=%d cx_gdsc=%#x gx_gdsc=%#x cx_gmu=%#x rpmh_pwr=%#x rpmh_ctrl=%#x sptprac=%#x ifpc=%#x cx_busy=%#x oob=%u/%d/%u/%u/%u slumber=%u/%d/%u/%u/%u/%u/%#x",
 	    gpu_freq_mhz, gpu_perf_level, gpu_dvfs_switches, cx_on ? 1 : 0,
 	    cx_gdsc, gx_gdsc, cx_gmu, rpmh_pwr, rpmh_ctrl, sptprac, ifpc, cx_busy,
-	    gpu_oob_idle, gpu_oob_held ? 1 : 0, gpu_oob_releases, gpu_oob_acquires, gpu_oob_errs);
+	    gpu_oob_idle, gpu_oob_held ? 1 : 0, gpu_oob_releases, gpu_oob_acquires, gpu_oob_errs,
+	    gpu_slumber, gpu_slumbered ? 1 : 0, gpu_slumber_entries, gpu_slumber_exits, gpu_slumber_errs,
+	    gpu_slumber_fail_step, gpu_slumber_fail_val);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
 
@@ -2132,7 +2139,9 @@ step_gmu_start(void)
 	if (!cx_ready() || !gmu_space_is_on) {
 		return false;
 	}
-	hfi = (volatile struct hfi_table *)block_uncached(&gmu_hfi);
+	if (hfi == NULL) {
+		hfi = (volatile struct hfi_table *)block_uncached(&gmu_hfi);
+	}
 	if (hfi == NULL) {
 		printf("adreno: %u: the page for the messages is not in one piece\n", step);
 		return false;
@@ -3401,7 +3410,7 @@ gpu_block_stop(void)
 	uint32_t slumber[3] = { 0, 0, 0 };
 	bool power_off = cx_should_be_stopped;
 
-	if (gpu_oob_idle != 0) {
+	if (gpu_oob_idle != 0 && !gpu_slumbered) {
 		lck_mtx_lock(&gpu_hfi_lock);
 		gmu_oob_acquire_locked();
 		lck_mtx_unlock(&gpu_hfi_lock);
@@ -3894,15 +3903,114 @@ gmu_oob_release_locked(void)
 	gpu_oob_releases++;
 }
 
+static void
+gpu_enter_slumber_locked(void)
+{
+	uint32_t slumber[3] = { 0, 0, 0 };
+
+	if (gpu_slumbered || !core_runs || !core_is_on || !gmu_talks ||
+	    gpu_submit_active != 0 || gmu.base == 0) {
+		return;
+	}
+	if (core_scratch.memory == 0 ||
+	    *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT) != gpu_fence) {
+		return;
+	}
+	gmu_oob_acquire_locked();
+	core_bus_halt(false);
+	wr(gmu.base + GMU_HOST2GMU_INTR_SET, 1u << 31);
+	gpu_oob_held = false;
+	core_is_on = false;
+	core_runs = false;
+	hfi_send("\"slumber\"", HFI_PREPARE_SLUMBER, slumber, 3);
+	(void)wait_for(&gmu, GMU_AO_GPU_CX_BUSY_STATUS, 1u << 23, 0, 100);
+	gmu_talks = false;
+	put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 1);
+	gmu_runs = false;
+	gx_off();
+	if (rsc_awake && rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) == 0xeaaae5a0) {
+		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 1);
+		(void)wait_for(&rscc, RSCC_RSC_STATUS0_DRV0, RSCC_ASLEEP, RSCC_ASLEEP, 100);
+		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
+	}
+	rsc_awake = false;
+	gpu_slumbered = true;
+	gpu_slumber_entries++;
+	printf("adreno: slumber: entered (entries=%u gx_gdsc=%#x sptprac=%#x rpmh_pwr=%#x)\n",
+	    gpu_slumber_entries, rd(gpucc.base + GPUCC_GX_GDSCR),
+	    rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS),
+	    rd(gmu.base + GMU_RPMH_POWER_STATE));
+}
+
+static bool
+gpu_exit_slumber_locked(void)
+{
+	uint32_t fail = 0;
+
+	if (!gpu_slumbered) {
+		return true;
+	}
+	if (gpu_slumber_errs >= 3) {
+		return false;
+	}
+	if (hfi != NULL) {
+		bzero((void *)hfi, sizeof(struct hfi_table));
+	}
+	ring_at = 0;
+	ring_sent = 0;
+	if (!step_gmu_firmware()) {
+		fail = 1;
+	} else if (!step_gmu_start()) {
+		fail = 2;
+		gpu_slumber_fail_val = rd(gmu.base + GMU_CM3_FW_INIT_RESULT);
+		wr(gmu.base + GMU_CM3_SYSRESET, 1);
+		gmu_runs = false;
+	} else if (!step_gmu_queues()) {
+		fail = 3;
+	} else {
+		uint32_t gx = rd(gpucc.base + GPUCC_GX_GDSCR);
+		if (gx & GDSC_SW_COLLAPSE) {
+			wr(gpucc.base + GPUCC_GX_GDSCR, gx & ~GDSC_SW_COLLAPSE);
+		}
+		if (!step_core_power()) {
+			fail = 4;
+		} else if (!step_core_start()) {
+			fail = 5;
+		} else if (!step_core_commands()) {
+			fail = 6;
+		}
+	}
+	if (fail == 0) {
+		gpu_slumbered = false;
+		gpu_oob_held = true;
+		gpu_slumber_exits++;
+		printf("adreno: slumber: resumed (entries=%u exits=%u errs=%u)\n",
+		    gpu_slumber_entries, gpu_slumber_exits, gpu_slumber_errs);
+		return true;
+	}
+	gpu_slumber_errs++;
+	gpu_slumber_fail_step = fail;
+	printf("adreno: slumber: RESUME FAILED at step %u val=%#x (errs=%u)\n",
+	    fail, gpu_slumber_fail_val, gpu_slumber_errs);
+	return false;
+}
+
 uint32_t
 hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
 {
 	uint32_t wanted = 26 + 4 * count, room = 0;
 
-	if (gpu_oob_idle != 0) {
+	if (gpu_oob_idle != 0 || gpu_slumber != 0) {
 		lck_mtx_lock(&gpu_hfi_lock);
 		gpu_submit_active++;
-		gmu_oob_acquire_locked();
+		if (gpu_slumbered && !gpu_exit_slumber_locked()) {
+			gpu_submit_active--;
+			lck_mtx_unlock(&gpu_hfi_lock);
+			return 0;
+		}
+		if (gpu_oob_idle != 0) {
+			gmu_oob_acquire_locked();
+		}
 		lck_mtx_unlock(&gpu_hfi_lock);
 	}
 	for (int i = 0; i < 20000; i++) {
@@ -3913,7 +4021,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 		sleep_us(100);
 	}
 	if (room < wanted) {
-		if (gpu_oob_idle != 0) {
+		if (gpu_oob_idle != 0 || gpu_slumber != 0) {
 			lck_mtx_lock(&gpu_hfi_lock);
 			gpu_submit_active--;
 			lck_mtx_unlock(&gpu_hfi_lock);
@@ -3947,7 +4055,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 	ring(gpu_fence);
 	ring_send();
 	gpu_dvfs_submits++;
-	if (gpu_oob_idle != 0) {
+	if (gpu_oob_idle != 0 || gpu_slumber != 0) {
 		lck_mtx_lock(&gpu_hfi_lock);
 		gpu_submit_active--;
 		lck_mtx_unlock(&gpu_hfi_lock);
@@ -3959,9 +4067,14 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 void
 hakios_gpu_ib1(uint64_t *base, uint32_t *remaining)
 {
-	if (gpu_oob_idle != 0) {
+	if (gpu_oob_idle != 0 || gpu_slumber != 0) {
 		lck_mtx_lock(&gpu_hfi_lock);
-		gmu_oob_acquire_locked();
+		if (gpu_slumbered) {
+			(void)gpu_exit_slumber_locked();
+		}
+		if (gpu_oob_idle != 0) {
+			gmu_oob_acquire_locked();
+		}
 		lck_mtx_unlock(&gpu_hfi_lock);
 	}
 	if (base != NULL) {
@@ -3978,9 +4091,14 @@ hakios_gpu_report(const char *why)
 {
 	uint32_t context = smmu_context(&core_space);
 
-	if (gpu_oob_idle != 0) {
+	if (gpu_oob_idle != 0 || gpu_slumber != 0) {
 		lck_mtx_lock(&gpu_hfi_lock);
-		gmu_oob_acquire_locked();
+		if (gpu_slumbered) {
+			(void)gpu_exit_slumber_locked();
+		}
+		if (gpu_oob_idle != 0) {
+			gmu_oob_acquire_locked();
+		}
 		lck_mtx_unlock(&gpu_hfi_lock);
 	}
 
@@ -4311,6 +4429,26 @@ gpu_dvfs_thread(__unused void *parameter, __unused wait_result_t result)
 				target = 3;
 			}
 		}
+		if (gpu_slumber != 0) {
+			if (hakios_display_is_blanked()) {
+				if (!gpu_slumbered && idle_ticks >= 4 && now_submits > 0) {
+					lck_mtx_lock(&gpu_hfi_lock);
+					if (hakios_display_is_blanked() && !gpu_slumbered) {
+						gpu_enter_slumber_locked();
+					}
+					lck_mtx_unlock(&gpu_hfi_lock);
+				}
+				if (gpu_slumbered) {
+					continue;
+				}
+			} else if (gpu_slumbered) {
+				lck_mtx_lock(&gpu_hfi_lock);
+				if (gpu_exit_slumber_locked()) {
+					cur_level = (uint32_t)gpu_perf_level;
+				}
+				lck_mtx_unlock(&gpu_hfi_lock);
+			}
+		}
 		if (gpu_oob_idle != 0 && idle_ticks >= 4 && gpu_oob_held) {
 			lck_mtx_lock(&gpu_hfi_lock);
 			gmu_oob_release_locked();
@@ -4428,6 +4566,7 @@ hakios_adreno_init(void)
 				uint32_t dvfs_en = 1;
 
 				(void)PE_parse_boot_argn("gpu_dvfs", &dvfs_en, sizeof(dvfs_en));
+				(void)PE_parse_boot_argn("gpu_slumber", &gpu_slumber, sizeof(gpu_slumber));
 				if (dvfs_en != 0 && umi_a650 && core_is_on && gmu_talks) {
 					thread_t dvfs_thr;
 
