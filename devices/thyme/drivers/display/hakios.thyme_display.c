@@ -30,6 +30,22 @@ extern void loader_log_putc(char c);
 #define DISPCC_PHYS                hakios_board_addr("dispcc", 0x0af00000UL)
 #define DSI0_PHYS                  hakios_board_addr("dsi0", 0x0ae94000UL)
 #define INTF1_PHYS                 hakios_board_addr("intf", 0x0ae6b800UL)
+#define MDP_PHYS                   hakios_board_addr("mdp", 0x0ae01000UL)
+#define MDP_SIZE                   0x30000UL
+#define MDP_HW_VERSION             0x0000u
+#define MDP_CTL_BASE(i)            (0x1000u + (i) * 0x200u)
+#define MDP_CTL_TOP                0x014u
+#define MDP_CTL_ACTIVE_CFG         0x0e0u
+#define MDP_CTL_INTF_ACTIVE        0x0f4u
+#define MDP_CTL_FETCH_PIPE_ACTIVE  0x0fcu
+#define MDP_VIG_BASE(i)            (0x4000u + (i) * 0x2000u)
+#define MDP_DMA_BASE(i)            (0x24000u + (i) * 0x2000u)
+#define SSPP_SRC_SIZE              0x000u
+#define SSPP_OUT_SIZE              0x00cu
+#define SSPP_SRC0_ADDR             0x014u
+#define SSPP_SRC_YSTRIDE0          0x024u
+#define SSPP_SRC_FORMAT            0x030u
+#define SSPP_SRC_UNPACK_PATTERN    0x034u
 
 #define INTF_TIMING_ENGINE_EN      0x000
 #define INTF_TEAR_MDP_VSYNC_SEL    0x280
@@ -1030,6 +1046,63 @@ sysctl_display_blank(__unused struct sysctl_oid *oidp, __unused void *arg1, __un
 	lck_mtx_unlock(&brightness_mtx);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
+
+static vm_offset_t mdp_base;
+
+static int
+sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[768];
+	int off;
+
+	if (mdp_base == 0) {
+		mdp_base = ml_io_map(MDP_PHYS, MDP_SIZE);
+	}
+	if (mdp_base == 0) {
+		return SYSCTL_OUT(req, "unmapped", 9);
+	}
+	uint32_t hw = rd(mdp_base, MDP_HW_VERSION);
+	off = snprintf(buf, sizeof(buf), "hw=%#x", hw);
+	for (uint32_t i = 0; i < 6 && off > 0 && (size_t)off < sizeof(buf); i++) {
+		uint32_t cb = MDP_CTL_BASE(i);
+		uint32_t intf_act = rd(mdp_base, cb + MDP_CTL_INTF_ACTIVE);
+		uint32_t fetch = rd(mdp_base, cb + MDP_CTL_FETCH_PIPE_ACTIVE);
+		uint32_t top = rd(mdp_base, cb + MDP_CTL_TOP);
+		uint32_t act = rd(mdp_base, cb + MDP_CTL_ACTIVE_CFG);
+		if (intf_act != 0 || fetch != 0) {
+			off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+			    " ctl%u(intf=%#x,fetch=%#x,top=%#x,act=%#x)", i, intf_act, fetch, top, act);
+		}
+	}
+	for (uint32_t i = 0; i < 4 && off > 0 && (size_t)off < sizeof(buf); i++) {
+		uint32_t vb = MDP_VIG_BASE(i);
+		uint32_t addr = rd(mdp_base, vb + SSPP_SRC0_ADDR);
+		if (addr != 0) {
+			off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+			    " vig%u(addr=%#x,src=%#x,out=%#x,str=%#x,fmt=%#x,unp=%#x)",
+			    i, addr, rd(mdp_base, vb + SSPP_SRC_SIZE), rd(mdp_base, vb + SSPP_OUT_SIZE),
+			    rd(mdp_base, vb + SSPP_SRC_YSTRIDE0), rd(mdp_base, vb + SSPP_SRC_FORMAT),
+			    rd(mdp_base, vb + SSPP_SRC_UNPACK_PATTERN));
+		}
+	}
+	for (uint32_t i = 0; i < 4 && off > 0 && (size_t)off < sizeof(buf); i++) {
+		uint32_t db = MDP_DMA_BASE(i);
+		uint32_t addr = rd(mdp_base, db + SSPP_SRC0_ADDR);
+		if (addr != 0) {
+			off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+			    " dma%u(addr=%#x,src=%#x,out=%#x,str=%#x,fmt=%#x,unp=%#x)",
+			    i, addr, rd(mdp_base, db + SSPP_SRC_SIZE), rd(mdp_base, db + SSPP_OUT_SIZE),
+			    rd(mdp_base, db + SSPP_SRC_YSTRIDE0), rd(mdp_base, db + SSPP_SRC_FORMAT),
+			    rd(mdp_base, db + SSPP_SRC_UNPACK_PATTERN));
+		}
+	}
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, dpu_probe,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_dpu_probe, "A", "read-only SM8250 DPU 6.0 CTL and SSPP state");
 
 SYSCTL_PROC(_kern_hakios, OID_AUTO, display_blank,
     CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
