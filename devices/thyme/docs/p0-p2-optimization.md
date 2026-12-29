@@ -1,0 +1,133 @@
+# Xiaomi Mi 10S (`thyme`) — P0–P2 Optimization Report & Audits
+
+Date: 2026-12-29
+Test configuration: UFS standalone `boot_b`, `bootcpu=0 cpus=8`, `fb_hz=60`, `usb_gadget=3`, USB powered/charging (`~3.94 V`, `-166` to `-170 mA` fuel-gauge readout).
+
+All code changes were isolated on separate branches, measured independently, and pushed to `main`:
+- Read-only probes: `df01d43d` (`kern.hakios.fb_probe`, `kern.hakios.soc_sleep`, `kern.hakios.adsp_state`, `sound_state` stage milestones)
+- Intermittent no-sound fix: `43e6a2bc` (`hakios_scm_lock` + `EBUSY (-12)` retry across ADSP / SLPI / Adreno)
+- Display `SwapWait` sync (default off): `e3a9e434` (`fb_swapwait=1`)
+
+---
+
+## P0.1 FrameInfo Probe Verdict (`df01d43d`)
+
+Read-only probe `kern.hakios.fb_probe` on live iOS 16.5 (`20F66`):
+
+```text
+sel6=4797 sel73=0 sel74=1 ports=0x0 sel72=[0,0,0,0,0,0,0,0]
+sels=3,4,5,6,8,12,15,17,22,27,28,29,33,50,55,57,68,74,79,84
+```
+
+- `backboardd` queried `SupportedFrameInfo` (`selector 74`) once, received `0`, and **never** called `ChangeFrameInfo` (`selector 73`), `Notifications` (`selector 72` type 3 or type 5), or `registerNotificationPort` (`ports=0x0`).
+- `SwapWait` (`selector 6`) is called on every frame (`sel6=1667..7602`).
+- **Conclusion**: iOS 16.5 `20F66` does **not** subscribe to VSync (`type 5`) or FrameInfo (`type 3`) when `sel 74` advertises `0`; QuartzCore paces itself via `SwapBegin`/`SwapEnd`/`SwapWait`. `FrameInfo` porting is deferred until a separate single-variable probe tests advertising `Presentation_time` under iOS 16.5's selector 74 contract.
+
+---
+
+## P0.2 `SwapWait` Presentation Sync (`fb_swapwait=1`, default `0`, `e3a9e434`)
+
+Implemented real `IOMobileFramebuffer::waitSwap(uint32_t swapID)` gated behind `fb_swapwait=1` (default `0`). When enabled, `selector 6` blocks until `presenter()` finishes `show()` for `swapID` (200 ms `THREAD_ABORTSAFE` timeout).
+
+### A/B Results (`fb_hz=60`, UFS `boot_b`, USB charging)
+
+| Metric | A: `fb_swapwait=0` | B: `fb_swapwait=1` | Delta (B vs A) |
+|---|---:|---:|---:|
+| Idle 15 s `sel6` delta | `+0` | `+494` (transition tail) | settled at 0 fps |
+| Idle 15 s `gpu_dvfs_switches` delta | `+0` | `+6` | settled at `305 MHz` |
+| Idle 15 s `backboardd` CPU% (CPU time) | `21.7%` (`+3.26 s`) | `23.3%` (cooling from `56.8 °C`) | comparable |
+| Idle 15 s `SpringBoard` CPU% | `0.7%` | `0.5%` | `-0.2%` |
+| Idle 15 s settled SoC temp | `42.8 °C` | `45.9 °C` (from `56.8 °C`) | — |
+| Swipe 15 s (10×) `sel6` delta | `+1584` | `+1607` | `+1.5%` |
+| Swipe 15 s `gpu_dvfs_switches` delta | `+20` | `+18` | `-2` |
+| Swipe 15 s `backboardd` CPU% | `69.3%` | `64.8%` | **`-4.5%`** |
+| Swipe 15 s `SpringBoard` CPU% | `17.7%` | `16.2%` | **`-1.5%`** |
+| Swipe 15 s SoC temp rise | `43.6 → 51.8 °C` (`+8.2 °C`) | `45.9 → 52.6 °C` (`+6.7 °C`) | **`-1.5 °C`** |
+| `SwapWait` waits / timeouts | `0 / 0` | **`1448 / 0`** | **0% timeout** |
+
+`fb_swapwait` remains **default `0`** in `MiniIOMobileFramebuffer.cpp` until extended multi-hour swipe/video soak testing confirms zero regressions.
+
+---
+
+## P0 Intermittent No-Sound Root Cause & Fix (`43e6a2bc`)
+
+- **Root cause**: On a silent boot, `kern.hakios.sound_state` stayed `"init"` and `kern.hakios.battery_from_dsp` was `0`. The new `kern.hakios.adsp_state` probe caught:
+  ```text
+  step=6/11 dsp_started=0 audio_up=0 keep=1 last=step 7 asked RPMh for the audio DSP's rails at level 0
+  ```
+  `adsp`, `slpi`, and `adreno` issue TrustZone `smc #0` (`SCM_PAS_*`) calls concurrently at boot without a shared mutex and without retrying `QCOM_SCM_V2_EBUSY (-12)`.
+- **Fix**: Added global `hakios_scm_lock` in `devices/thyme/drivers/power/hakios.thyme_board.c` and serialized `scm()` / `scm6()` across `hakios.thyme_adsp.c`, `hakios.thyme_slpi.c`, and `hakios.thyme_adreno.c` with up to 30×10 ms retries on `-12` (`EBUSY`). Also added `err=...` reporting to `kern.hakios.adsp_state`.
+- **Verification**: 2 consecutive cold boots brought ADSP and speaker amps up cleanly:
+  ```text
+  kern.hakios.adsp_state: step=11/11 dsp_started=1 audio_up=1 keep=1 err=none last=step 9 took up GLINK
+  kern.hakios.sound_state: on=1 given_up=0 muted=0 starts=1..2 fails=0
+  kern.hakios.sound_err: ok
+  ```
+
+---
+
+## P1.1 Metal Memoryless & `760eb55d` Serialization Audit
+
+- `userland/src/HakiosMetalCA.m:4917` allocates `MTLStorageModeMemoryless` textures as ordinary shared `sysmem` (no tile-memory or UBWC backing) because Adreno renders into system memory in this driver path. Each full-screen `1125×2436` RGBA8 intermediate attachment occupies ~`10.5 MiB` in RAM and incurs full memory bandwidth on load/store.
+- `760eb55d` (`devices/thyme/drivers/gpu/hakios.thyme_gpu.cpp`) enforces:
+  - `MiniIOSurfaceBeginRead()`: waits up to 4 retries for `surface->drawn` fence, then calls `hakios_gpu_from_memory(surface->kpixels, surface->info.allocSize)` (full-surface cache invalidate).
+  - `HakiosGPUUserClient::submit()`: waits up to 50 ms while `surface->display_readers > 0` for any BO marked `MSM_SUBMIT_BO_WRITE`.
+- This eliminated Douyin black bars/tearing and keeps `SystemCheck` Metal Check at **58–60 PASS / 0 CRASH**. Narrowing the cache invalidate/wait to dirty regions or HW fences is deferred until tile/UBWC support is added.
+
+---
+
+## P1.2 SM8250 DPU Dual-Layer HW Composition Feasibility
+
+- `devices/thyme/drivers/display/hakios.thyme_display.c` currently maps only `GCC` (`0x00100000`), `DISPCC` (`0x0af00000`), `DSI0` (`0x0ae94000`), and `INTF1` (`0x0ae6b800`) for DCS backlight (`0x51`) and `INTF_TEAR_*` command-mode TE scanline reads.
+- It does **not** program SDE/DPU SSPP pipes, Layer Mixer (LM), CTL flush/kickoff, or DMA writeback.
+- **Verdict**: Dual-layer HW scanout (like SM8750 DPU direct read) is **not incremental** on `thyme`; it requires full SM8250 SDE SSPP/LM/CTL bring-up and command-mode TE frame-kick coordination. Deferred.
+
+---
+
+## P1.3 GPU DVFS Residency & Software Video
+
+- 1 Hz swipe trace (`kern.hakios.gpu_freq_mhz` / `gpu_perf_level` / `gpu_dvfs_switches`):
+  ```text
+  305(1) -> 305(1) -> 441(3) -> 400(2) -> 441(3) -> 441(3) -> 441(3) -> 441(3) -> 400(2) -> 400(2)
+  ```
+- At desktop idle, GMU reliably drops to `305 MHz` (`perf_level=1`, `0` DVFS switches over 15 s).
+- Video playback currently uses `@apps` VideoToolbox software fallback (`54c5dce5`); `venus` hardware decode (`venus=1..5`) has not yet completed PAS execution / HFI decode.
+
+---
+
+## P1.4 Power Measurement Methodology & 3-Tier Baseline
+
+Measurement rules: fuel-gauge reports (`kern.hakios.battery_current_ma` / `battery_voltage_mv`) and external USB input wattage must **never** be mixed.
+
+| Scenario | Conditions | Fuel-Gauge / CPU / Temp | External Wattmeter (W) |
+|---|---|---|---|
+| Screen-on idle (settled) | `fb_hz=60`, UFS `boot_b`, USB connected, Wi-Fi on | `-166..-170 mA @ 3.94 V` (USB charging), `backboardd ~21.7%`, `42.8–45.9 °C` | Pending (requires inline USB/battery meter) |
+| Desktop swipe (10× / 15 s) | `fb_hz=60`, UFS `boot_b`, USB connected, Wi-Fi on | `backboardd 64.8%` (`fb_swapwait=1`) vs `69.3%` (`0`), `51.8–52.6 °C` | Pending |
+| Screen-off standby | Prior baseline (`CHECKLIST.md`) | `~143 mA`, `40.5–40.9 °C` | Pending |
+
+---
+
+## P1.5 SM8250 AOP Deep Sleep (`0x0c3f0000`) & EL3 PSCI Gap
+
+Read-only `kern.hakios.soc_sleep` maps SM8250 `qcom,rpmh-stats` at `0x0c3f0000`:
+
+```text
+raw h=[000f0040,000f0048,000f00a8,80860000] r0=[64736f61,00000000,00000000,00000000]
+```
+
+- `0x64736f61` is little-endian ASCII **`"aosd"`** at offset `0x48` with `count=0` (`0x0c3f0048`). The table header indicates two `0x30`-byte records (`0x48` and `0x78`), with the next section at `0xa8`.
+- `aosd count=0` confirms SM8250 is **not** entering SoC-level AOSD sleep yet. Primary blockers:
+  1. Missing EL3 `PSCI_CPU_SUSPEND` rail-collapse idle path (currently `WFI` / `CPU0 WFE`).
+  2. Active peripheral votes: display command-mode TE, PCIe0 (`QCA6390` L1.2/M2), PCIe2 (`SDX55M`), and GPU/GMU.
+
+---
+
+## P2 Audits & Productization Summary
+
+- **P2.1 Thermal CLPC Layering**: `thyme` already runs `thermal=1` with live `tsens0/1` readout (`cpu-1-*` limit `75 °C`, stop `115 °C`, `battery_stop=40 °C`) and EPSS throttling. Next step is bridging read-only `tsens` / battery thermal zones into iOS `thermalmonitord`/CLPC while keeping local safety limits authoritative and reporting uncalibrated power caps as unsupported.
+- **P2.2 Goodix FOD / BiometricKit (iOS 16.5 Static Audit & No-SEP Boundary)**: Persistent `HKS2` keybag + RFC 3394 keychain and BFU lockscreen are operational. `goodix,fingerprint` GPIOs (`10/23/24`) are surveyed only; `BiometricKit` integration requires a device-specific Goodix SPI/HAL daemon (distinct from K90's `mi_fp`+`QBT` stack) and explicit documentation that without hardware SEP, biometric matching is software-trusted rather than SEP-isolated.
+- **P2.3 Productization**:
+  - Publish SHA-256 checksums alongside every release artifact.
+  - Keep `README.md`, `docs/i18n/README.en.md`, and `devices/thyme/CHECKLIST.md` strictly aligned with live hardware state (leading with zero-VM FairPlay App Store owned-app downloads and cable-free UFS dual-boot).
+  - Recommended GitHub topics: `arm64`, `ios`, `xnu`, `qualcomm`, `sm8250`, `xiaomi-mi-10s`, `device-porting`, `hakios`.
+  - 2-minute one-take demo script: cold boot OpenCore menu → SpringBoard unlock → Wi-Fi/5G/VoLTE call → Baidu Maps Metal rendering → Camera rear/front switch → App Store owned-app launch → USB `05ac:12a8` i4Tools detection.
