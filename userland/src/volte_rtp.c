@@ -391,7 +391,8 @@ static void rx_write_pcm(CallSession *s, const int16_t *pcm_in, int nsamples,
         int32_t prev = *prev_sample;
         for (int k = 0; k < factor; k++) {
             int32_t smp = prev + ((cur - prev) * (k + 1)) / factor;
-            smp >>= 1;
+            /* Speakerphone: -6 dB (>> 1). Earpiece (top 0x42): -18 dB (>> 3, -12 dB vs speaker). */
+            smp >>= earpiece ? 3 : 1;
             if (smp > 32767) smp = 32767;
             if (smp < -32768) smp = -32768;
             int idx = (i * factor + k) * 2;
@@ -411,12 +412,13 @@ static void rx_write_fade_zero(CallSession *s, int16_t *prev_sample, int16_t *st
         *prev_sample = 0;
         return;
     }
+    bool earpiece = (access(VOLTE_EARPIECE_FLAG, F_OK) == 0);
     int32_t cur = *prev_sample;
     memset(stereo48, 0, 960u * HAKIOS_AUDIO_FRAME);
     for (int i = 0; i < 16 && cur != 0; i++) {
         cur = (cur * 3) / 4;
-        int32_t smp = cur >> 1;
-        stereo48[i * 2] = (int16_t)smp;
+        int32_t smp = cur >> (earpiece ? 3 : 1);
+        stereo48[i * 2] = earpiece ? 0 : (int16_t)smp;
         stereo48[i * 2 + 1] = (int16_t)smp;
     }
     *prev_sample = 0;
