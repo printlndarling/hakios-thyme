@@ -362,7 +362,7 @@ uline(unsigned p, bool high)
 	uw(uc.pin[p], 4, 0);
 	uw(uc.pin[p], 0, config | 3u | (high ? 0 : 1u << 9));
 	if (p == 3 && high && !upoll(uc.pin[p], 4, 1, 1, 1000)) return false;
-	delay(5);
+	delay(2);
 	return true;
 }
 
@@ -547,6 +547,17 @@ usensor_write(uint16_t reg, uint16_t value)
 	return ok;
 }
 
+static bool
+usensor_write_burst(uint16_t reg, const uint16_t *values, unsigned count)
+{
+	bool ok = ustart() && uput(uslave) && uput(reg >> 8) && uput(reg);
+	for (unsigned i = 0; ok && i < count; ++i) {
+		ok = uput(values[i] >> 8) && uput(values[i]);
+	}
+	ustop();
+	return ok;
+}
+
 static int
 umode_prepare(unsigned version)
 {
@@ -611,16 +622,31 @@ umode_prepare(unsigned version)
 	hakios_tl("UMI camera: initialize version %#x mode %u (%ux%u) without stream-on (%u+%u writes)\n",
 	    version, mode_n, width, height, counts[0], counts[1]);
 	for (unsigned t = 0; t < 2; ++t)
-		for (unsigned i = 0; i < counts[t]; ++i) {
+		for (unsigned i = 0; i < counts[t];) {
 			const uint8_t *e = selected[t]+12*i;
 			uint16_t reg = (uint16_t)(e[0] | e[1] << 8), value = (uint16_t)(e[2] | e[3] << 8);
+			unsigned us = utab_u32(e+8);
+			if (reg == 0x6f12 && us == 0) {
+				uint16_t burst[32];
+				unsigned n = 0;
+				while (i + n < counts[t] && n < 32) {
+					const uint8_t *ne = selected[t]+12*(i+n);
+					uint16_t nreg = (uint16_t)(ne[0] | ne[1] << 8);
+					if (nreg != 0x6f12 || utab_u32(ne+8) != 0) break;
+					burst[n++] = (uint16_t)(ne[2] | ne[3] << 8);
+				}
+				if (n > 1 && usensor_write_burst(0x6f12, burst, n)) {
+					i += n;
+					continue;
+				}
+			}
 			if (!usensor_write(reg, value)) {
 				hakios_tl("UMI camera: table %u entry %u register %#x NACK\n", t, i, reg);
 				return EIO;
 			}
-			unsigned us = utab_u32(e+8);
 			if (us >= 1000) ums(us/1000);
 			if (us%1000) delay(us%1000);
+			i++;
 		}
 	/* Restore the indirect-write page before verifying direct output registers. */
 	if (!usensor_write(0x6028, 0x4000)) return EIO;
@@ -1382,7 +1408,7 @@ umi_camera_ios_start(unsigned width, unsigned height)
 	}
 	uios_on = true;
 	/* The stream's first frame; the read that follows copies it. */
-	ums(80);
+	ums(40);
 	/*
 	 * (The exposure the session was asked to start with is the one uprobe() applied
 	 * before stream-on; a default written here would be a frame or two the capture
