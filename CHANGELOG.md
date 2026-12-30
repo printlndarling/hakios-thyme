@@ -21,6 +21,14 @@ changes to it; the scripts named fetch the release and put the changes on.
 
 ## [Unreleased] — Xiaomi Mi 10S (`thyme`)
 
+### v0.2.2-alpha (2026-12-30)
+
+- **`devices/thyme/daily.args` & `userland/build.sh`**: restored `touchscreen=1` in `daily.args` and preserved `+x` permissions (`umask 022` + `chmod 0755`) in `PREBUILT=1` builds, fixing Windows unpack `launchd errno 13`
+- **`tools/hakios-diag.py` & `tools/extract-thyme-fw.py`**: added Android 13 `/sys/class/mi_display/disp-DSI-0/panel_info` fallback and missing `fw-*` diagnostic warnings
+- **`kernel/xnuloader` (`prebuilt/loader.efi`)**: starts optional payload `ufsdriver=` before boot menu / A/B switch and shows an explicit splash + USB fallback when `ab_switch_back()` fails, fixing Android menu reboot loop on external FDs without built-in UFS stack
+- **`userland/src/volte_rtp.c`**: attenuated VoLTE earpiece (`0x42`) RX gain by `-12 dB` relative to speakerphone (and muted bottom speaker during fade-out)
+- **`devices/thyme/docs/p0-p2-optimization.md` & `CHECKLIST.md`**: added SM8250 DPU 6.0 dual-layer hardware composition feasibility assessment (`2455/2455` single-layer swaps on iOS 16.5; deferred until `venus` video overlay)
+
 ### 2026-12: Graphics, Dual-Boot, Ecosystem & Repo Cleanup
 
 - **App OpenGL ES 3.2 (`EAGLContext`)**: aligned `struct eagl` with Darwin `_EAGLContextPrivate`, added non-window-server Mesa passthrough in `eagl.c`, lazy-loaded `libhakios.gl.dylib` in `inject_hfr.c`, hooked `+[EAGLContext setCurrentContext:]` with balanced `CFRetain`, and implemented double-buffered `IOSurface` `renderbufferStorage:fromDrawable:` / `presentRenderbuffer:` (`SystemCheck` GPU Check: **13 → 60 PASS**, including `es2/es3.screen`, 4× MSAA, GLKit, ETC2/ASTC/DXT)

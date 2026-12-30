@@ -1,7 +1,7 @@
-Built 2026-12-30 07:53 UTC from this tree.
+Built 2026-12-30 11:24 UTC from this tree.
 
 d320cdfda8d75abf4ee282630fdbd33c56f6a08fe5419bdb2bff5ef159cb76fe  prebuilt/hakios-kernel
-502c9faf1159b37f99deef4be2afd4ab1c5dfd9a62ea8a0549713479b584637f  prebuilt/loader.efi
+dd596a84ed4d032dfa8f056fae6178af68f473538e703946c542888b7c09d215  prebuilt/loader.efi
 cf3e67e39e83ef62a1fa72842fb5af1b7ae0103f0a14786a03766d6e54a67f5c  prebuilt/userland/child
 3a8c46c6e9e138e6788334b1e2f4ca4b982bd4cbe9abc08606c4de90459afe28  prebuilt/userland/cpu_test
 c1d547a78d2ba0b6d08c2406291f0f97022ce9ff220f145c655ad683edf8483d  prebuilt/userland/HakiosAudio
