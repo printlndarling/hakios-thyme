@@ -287,11 +287,16 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 
 | Tier | Duration | SoC / Batt Temp | `backboardd` / `SpringBoard` / `thermald` | CPU / GPU MHz | Key Counters |
 | --- | --- | --- | --- | --- | --- |
-| **Screen-ON Idle** | 20 s settled | **`46.3 °C`** / `34 °C` *(was 50.2–51.4 °C)* | **`2.8%`** / **`0.3%`** / `0.0%` *(was 44–46% / 2%)* | `300/710/844` / `305` | `psci_wfi=1,932,677/0`, `ifpc=0x9c40401`, `oob=2/0/8/7/0`, `touch=979/0` |
-| **Desktop Swipe** | 10 × 180 ms | `46.7 → 56.1 °C` | — | `300/1286/1516` / `400` | `sel6=5991 → 6943` (`+952`), `sw=0/0/0` |
-| **Screen-OFF Standby** | 25 s blanked | **`46.3 °C`** / `34 °C` | — | `300/710/844` / `305` | `display_blank=1 off=3 on=2 errs=0`, `psci_wfi=2,183,850/0`, `oob=2/0/10/9/0`, `aosd=0` |
+| **Screen-ON Idle (`fb_direct=2`)** | 30 s settled (`fb_hz=90`, `pcie2_*` ON, PC USB 500 mA SDP) | `52.6 °C` / `30 °C` (`+520 mA`, `3818 mV`) | `11.1%` / `21.9%` *(post-boot)* / `0.0%` | — / **`305`** (`opp=1`) | `fl=0`, `zc=1248/3/0` (`99.76%`), `fb_probe zc=1251/0/0`, `cb4 fsr=0x400`, `wdt_pets=12` |
+| **Desktop Swipe (`fb_direct=2`)** | 4 × 220 ms | `55.3 °C` / `30 °C` | — | — / **`400`** (`opp=2`) | `fl=0`, `flip=+169` (`pending=+16`), `zc=1415/3/0` (`99.79%`), `sw=2/2/0`, `fi=1/1424/0` |
+| **Screen-OFF Standby (`fb_direct=2` + `psci_pc=1`)** | 45 s settled (`backlight_factor=0`) | **`42.4 °C`** / `31 °C` (**`+61 mA`**, `3980 mV`) | — | — / **`305`** (GX collapsed) | `gx_gdsc=0x222801`, `slumber=1/1/4/3/0`, `psci_pc=5207/5204/0`, `psci_wfi=486,191/0`, `aosd=0` |
+
+> **P1 Metal `memoryless` & `IOSurface` Serialization Audit**:
+> - `userland/src/HakiosMetalCA.m:4917` explicitly notes Adreno draws in sysmem and backs `MTLStorageModeMemoryless` textures with shared memory (preventing nil-texture crashes on CoreAnimation blur/backdrop passes).
+> - `metal_gmem=1` (opt-in tiled GMEM rendering) remains default-off because CoreAnimation passes (~23 draws) ran **5.0 ms in GMEM vs 0.13 ms in sysmem** (`7.1 ms` tour regression; texture sampling from GMEM runs at ¼ rate).
+> - In-flight GPU safety is enforced by `IOSurfaceIncrementUseCount` / `DecrementUseCount` (`d181db49`, `HakiosMetalCA.m:7930-7948`) and GPU-write/display-read serialization (`760eb55d`), fixing Douyin black bars/tearing without introducing DPU `fb_direct=2` stalls (`cb4 fsr=0x400`, `sw=2/2/0`).
 
 ### Remaining Engineering Items (External / Long-Cycle)
-1. **P1.5c Deep Sleep (`aosd > 0`)**: `CPU1..7` `rail-pc` (`0x40000004`, `psci_pc=1`) and GPU GX slumber (`gpu_slumber=1`) are done; remaining blocker for `aosd > 0` is `CPU0` `rail-pc` with SM8250 broadcast timer (`qcom,clstr-tmr-add`) + `llcc-off` (`0x4000240c`).
+1. **P1.5c Deep Sleep (`aosd > 0`)**: `CPU1..7` `rail-pc` (`0x40000004`, `psci_pc=1`) and GPU GX slumber (`gpu_slumber=1`) are done; remaining blocker for `aosd > 0` is `CPU0` `rail-pc` with SM8250 broadcast timer (`qcom,clstr-tmr-add`) + `llcc-off` (`0x4000c244`).
 2. **P2.2 Goodix FOD**: requires QTEE TA / TZ power-enable path (`GPIO 10/23` are TZ/XPU-guarded) and staging `biometrickitd` / `BiometricKit*.framework` from the iOS 16.5 `20F66` IPSW.
-3. **HW/FW & Instrumentation**: `venus` PAS/SMMU/HFI hardware decode, SM8250 SDE/DPU dual-layer direct scanout (eliminates 10.1 MB CPU `blitPanel()` fast-scroll ghosting in the 2.76 ms 90 Hz TE window), and unplugged / external USB wattmeter W baseline.
+3. **HW/FW & Instrumentation**: `venus` `200 MHz` `MVS0` PLL / `mmcx` / `video-mem` NOC vote & XTSS reset (to clear `CPU_CS_SCIACMDARG0 == 0` under `venus=6`), SM8250 SDE/DPU dual-layer direct scanout, and unplugged / external USB wattmeter W baseline.

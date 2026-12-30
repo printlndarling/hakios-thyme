@@ -56,7 +56,7 @@
 
 | 状态 | 模块 | 说明 |
 | :---: | --- | --- |
-| ✅ | **OLED 显示** | 6.67" 1080×2340 OLED，60/90 Hz（实测 `89.08–89.33 Hz`）TE 同步、DCS 亮度与防黑屏下限；支持默认关闭的 `disp_blank=1|2` 息屏真关显（DCS `0x28+0x10`/`0x11+0x29`）、`dl_scroll_max=1` 慢拖 90 Hz、`fb_swapwait=1|2`、`fb_frameinfo=1`（iOS 16.5 Type 3 TE 同步）与 `fb_direct=1`（SM8250 DPU 6.0 `VIG0` + `apps_smmu` `CB4` 零拷贝翻页，1,108 次零错误） |
+| ✅ | **OLED 显示** | 6.67" 1080×2340 OLED，60/90 Hz（实测 `89.08–89.33 Hz`）TE 同步、DCS 亮度与防黑屏下限；支持默认关闭的 `disp_blank=1|2` 息屏真关显（DCS `0x28+0x10`/`0x11+0x29`）、`dl_scroll_max=1` 慢拖 90 Hz、`fb_swapwait=1|2`、`fb_frameinfo=1`（iOS 16.5 Type 3 TE 同步）、`fb_direct=1`（SM8250 DPU 6.0 `VIG0` + `apps_smmu` `CB4` 零拷贝翻页，1,108 次零错误）与 `fb_direct=2`（4-slot `IOSurface` 零拷贝直扫 + `QSEED3` v3.0 硬件缩放 `1125×2436 → 1080×2340`，99.79% 缓存命中、`fl=0`、零故障） |
 | ✅ | **GPU OpenGL ES 3.2** | Adreno 650 Mesa/Freedreno + GMU DVFS（305–587 MHz）；App 侧 `EAGLContext` + `CAEAGLLayer` 上屏已通，GPU Check **60 PASS / 8 FAIL（ES1/sharegroup）/ 5 SKIP / 1 CRASH**；新增 `kern.hakios.gmu_pm` 与默认关闭的 `gpu_oob_idle=1|2`、`gpu_slumber=1`（息屏 GX 断电、`3/3` 零错误恢复）与 `gpu_boost=1`（0 ms 触控/提交升频至 `525 MHz`） |
 | 🟡 | **Metal 图形栈** | `userland/metal` + `HakiosMetalCA` 支持 `/var/jb/Applications` 与 `/var/hakios/jb/Applications`（百度地图渲染正常），已补齐在途命令缓冲 `IOSurfaceIncrementUseCount` 与 GPU/显示读写串行化（修复抖音画面黑条/撕裂）及 `@apps` 通用 VideoToolbox 软解回退；Metal Check **58–60 PASS / 0 CRASH**，`metal.mps`/`cvtexture`/`spritekit` 持续补齐 |
 | ✅ | **触控与物理按键** | FocalTech `FTS521` 多点触控与边缘手势；支持可调 `touch_i2c_us`（实测 `2` 零错误、`kern.hakios.touch_stats`）与默认关闭的 `touch_raw=1` 轻滑直通；电源键、音量键、组合键截屏与唤醒正常 |
@@ -78,8 +78,8 @@
 | :---: | --- | --- |
 | 🟡 | **前后摄与闪光灯** | 后摄 108 MP `S5KHMX`（27 MP 输出 + `AK7377` AF/AE/锐度与变焦优化）、前摄 `S5K3T2` 切换、PM8150L 闪光灯与 `mediaserverd` 闪退修复已验证；预览帧率、录像、副摄与 OIS 伺服推进中 |
 | ✅ | **音频与线性马达** | 双 `CS35L41` 立体声外放（全局 `hakios_scm_lock` + `EBUSY (-12)` 重试修复冷启动偶发无声、瞬态 I2C 复位与音量重试）+ 顶部听筒通话实时切换、单声道 ADC1 低噪录音（`-47.9 dBFS`）、`AW8697` CoreHaptics 线性震动 |
-| 🟡 | **CPU、电池与温控** | 7 核在线 + EPSS 调频（8 核 RAM 启动已验证），`cpu_boost=1|2`、`pmic_fg=2`（`kern.hakios.pmic_fg_live`）、`thermald` 桥接 `com.apple.system.thermalpressurelevel`、`thermal_hid=1` 虚拟 HID 温度传感器（SoC/电池）、`psci_wfi=1` EL3 保持态空闲、`psci_pc=1`（`CPU1..7` `rail-pc` `0x40000004`，4 小时息屏实测 `859,979` 次热复位唤醒零错误、`38.9 °C`、`+53 mA`）与 `kern.hakios.soc_sleep`（SM8250 `0x20` 字节 rpmh-stats）已验证；`CPU0` 广播定时器（`aosd > 0`）与 33 W/无线快充推进中 |
-| 🟡 | **CDSP 与视频 VPU** | `ADSP` / `SLPI` / `CDSP` TZ 启动与 FastRPC 已通；Venus VPU 时钟/电源门控与非安全 DMA 已验证，硬解/硬编待通 |
+| 🟡 | **CPU、电池与温控** | 7 核在线 + EPSS 调频（8 核 RAM 启动已验证），`cpu_boost=1|2`、`pmic_fg=2`（`kern.hakios.pmic_fg_live`）、`thermald` 桥接 `com.apple.system.thermalpressurelevel`、`thermal_hid=1` 虚拟 HID 温度传感器（SoC/电池）、`psci_wfi=1` EL3 保持态空闲、`psci_pc=1`（`CPU1..7` `rail-pc` `0x40000004`，4 小时息屏实测 `859,979` 次热复位唤醒零错误、`38.9 °C`、`+53 mA`）、`qtimer_probe`（SM8250 QTimer Frame 0 / SPI 40 路由 `CPU0` 已验证）与 `kern.hakios.soc_sleep`（SM8250 `0x20` 字节 rpmh-stats）已验证；`CPU0` `rail-pc` / `llcc-off`（`0x4000c244`，`aosd > 0`）与 33 W/无线快充推进中 |
+| 🟡 | **CDSP 与视频 VPU** | `ADSP` / `SLPI` / `CDSP` TZ 启动与 FastRPC 已通；Venus VPU `venus=6` 已打通 SMMU `CB8`/`SMR6` 零故障映射、`PAS_AUTH_AND_RESET(9)`、`SET_REMOTE_STATE(1,0)`、IRIS2 `hw=0x6010000a` 与干净 AXI 停止/关闭，HFI `SYS_INIT` 待补 `200 MHz` PLL / `mmcx` / NOC 投票 |
 | ✅ | **调试与主机连接** | LAN SSH、独立 `boot_b` `usb_gadget=3`（`05ac:12a8` + `lockdown-usb` + 自动配对）与爱思助手/系统 `usbmuxd` 共存及 `hdb --usb`（优先经 `usbmuxd`，兜底 `usb_gadget=2` `libusb-1.0`/WinUSB、`hdb_ssh` 自动重试）、流式安装 |
 
 ---
