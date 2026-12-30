@@ -2700,6 +2700,7 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableClearFlushAt, kClearFlushValue, false);
     waitForWord(stream, table + kTableClearFlushAt, kClearFlushValue);
     event(stream, PC_CCU_INVALIDATE_COLOR);
+    event(stream, CACHE_INVALIDATE);
     stream.waitForIdle();
     passTail(stream, table, o, false);
     return true;
@@ -2735,6 +2736,7 @@ void encodeBytes(pm4::Stream& stream, uint64_t from, uint64_t to, uint64_t lengt
     eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableClearFlushAt, kClearFlushValue, false);
     waitForWord(stream, table + kTableClearFlushAt, kClearFlushValue);
     event(stream, PC_CCU_INVALIDATE_COLOR);
+    event(stream, CACHE_INVALIDATE);
     stream.waitForIdle();
     passTail(stream, table, o, false);
 }
