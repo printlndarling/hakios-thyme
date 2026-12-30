@@ -104,23 +104,32 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    env -u SHARE REST=1 BLUETOOTH=1 ADSP=1 GL=1 STOREFRONT=1 DEVICE=thyme \
      METAL_PLUGIN=ca NO_JB=1 FLASHBOOT=1 CRYPTEXES=flash SLPI=1 RC_JOBS=rc.jobs.ssh ./build.sh
    ```
-5. 打包独立引导镜像 `xnu-standalone.img`（用于 `boot_b`）：
+5. 打包独立引导镜像 `xnu-standalone.img`（用于 `boot_b`，默认使用经真机验证的 [`devices/thyme/daily.args`](../devices/thyme/daily.args)；若屏幕出现异常闪烁或需保守排错，可改用 [`devices/thyme/ram.args`](../devices/thyme/ram.args) 并将 `fb_hz=60`）：
    ```sh
    mkdir -p out/thyme-darwin
    cp userland/root.apfs out/thyme-darwin/root-flash-nojb.apfs
    cp userland/flashboot.apfs out/thyme-darwin/flashboot-nojb.apfs
-   ARGS=$(sed -E 's/(^| )bootcpu=7( |$)/\1bootcpu=0\2/; s/(^| )cpus=7( |$)/\1cpus=8\2/' devices/thyme/ram.args)
+   ARGS=$(sed -E 's/(^| )bootcpu=7( |$)/\1bootcpu=0\2/; s/(^| )cpus=7( |$)/\1cpus=8\2/' devices/thyme/daily.args)
    python3 kernel/xnuloader/mkpayload.py \
      -o out/thyme-darwin/standalone-payload.bin \
      loader.efi=kernel/xnuloader/loader-thyme.efi \
      kernel=./hakios-kernel \
      ramdisk=out/thyme-darwin/root-flash-nojb.apfs \
      resident=out/thyme-darwin/flashboot-nojb.apfs \
-     --cmdline "$ARGS small_cores_after=0 ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2"
+     --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2 usb_gadget=3"
    python3 tools/scripts/mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
      --shim out/thyme-boot/shim.bin -p out/thyme-darwin/standalone-payload.bin \
      -o out/thyme-darwin/xnu-standalone.img
    ```
+
+> **已知问题、面板批次与构建混搭警示**：
+> - **屏幕批次与异常闪烁**：小米 10S 存在原厂 `42_02_0a` / `42_02_0b` 与售后替换屏；未知/第三方屏强开 `fb_hz=90` 可能引发闪烁或色偏，请先跑预检确认并保底使用 `fb_hz=60`。`fb_direct=2` 已内置 DPU 6.0 硬件指纹自检守卫，若底包 `abl` 初始状态不符会自动回退到标准兼容路径。
+> - **严禁混搭产物与跨版本固件**：`prebuilt/` 仅包含内核、`loader.efi` 与基础 dylib，**不含**完整 `root.apfs`/`system.apfs` 或厂商固件。混用旧版用户态镜像或他机提取的 `fw-*` 可能导致卡顿、无声或 PIL 鉴权失败；请始终使用同一提交构建产物与本机提取的固件。
+> - **一键脱敏诊断**：反馈卡顿、闪烁或启动问题前，请运行：
+>   ```sh
+>   python3 tools/hakios-diag.py
+>   ```
+>   脚本会自动从 ADB/SSH 采集面板批次、启动参数、`dpu_probe`/`fb_probe`/`gmu_pm` 并自动脱敏（隐藏 MAC/IMEI/邮箱/序列号/密码），可直接粘贴至 GitHub Bug Report。
 
 > **OpenCore 选 iOS 卡住 / 无法进系统的常见原因**：
 > 1. `xnu-standalone.img` 未压缩体积超过 `66,030,000 B`（须控制在限制内）。

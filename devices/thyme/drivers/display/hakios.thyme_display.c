@@ -1152,6 +1152,37 @@ hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
 		dpu_smmu_err = 4;
 		return false;
 	}
+	/* Hardware fingerprint self-check: refuse fb_direct on mismatched ABL/DPU state. */
+	if (mdp_base == 0) {
+		mdp_base = ml_io_map(MDP_PHYS, MDP_SIZE);
+	}
+	if (mdp_base == 0) {
+		dpu_smmu_err = 7;
+		tell("display: fb_direct guard refused (err=7 mdp unmapped); falling back to safe path\n");
+		return false;
+	}
+	uint32_t g_hw = rd(mdp_base, MDP_HW_VERSION);
+	uint32_t g_intf = rd(mdp_base, MDP_CTL_BASE(0) + MDP_CTL_INTF_ACTIVE);
+	uint32_t g_fmt = rd(mdp_base, MDP_VIG_BASE(0) + SSPP_SRC_FORMAT);
+	uint32_t g_unp = rd(mdp_base, MDP_VIG_BASE(0) + SSPP_SRC_UNPACK_PATTERN);
+	uint32_t g_out = rd(mdp_base, MDP_VIG_BASE(0) + SSPP_OUT_SIZE);
+	uint32_t g_fsr = rd(dpu_smmu_cb4, DPU_SMMU_CB_FSR);
+	if (g_hw != 0x60000000u) {
+		dpu_smmu_err = 7;
+	} else if (g_intf != 0x2u) {
+		dpu_smmu_err = 8;
+	} else if (g_fmt != 0x237ffu || g_unp != 0x3020001u) {
+		dpu_smmu_err = 9;
+	} else if (g_out != ((2340u << 16) | 1080u)) {
+		dpu_smmu_err = 10;
+	} else if ((g_fsr & 0x7eu) != 0) {
+		dpu_smmu_err = 11;
+	}
+	if (dpu_smmu_err != 0) {
+		tell("display: fb_direct guard refused (err=%u hw=%#x intf=%#x fmt=%#x unp=%#x out=%#x fsr=%#x); falling back to safe path\n",
+		    dpu_smmu_err, g_hw, g_intf, g_fmt, g_unp, g_out, g_fsr);
+		return false;
+	}
 	if (dpu_pt_va == 0) {
 		if (kmem_alloc(kernel_map, &dpu_pt_va, 16u * 4096u,
 		    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
