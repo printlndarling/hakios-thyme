@@ -64,8 +64,8 @@ extern char **environ;
 #define RW_ANI_DEFAULT_STATE_DIR "/private/var/hakios_sapd/adi"
 #define RW_ANI_PROFILE_NAME      "adi.pb"
 #define RW_ANI_STORE_PROF_NAME   "adi.pb"
-#define RW_ANI_PROV_CLIENT_INFO  "<MacBookPro13,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-#define RW_ANI_PROV_USER_AGENT   "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
+#define RW_ANI_PROV_CLIENT_INFO  "<iPhone10,3> <iPhone OS;16.5;20F66> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+#define RW_ANI_PROV_USER_AGENT   "akd/1.0 CFNetwork/1408.0.4 Darwin/22.5.0"
 #define RW_ANI_PROV_APP_NAME     "Setup"
 #define RW_ANI_STORE_USER_AGENT  "Configurator/2.17 (Macintosh; OS X 15.2; 24C101) AppleWebKit/0620.1.16.11.6"
 #define RW_ANI_STORE_FINISH_URL  "https://auth.itunes.apple.com/auth/v1/otp/1.5/finish"
@@ -1541,6 +1541,7 @@ struct AnisetteState {
 	std::string state_dir = RW_ANI_DEFAULT_STATE_DIR;
 	apple_auth::HardwareId hw{};
 	std::string device_id;
+	std::string serial_number;
 	std::string local_user_hash;
 	std::string store_guid;
 	std::string routing_info = RW_ANI_DEFAULT_RINFO;
@@ -1573,6 +1574,15 @@ struct AnisetteState {
 		}
 	}
 
+	static std::string make_synthetic_serial(const apple_auth::HardwareId &hw_id) {
+		static const char kB32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+		std::string s = "F2L";
+		for (size_t i = 0; i < 7; i++) {
+			s.push_back(kB32[hw_id[i % hw_id.size()] & 31u]);
+		}
+		return s;
+	}
+
 	void ensure_identity_locked(void) {
 		if (device_id.empty() || local_user_hash.empty()) {
 			arc4random_buf(hw.data(), hw.size());
@@ -1581,6 +1591,9 @@ struct AnisetteState {
 			local_user_hash = bytes_to_hex(lu_raw, sizeof(lu_raw), true);
 			device_id = [[[NSUUID UUID] UUIDString] UTF8String];
 			routing_info = RW_ANI_DEFAULT_RINFO;
+		}
+		if (serial_number.empty()) {
+			serial_number = make_synthetic_serial(hw);
 		}
 		if (store_guid.empty()) {
 			uint8_t g_raw[6];
@@ -1593,6 +1606,7 @@ struct AnisetteState {
 		NSDictionary *d = @{
 			@"hw_hex": rw_safe_nsstr(bytes_to_hex(hw.data(), hw.size(), false).c_str(), @""),
 			@"device_id": rw_safe_nsstr(device_id.c_str(), @""),
+			@"serial_number": rw_safe_nsstr(serial_number.c_str(), @""),
 			@"local_user_hash": rw_safe_nsstr(local_user_hash.c_str(), @""),
 			@"store_guid": rw_safe_nsstr(store_guid.c_str(), @""),
 			@"rinfo": rw_safe_nsstr(routing_info.c_str(), @RW_ANI_DEFAULT_RINFO),
@@ -1612,6 +1626,7 @@ struct AnisetteState {
 		NSDictionary *d = (NSDictionary *)obj;
 		NSString *hwHex = d[@"hw_hex"];
 		NSString *devId = d[@"device_id"];
+		NSString *srl = d[@"serial_number"];
 		NSString *lu = d[@"local_user_hash"];
 		NSString *sg = d[@"store_guid"];
 		NSString *ri = d[@"rinfo"];
@@ -1623,6 +1638,11 @@ struct AnisetteState {
 		if (!hex_to_bytes(hwHex.UTF8String, parsed_hw.data(), parsed_hw.size())) return;
 		hw = parsed_hw;
 		device_id = devId.UTF8String;
+		if ([srl isKindOfClass:[NSString class]] && srl.length > 0) {
+			serial_number = srl.UTF8String;
+		} else {
+			serial_number = make_synthetic_serial(hw);
+		}
 		local_user_hash = lu.UTF8String;
 		if ([sg isKindOfClass:[NSString class]] && sg.length > 0) {
 			store_guid = sg.UTF8String;
@@ -1635,12 +1655,19 @@ struct AnisetteState {
 		if (read_whole_file(prof_path(), pb, 65536u)) {
 			try {
 				auto p = apple_auth::Profile::import_file(
-				    apple_auth::ByteView(pb.data(), pb.size()), hw, RW_ANI_PROFILE_NAME);
-				profile = std::make_unique<apple_auth::Profile>(std::move(p));
-				fprintf(stderr, "[redwood_anisetted] loaded persisted ADI profile (%zu B, rinfo=%s)\n",
-				    pb.size(), routing_info.c_str());
+				    apple_auth::ByteView(pb.data(), pb.size()), hw, RW_ANI_PROFILE_NAME,
+				    apple_auth::ProfilePlatform::iphone);
+				if (p.platform() != apple_auth::ProfilePlatform::iphone) {
+					fprintf(stderr, "[redwood_anisetted] migrating legacy platform=%u ADI profile -> iphone\n",
+					    (unsigned)p.platform());
+					profile.reset();
+				} else {
+					profile = std::make_unique<apple_auth::Profile>(std::move(p));
+					fprintf(stderr, "[redwood_anisetted] loaded persisted iPhone ADI profile (%zu B, rinfo=%s)\n",
+					    pb.size(), routing_info.c_str());
+				}
 			} catch (const std::exception &e) {
-				fprintf(stderr, "[redwood_anisetted] persisted profile invalid (%s), will re-provision on demand\n", e.what());
+				fprintf(stderr, "[redwood_anisetted] persisted profile invalid (%s), will re-provision native iPhone ADI\n", e.what());
 				profile.reset();
 			}
 		}
@@ -1678,12 +1705,14 @@ struct AnisetteState {
 			@"User-Agent": @RW_ANI_PROV_USER_AGENT,
 			@"Content-Type": @"application/x-www-form-urlencoded",
 			@"X-Mme-Device-Id": rw_safe_nsstr(device_id.c_str(), @""),
+			@"X-Apple-I-SRL-NO": rw_safe_nsstr(serial_number.c_str(), @""),
 			@"X-Apple-I-MD-LU": rw_safe_nsstr(local_user_hash.c_str(), @""),
 			@"X-MMe-Client-Info": @RW_ANI_PROV_CLIENT_INFO,
 			@"X-Apple-Client-App-Name": @RW_ANI_PROV_APP_NAME,
 			@"X-Apple-I-Client-Time": rw_safe_nsstr(iso_utc_now().c_str(), @""),
 			@"X-Apple-I-TimeZone": @"UTC",
 			@"X-Apple-Locale": @"en_US",
+			@"X-Apple-I-Locale": @"en_US",
 		} mutableCopy];
 
 		long st = 0;
@@ -1728,7 +1757,7 @@ struct AnisetteState {
 		try {
 			apple_auth::ProvisioningSession ps(
 			    apple_auth::ByteView((const uint8_t *)spim.bytes, spim.length),
-			    hw, (uint32_t)time(NULL), apple_auth::ProfilePlatform::mac);
+			    hw, (uint32_t)time(NULL), apple_auth::ProfilePlatform::iphone);
 			std::string cpimB64 = apple_auth::base64(ps.request());
 
 			hdrs[@"X-Apple-I-Client-Time"] = rw_safe_nsstr(iso_utc_now().c_str(), @"");
@@ -1798,6 +1827,8 @@ struct AnisetteState {
 					@"X-Apple-I-Client-Time": rw_safe_nsstr(now.c_str(), @""),
 					@"X-Apple-I-TimeZone": @"UTC",
 					@"X-Apple-Locale": @"en_US",
+					@"X-Apple-I-Locale": @"en_US",
+					@"X-Apple-I-SRL-NO": rw_safe_nsstr(serial_number.c_str(), @""),
 					@"X-Redwood-GSA-Client-Info": @RW_ANI_PROV_CLIENT_INFO,
 					@"X-Redwood-GSA-Device-Id": rw_safe_nsstr(device_id.c_str(), @""),
 				};
@@ -1834,12 +1865,14 @@ struct AnisetteState {
 			@"User-Agent": @RW_ANI_PROV_USER_AGENT,
 			@"Content-Type": @"application/x-www-form-urlencoded",
 			@"X-Mme-Device-Id": rw_safe_nsstr(device_id.c_str(), @""),
+			@"X-Apple-I-SRL-NO": rw_safe_nsstr(serial_number.c_str(), @""),
 			@"X-Apple-I-MD-LU": rw_safe_nsstr(local_user_hash.c_str(), @""),
 			@"X-MMe-Client-Info": @RW_ANI_PROV_CLIENT_INFO,
 			@"X-Apple-Client-App-Name": @RW_ANI_PROV_APP_NAME,
 			@"X-Apple-I-Client-Time": rw_safe_nsstr(iso_utc_now().c_str(), @""),
 			@"X-Apple-I-TimeZone": @"UTC",
 			@"X-Apple-Locale": @"en_US",
+			@"X-Apple-I-Locale": @"en_US",
 		} mutableCopy];
 
 		long st = 0;

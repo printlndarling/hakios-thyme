@@ -460,9 +460,11 @@ align_cpd_dict(NSMutableDictionary *mCpd, NSDictionary *raw, NSDictionary *md)
 	}
 	if (gsaCi != nil) {
 		dict_set_key_ci(mCpd, @"X-MMe-Client-Info", gsaCi);
-		/* Apple GSA rejects iOS App Store capp/cbid/papp/pbid under Mac ADI provisioning with ec=-29004. */
-		dict_remove_key_ci(mCpd, @"capp");
-		dict_remove_key_ci(mCpd, @"cbid");
+		if (![gsaCi containsString:@"iPhone OS"]) {
+			/* Apple GSA rejects iOS App Store capp/cbid under Mac ADI provisioning with ec=-29004. */
+			dict_remove_key_ci(mCpd, @"capp");
+			dict_remove_key_ci(mCpd, @"cbid");
+		}
 		dict_remove_key_ci(mCpd, @"papp");
 		dict_remove_key_ci(mCpd, @"pbid");
 	}
@@ -3445,10 +3447,13 @@ rewrite_outbound_request(NSURLRequest *req)
 		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
 	}
 	/* Preserve native iOS 16.5 akd User-Agent (Darwin/16.7.0 triggers GSA edge 503). */
+	NSString *ci = gsa_client_info_from_raw(raw);
 	if (g_is_akd) {
-		/* Apple GSA rejects iOS appstored client-app headers under Mac ADI provisioning with ec=-29004. */
-		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-Client-App-Name"];
-		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];
+		if (ci == nil || ![ci containsString:@"iPhone OS"]) {
+			/* Apple GSA rejects iOS appstored client-app headers under Mac ADI provisioning with ec=-29004. */
+			[mreq setValue:nil forHTTPHeaderField:@"X-Apple-Client-App-Name"];
+			[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];
+		}
 		[mreq setValue:nil forHTTPHeaderField:@"X-Apple-I-Proxied-Client-Info"];
 	}
 	id tz = raw[@"X-Apple-I-TimeZone"];
@@ -3459,11 +3464,14 @@ rewrite_outbound_request(NSURLRequest *req)
 	if ([loc isKindOfClass:[NSString class]] && [(NSString *)loc length] > 0) {
 		[mreq setValue:(NSString *)loc forHTTPHeaderField:@"X-Apple-Locale"];
 	}
+	id iloc = raw[@"X-Apple-I-Locale"];
+	if ([iloc isKindOfClass:[NSString class]] && [(NSString *)iloc length] > 0) {
+		[mreq setValue:(NSString *)iloc forHTTPHeaderField:@"X-Apple-I-Locale"];
+	}
 	id ctime = raw[@"X-Apple-I-Client-Time"];
 	if ([ctime isKindOfClass:[NSString class]] && [(NSString *)ctime length] > 0) {
 		[mreq setValue:(NSString *)ctime forHTTPHeaderField:@"X-Apple-I-Client-Time"];
 	}
-	NSString *ci = gsa_client_info_from_raw(raw);
 	if (ci != nil) {
 		[mreq setValue:ci forHTTPHeaderField:@"X-MMe-Client-Info"];
 	}
