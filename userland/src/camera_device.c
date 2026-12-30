@@ -497,6 +497,18 @@ stream_of(CMBaseObjectRef o)
 	return derived_storage(o);
 }
 
+static uint32_t g_active_zoom_bits = 0x3f800000u; /* 1.0f */
+
+float
+hakios_camera_current_zoom(void)
+{
+	uint32_t bits = __atomic_load_n(&g_active_zoom_bits, __ATOMIC_RELAXED);
+	float zoom;
+
+	memcpy(&zoom, &bits, sizeof(zoom));
+	return zoom >= 1.0f ? zoom : 1.0f;
+}
+
 static inline float
 stream_zoom(const struct stream *s)
 {
@@ -514,6 +526,7 @@ stream_set_zoom(struct stream *s, float zoom)
 
 	memcpy(&bits, &zoom, sizeof(bits));
 	__atomic_store_n(&s->zoom_bits, bits, __ATOMIC_RELAXED);
+	__atomic_store_n(&g_active_zoom_bits, bits, __ATOMIC_RELAXED);
 }
 
 static int
@@ -1237,8 +1250,8 @@ enum { AF_WATCH, AF_STEADY, AF_CLIMB, AF_SWEEP, AF_FINE_SEARCH, AF_SETTLE };
  */
 #define AF_NEAR         256
 #define AF_FAR          3600
-#define AF_STEP         192
-#define AF_FINE         32
+#define AF_STEP         128
+#define AF_FINE         20
 #define AF_MOVE_MAX     384
 
 struct af {
@@ -1367,7 +1380,7 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 				af->unlike = 0;
 				return;
 			}
-			if (af->sharpness > 0 && ++af->unlike < 30) {
+			if (af->sharpness > 0 && ++af->unlike < 15) {
 				return;
 			}
 		}
@@ -1384,7 +1397,7 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 		}
 		af->last_sharpness = sharpness;
 		af->last_level = level;
-		if (af->steady < 10 && !af->now) {
+		if (af->steady < 4 && !af->now) {
 			return;
 		}
 		af->now = false;
@@ -1415,7 +1428,7 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 		int next = (int)af->at + af->way * AF_STEP;
 		bool end = next < AF_NEAR || next > AF_FAR;
 
-		if (sharpness > af->best_sharpness * 1.02f) {
+		if (sharpness > af->best_sharpness * 1.015f) {
 			af->best = af->at;
 			af->best_sharpness = sharpness;
 			af->worse = 0;
@@ -1455,8 +1468,8 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 			return;
 		}
 		af->state = AF_FINE_SEARCH;
-		af->fine_to = af->best + 5 * AF_FINE > AF_FAR ? AF_FAR : af->best + 5 * AF_FINE;
-		af_go(device, af, af->best > 5 * AF_FINE + AF_NEAR ? af->best - 5 * AF_FINE : AF_NEAR);
+		af->fine_to = af->best + 4 * AF_FINE > AF_FAR ? AF_FAR : af->best + 4 * AF_FINE;
+		af_go(device, af, af->best > 4 * AF_FINE + AF_NEAR ? af->best - 4 * AF_FINE : AF_NEAR);
 		return;
 	}
 	case AF_SWEEP:
@@ -1498,8 +1511,8 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 			return;
 		}
 		af->state = AF_FINE_SEARCH;
-		af->fine_to = af->best + 5 * AF_FINE > AF_FAR ? AF_FAR : af->best + 5 * AF_FINE;
-		af_go(device, af, af->best > 5 * AF_FINE + AF_NEAR ? af->best - 5 * AF_FINE : AF_NEAR);
+		af->fine_to = af->best + 4 * AF_FINE > AF_FAR ? AF_FAR : af->best + 4 * AF_FINE;
+		af_go(device, af, af->best > 4 * AF_FINE + AF_NEAR ? af->best - 4 * AF_FINE : AF_NEAR);
 		return;
 	case AF_FINE_SEARCH:
 		if (sharpness > af->best_sharpness) {

@@ -83,6 +83,20 @@ prewarm_portrait_filter(__unused id self, __unused SEL selector, __unused int ve
 static int torch = -1;                  /* /dev/hakios-torch */
 static bool camera;                     /* /dev/hakios-camera is there */
 extern int hakios_camera_device_create(const void *allocator, const void *options, void **out);
+extern float hakios_camera_current_zoom(void);
+
+static IMP original_isp_applied_zoom;
+static float
+isp_applied_zoom(__unused id self, __unused SEL cmd, __unused id metadata, __unused int output_index)
+{
+	float z = hakios_camera_current_zoom();
+
+	if (z >= 1.0f) {
+		return z;
+	}
+	return original_isp_applied_zoom ?
+	    ((float (*)(id, SEL, id, int))original_isp_applied_zoom)(self, cmd, metadata, output_index) : 1.0f;
+}
 static Class vendor_class, device_class, stream_class;
 static IMP original_shared_vendor;
 static unsigned torch_said;
@@ -533,6 +547,8 @@ static struct replacement {
 	{ "BWMultiFilterThumbnailNode", "renderSampleBuffer:forInput:", 0x1a203d680UL,
 	  (IMP)filter_thumb_render, NULL, true, false },
 	{ "BWNodeOutput", "emitSampleBuffer:", 0x1a1ea37e0UL, (IMP)emit_sample_buffer, &original_emit_sample_buffer, true, false },
+	{ "BWMultiStreamCameraSourceNode", "_ispAppliedZoomFactorFromSampleBufferMetadataDictionary:outputIndex:", 0UL,
+	  (IMP)isp_applied_zoom, &original_isp_applied_zoom, true, false },
 };
 
 static void
@@ -551,7 +567,7 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 		method = r->instance ? class_getInstanceMethod(cls, sel_registerName(r->selector)) :
 		    class_getClassMethod(cls, sel_registerName(r->selector));
 		original = method ? method_getImplementation(method) : NULL;
-		if (original == NULL || (uintptr_t)original != r->expected + slide) {
+		if (original == NULL || (r->expected != 0 && (uintptr_t)original != r->expected + slide)) {
 			say("hakios: %c[%s %s]: found %#lx, expected %#lx; left alone\n", r->instance ? '-' : '+', r->class_name,
 			    r->selector,
 			    original ? (uintptr_t)original - slide : 0, r->expected);
