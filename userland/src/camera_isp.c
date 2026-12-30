@@ -32,8 +32,13 @@ isp_init(struct isp *isp)
 	}
 	for (int i = 0; i < 4096; i++) {
 		double v = i >= LUT_WHITE ? 1 : (double)i / LUT_WHITE;
-
+		/* Shadow pedestal toe cuts optical flare/residual black lift that turns blacks grey. */
+		const double toe = 0.012;
+		v = v <= toe ? 0.0 : (v - toe) / (1.0 - toe);
 		v = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
+		/* Gentle monotonic S-curve contrast matching phone ISP tone mapping. */
+		v = v + 0.16 * v * (1.0 - v) * (2.0 * v - 1.0);
+		v = v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v;
 		isp->gamma[i] = (uint8_t)(v * 255 + 0.5);
 	}
 }
