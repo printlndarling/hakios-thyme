@@ -158,6 +158,7 @@ fb_beat	k
 fb_ca_hz	k
 fb_clean	k
 fb_diff	k
+fb_direct	k
 fb_dump	k
 fb_dump_every	k
 fb_dump_times	k

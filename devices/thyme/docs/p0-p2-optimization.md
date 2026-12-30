@@ -63,8 +63,21 @@ kern.hakios.dpu_probe: hw=0x60000000 ctl0(intf=0x2,fetch=0,top=0x20000,act=0x1,f
 
 - **Active hardware path**: `DPU 6.0.0` (`hw=0x60000000`) → **`CTL_0`** (`intf=0x2` = `INTF_1`, `top=0x20000`, `act=0x1`, `l0=0x1000005`, `fl=0`) → **`SSPP_VIG0`** (`0x0ae05000`, QSEED3 v3.0 capable!) scanning **`0x9c000000`** (`1080×2340`, `str=0x10e0` = `4320 B/row`, `fmt=0x237ff`, `unp=0x3020001`, `op=0x80000000`).
 - **`apps_smmu` (`0x15000000`, `scr0=0x2d0406`, `n=87`)**: **`SMR[4]=0x84020820` (`SID 0x0820`, mask `0x0402`) → `S2CR[4]=0x4` → `CB4` (`pg=0x1000/128`, `cbar=0x1f000`, `cba2r=0x1`, `sctlr=0xe0` [`M=0` translation disabled = raw PA bypass!], `tcr2=0x40014073`, `tcr=0`, `ttbr0=0`, `fsr=0x400`)**.
-- **Unblocks zero-SMMU Stage 2 (`fb_direct=1`)**: because `CB4.SCTLR.M == 0`, `VIG0` `SRC0_ADDR` already accepts raw physical addresses directly — just clean cache and flip `VIG0` `SRC0_ADDR` + `CTL_0` `FLUSH` instead of copying `~10.1 MB`/frame via CPU `blitPanel()`.
+- **Unblocks zero-SMMU Stage 2 (`fb_direct=1`)**: because `CB4.SCTLR.M == 0`, `VIG0` `SRC0_ADDR` already accepts raw physical addresses directly.
 - **Boot-arg length note (`BOOT_LINE_LENGTH=1024`)**: `loader-thyme.efi` prepends `~225 B` (`ufs_shared_pa`, `battery_shared_pa`, `slpi_heap_pa`, `hakios_kver`, etc.). Keeping the packed `boot_b` cmdline `<= 780 B` (trimming default-`0` args) fixed the `pcie2_*` ON boot bounce cleanly (booted to SSH in `26 s` with all flags intact at `99%` / `4.04 V`).
+
+### P0.1e Live `fb_direct=1` Verification (SM8250 DPU 6.0 `VIG0` + `apps_smmu` `CB4` Stage-1 IOVA)
+
+Initial attempt using `kmem_alloc_contig(..., max_pnum=0x40000)` returned `direct=1/0/2/0/0` (`gFBDirectErr=2`: no `10.1 MB` contiguous free DRAM below 4 GB on 6 GB `thyme`). Switched `fb_direct=1` to `apps_smmu` `CB4` 64-bit Stage-1 IOVA (reusing `hakios_smmu_lock`, identity-mapping boot FB `0x9c000000..0x9cffffff`, and mapping `0x9e000000`/`0x9f000000` to two non-contiguous `kmem_alloc` 64-bit framebuffers):
+
+```text
+kern.hakios.dpu_probe: hw=0x60000000 ctl0(intf=0x2,fetch=0,top=0x20000,act=0x1,fl=0,l0=0x1000005,l0e=0) vig0(addr=0x9f000000,src=0x9240438,img=0,out=0x9240438,str=0x10e0,fmt=0x237ff,unp=0x3020001,op=0x80000000) smmu(scr0=0x2d0406,n=87 [4]=0x84020820/0x4) cb4(pg=0x1000/128,cbar=0x1f000,cba2r=0x1,sctlr=0x127,tcr2=0x38073,tcr=0x803519,ttbr0=0x4000100924000,fsr=0x400) flip=1108/0x9e000000/0/70 smmu_fb=1/0
+kern.hakios.fb_probe: sel6=2630 sel73=2 sel74=1 ports=0x8 sel72=[0,0,0,1,0,0,0,0] sw=2/2/0/1465/0x80000003 fi=1/906/0/0x1/1:1:64 direct=1/1/0/0x9e000000/0x9f000000
+kern.hakios.display_blank: mode=2 blanked=0 off=1 on=1 errs=0
+```
+
+- **Verified live on `5290780a` (`fb_hz=90`, `pcie2_*` ON)**: `direct=1/1/0/0x9e000000/0x9f000000`, `smmu_fb=1/0`, **`1,108` hardware page-flips / `0` errors**, `dpu_flip_pending=70` (`~6.3%`), live `vig0` ping-ponging cleanly between `0x9e000000` and `0x9f000000` during SpringBoard swipes (`1082:0x9e000000 -> 1083:0x9f000000 -> 1090:0x9e000000 -> 1093:0x9f000000`).
+- **Zero regressions**: `cb4(fsr=0x400)` unchanged (zero new SMMU translation faults), `sw=2/2/0/1465/0x80000003` (`0` timeouts), `fi=1/906/0/0x1/1:1:64` (`0` errors), survived `disp_blank=2` screen-off/on (`off=1 on=1 errs=0`) and `gpu_slumber=1` (`slumber=1/0/2/2/0/0/0`).
 
 ---
 

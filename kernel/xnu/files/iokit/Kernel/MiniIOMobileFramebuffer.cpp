@@ -29,10 +29,12 @@
 #include <pexpert/device_tree.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <vm/vm_kern.h>
 
 extern "C" {
 #include <console/video_console.h>
 extern struct vc_info vinfo;            /* the boot framebuffer, as the text console knows it */
+extern uint64_t kvtophys(vm_offset_t va);
 }
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -114,8 +116,12 @@ static uint32_t gFBSwapWaitWaits, gFBSwapWaitTimeouts;
 static uint32_t gFBSwapWaitBusy, gFBSwapWaitFlagsSeen;
 /* Boot-arg fb_frameinfo=1: advertise Presentation_time via selector 74 and emit TE-aligned Type 3 FrameInfo (default 0). */
 static TUNABLE(uint32_t, gFBFrameInfo, "fb_frameinfo", 0);
+/* Boot-arg fb_direct=1: zero-copy double-buffered DPU VIG0 hardware page-flip (default 0). */
+static TUNABLE(uint32_t, gFBDirect, "fb_direct", 0);
 static uint32_t gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut;
 static uint32_t gFBProbeSel73Mask, gFBProbeFISent, gFBProbeFIErrs;
+static uint32_t gFBDirectActive, gFBDirectErr;
+static uint64_t gFBDirectPA[2];
 
 static int
 fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unused int arg2,
@@ -123,13 +129,15 @@ fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unuse
 {
 	char buf[512];
 	int off = snprintf(buf, sizeof(buf),
-	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u/%u/0x%x fi=%u/%u/%u/0x%x/%u:%u:%u sels=",
+	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u/%u/0x%x fi=%u/%u/%u/0x%x/%u:%u:%u direct=%u/%u/%u/%#llx/%#llx sels=",
 	    gFBProbeSel6, gFBProbeSel73, gFBProbeSel74, gFBProbePortsMask,
 	    gFBProbeSel72[0], gFBProbeSel72[1], gFBProbeSel72[2], gFBProbeSel72[3],
 	    gFBProbeSel72[4], gFBProbeSel72[5], gFBProbeSel72[6], gFBProbeSel72[7],
 	    gFBSwapWait, gFBSwapWaitWaits, gFBSwapWaitTimeouts, gFBSwapWaitBusy, gFBSwapWaitFlagsSeen,
 	    gFBFrameInfo, gFBProbeFISent, gFBProbeFIErrs, gFBProbeSel73Mask,
-	    gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut);
+	    gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut,
+	    gFBDirect, gFBDirectActive, gFBDirectErr,
+	    (unsigned long long)gFBDirectPA[0], (unsigned long long)gFBDirectPA[1]);
 	bool first = true;
 	for (unsigned i = 0; i < 128 && off > 0 && (size_t)off < sizeof(buf); i++) {
 		if (gFBCalls[i] > 0) {
@@ -463,6 +471,9 @@ struct hakios_display_scan {
 extern "C" int hakios_display_command_mode(void) __attribute__((weak));
 extern "C" const struct hakios_display_scan * hakios_display_scan(void) __attribute__((weak));
 extern "C" int hakios_display_wait_copy(uint64_t copy_ns, uint64_t limit_ns) __attribute__((weak));
+extern "C" bool hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
+    uint32_t *iova0_out, uint32_t *iova1_out) __attribute__((weak));
+extern "C" bool hakios_display_flip(uint64_t phys, uint32_t stride_bytes) __attribute__((weak));
 extern "C" uint64_t hakios_display_next_frame_ns(void) __attribute__((weak));
 static inline bool cmdTeSyncActive(void)
 {
@@ -525,6 +536,10 @@ public:
 	IOLock *        fLock;
 	uint8_t *       fBase;                  /* the boot framebuffer: the panel */
 	uint32_t *      fShadow;                /* frames are drawn into this, of this processor's own memory, and copied to fBase in one go: see blitShadow() */
+	uint32_t *      fDirectBuf[2];
+	uint64_t        fDirectPhys[2];
+	unsigned        fDirectBack;
+	bool            fDirectActive;
 	uint32_t *      fBacking;               /* the bottom layer's pixels alone, where a layer above is transparent: see drawRows() */
 	uint32_t        fPanelWidth, fPanelHeight, fRowBytes;
 	uint32_t        fWidth, fHeight;        /* the display as user space sees it */
@@ -924,7 +939,54 @@ IOMobileFramebuffer::start(IOService * provider)
 	 * took 74 ms on the phone (20 November, the map of 百度地图): most of that its blending -- the reads and writes of
 	 * a pixel of memory that is not cached, some 8 ns each, 2.6 million of them.
 	 */
-	fShadow = (uint32_t *) IOMallocZero((vm_size_t) fPanelWidth * (vm_size_t) fPanelHeight * sizeof(uint32_t));
+	if (gFBDirect != 0) {
+		if (&hakios_display_flip == NULL || &hakios_display_direct_setup == NULL) {
+			gFBDirectErr = 1;
+		} else {
+			vm_size_t dbytes = (vm_size_t) fPanelWidth * (vm_size_t) fPanelHeight * sizeof(uint32_t);
+			bool ok = true;
+			for (unsigned i = 0; i < 2; i++) {
+				vm_offset_t va = 0;
+				kern_return_t kr = kmem_alloc(kernel_map, &va, dbytes,
+				    (kma_flags_t)(KMA_KOBJECT | KMA_ZERO | KMA_DATA), VM_KERN_MEMORY_IOKIT);
+				if (kr != KERN_SUCCESS || va == 0) {
+					gFBDirectErr = 2u + i;
+					ok = false;
+					break;
+				}
+				fDirectBuf[i] = (uint32_t *) va;
+			}
+			uint32_t iova0 = 0, iova1 = 0;
+			if (ok && !hakios_display_direct_setup((vm_offset_t) fDirectBuf[0],
+			    (vm_offset_t) fDirectBuf[1], dbytes, &iova0, &iova1)) {
+				gFBDirectErr = 4;
+				ok = false;
+			}
+			if (ok) {
+				fDirectPhys[0] = iova0;
+				fDirectPhys[1] = iova1;
+				gFBDirectPA[0] = iova0;
+				gFBDirectPA[1] = iova1;
+				fDirectActive = true;
+				gFBDirectActive = 1;
+				fDirectBack = 0;
+				fShadow = fDirectBuf[0];
+				IOLog("MiniIOMobileFramebuffer: fb_direct=1 active: iova0=%#x iova1=%#x (%u x %u)\n",
+				    iova0, iova1, fPanelWidth, fPanelHeight);
+			} else {
+				for (unsigned i = 0; i < 2; i++) {
+					if (fDirectBuf[i] != NULL) {
+						kmem_free(kernel_map, (vm_offset_t) fDirectBuf[i], dbytes);
+						fDirectBuf[i] = NULL;
+					}
+					fDirectPhys[i] = 0;
+				}
+			}
+		}
+	}
+	if (!fDirectActive) {
+		fShadow = (uint32_t *) IOMallocZero((vm_size_t) fPanelWidth * (vm_size_t) fPanelHeight * sizeof(uint32_t));
+	}
 	if (fShadow == NULL) {
 		IOLog("MiniIOMobileFramebuffer: no memory for a shadow of the panel (%u x %u): frames go into the panel's own, slowly\n",
 		    fPanelWidth, fPanelHeight);
@@ -1602,6 +1664,32 @@ IOMobileFramebuffer::blitPanel(int32_t y0, int32_t y1)
 		y1 = (int32_t) fPanelHeight;
 	}
 	if (y1 <= y0) {
+		return;
+	}
+	if (fDirectActive) {
+		began = mach_absolute_time();
+		unsigned back = fDirectBack;
+		unsigned front = 1u - back;
+		uint32_t stride = fPanelWidth * 4u;
+		if (y0 > 0) {
+			memcpy(fDirectBuf[back], fDirectBuf[front], (size_t) y0 * stride);
+		}
+		if (y1 < (int32_t) fPanelHeight) {
+			memcpy(fDirectBuf[back] + (size_t) y1 * fPanelWidth,
+			    fDirectBuf[front] + (size_t) y1 * fPanelWidth,
+			    (size_t) (fPanelHeight - (uint32_t) y1) * stride);
+		}
+		panelToMemory((uint8_t *) fDirectBuf[back], stride, 0, 0, (int32_t) fPanelWidth,
+		    (int32_t) fPanelHeight, fPanelWidth, fPanelHeight);
+		(void) hakios_display_flip(fDirectPhys[back], stride);
+		fDirectBack = front;
+		fShadow = fDirectBuf[front];
+		uint64_t took = mach_absolute_time() - began;
+		fStatCopies++;
+		fStatCopyTime += took;
+		if (took > fStatCopyLongest) {
+			fStatCopyLongest = took;
+		}
 		return;
 	}
 	began = mach_absolute_time();
@@ -2788,7 +2876,9 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		}
 	}
 	if (blit1 > blit0) {
-		if (cmdTe) {
+		if (fDirectActive) {
+			blitPanel(blit0, blit1);
+		} else if (cmdTe) {
 			const struct hakios_display_scan * scan = hakios_display_scan();
 			uint64_t wait_began = mach_absolute_time();
 			bool got = scan != NULL && hakios_display_wait_copy(fCmdCopyNs ? fCmdCopyNs : 1500000ULL, scan->frame_ns * 2) != 0;

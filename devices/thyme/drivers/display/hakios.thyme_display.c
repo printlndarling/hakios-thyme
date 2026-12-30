@@ -22,9 +22,12 @@
 #include <sys/hakios.board.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
+#include <vm/vm_kern.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void loader_log_putc(char c);
+extern uint64_t kvtophys(vm_offset_t va);
+extern lck_mtx_t hakios_smmu_lock __attribute__((weak));
 
 #define GCC_PHYS                   hakios_board_addr("gcc", 0x00100000UL)
 #define DISPCC_PHYS                hakios_board_addr("dispcc", 0x0af00000UL)
@@ -1070,6 +1073,182 @@ static vm_offset_t mdp_base;
 static vm_offset_t dpu_smmu_base;
 static vm_offset_t dpu_smmu_s1;
 static vm_offset_t dpu_smmu_cb4;
+static uint32_t dpu_flip_count, dpu_flip_errs, dpu_flip_last_pa, dpu_flip_pending;
+static uint32_t dpu_smmu_ready, dpu_smmu_err;
+static vm_offset_t dpu_pt_va;
+
+#define DPU_SMMU_CB_SCTLR          0x00u
+#define DPU_SMMU_CB_TCR2           0x10u
+#define DPU_SMMU_CB_TTBR0          0x20u
+#define DPU_SMMU_CB_TTBR1          0x28u
+#define DPU_SMMU_CB_TCR            0x30u
+#define DPU_SMMU_CB_MAIR0          0x38u
+#define DPU_SMMU_CB_MAIR1          0x3cu
+#define DPU_SMMU_CB_FSR            0x58u
+#define DPU_SMMU_CB_TLBIASID       0x610u
+#define DPU_SMMU_CB_TLBSYNC        0x7f0u
+#define DPU_SMMU_CB_TLBSTATUS      0x7f4u
+#define DPU_SMMU_SCTLR_ON          (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 8 | 1u << 12)
+#define DPU_SMMU_TCR_39_BITS       (25u | 1u << 8 | 1u << 10 | 3u << 12 | 1u << 23)
+#define DPU_SMMU_TCR2              (3u | 1u << 4 | 7u << 15)
+#define DPU_SMMU_MAIR0             0xf404ff44u
+#define DPU_SMMU_FSR_ALL           0xc00001feu
+#define DPU_PTE_PAGE               (3ull | (1ull << 6) | (2ull << 8) | (1ull << 10) | (1ull << 11))
+#define DPU_PTE_BLOCK              (1ull | (1ull << 6) | (2ull << 8) | (1ull << 10) | (1ull << 11))
+#define DPU_PTE_ADDR_MASK          0x0000fffffffff000ull
+#define DPU_IOVA_BOOT              0x9c000000u
+#define DPU_IOVA_BUF0              0x9e000000u
+#define DPU_IOVA_BUF1              0x9f000000u
+#define DPU_MAX_BYTES              (12u * 1024u * 1024u)
+
+bool hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
+    uint32_t *iova0_out, uint32_t *iova1_out);
+bool
+hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
+    uint32_t *iova0_out, uint32_t *iova1_out)
+{
+	if (va0 == 0 || va1 == 0 || bytes == 0 || bytes > DPU_MAX_BYTES ||
+	    iova0_out == NULL || iova1_out == NULL) {
+		dpu_smmu_err = 1;
+		return false;
+	}
+	if (dpu_smmu_base == 0) {
+		dpu_smmu_base = ml_io_map(APPS_SMMU_PHYS, APPS_SMMU_SIZE);
+	}
+	if (dpu_smmu_base == 0) {
+		dpu_smmu_err = 2;
+		return false;
+	}
+	uint32_t idr1 = rd(dpu_smmu_base, SMMU_IDR1);
+	uint32_t pg = (idr1 & (1u << 31)) ? 0x10000u : 0x1000u;
+	uint32_t numpagendxb = (idr1 >> 28) & 7u;
+	uint32_t pages = 1u << (numpagendxb + 1u);
+	if (dpu_smmu_cb4 == 0) {
+		dpu_smmu_cb4 = ml_io_map(APPS_SMMU_PHYS + (pages + 4u) * pg, pg);
+	}
+	if (dpu_smmu_cb4 == 0) {
+		dpu_smmu_err = 3;
+		return false;
+	}
+	uint32_t smr4 = rd(dpu_smmu_base, SMMU_SMR(4));
+	uint32_t s2cr4 = rd(dpu_smmu_base, SMMU_S2CR(4));
+	if ((smr4 & 0x80000000u) == 0 || (s2cr4 & 0x300ffu) != 4u) {
+		dpu_smmu_err = 4;
+		return false;
+	}
+	if (dpu_pt_va == 0) {
+		if (kmem_alloc(kernel_map, &dpu_pt_va, 16u * 4096u,
+		    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
+		    dpu_pt_va == 0) {
+			dpu_pt_va = 0;
+			dpu_smmu_err = 5;
+			return false;
+		}
+	} else {
+		bzero((void *)dpu_pt_va, 14u * 4096u);
+	}
+	uint64_t *l1 = (uint64_t *)(dpu_pt_va + 0u * 4096u);
+	uint64_t *l2 = (uint64_t *)(dpu_pt_va + 1u * 4096u);
+	l1[2] = (kvtophys(dpu_pt_va + 1u * 4096u) & DPU_PTE_ADDR_MASK) | 3ull;
+	uint32_t boot_l2 = (DPU_IOVA_BOOT >> 21) & 0x1ffu;
+	for (uint32_t k = 0; k < 8u; k++) {
+		l2[boot_l2 + k] = ((uint64_t)DPU_IOVA_BOOT + (uint64_t)k * 0x200000ull) | DPU_PTE_BLOCK;
+	}
+	vm_size_t npages = (bytes + 4095u) / 4096u;
+	vm_offset_t vas[2] = { va0, va1 };
+	uint32_t l2_bases[2] = { (DPU_IOVA_BUF0 >> 21) & 0x1ffu, (DPU_IOVA_BUF1 >> 21) & 0x1ffu };
+	uint32_t l3_first[2] = { 2u, 8u };
+	for (unsigned b = 0; b < 2u; b++) {
+		for (unsigned t = 0; t < 6u; t++) {
+			vm_offset_t l3_va = dpu_pt_va + (vm_size_t)(l3_first[b] + t) * 4096u;
+			l2[l2_bases[b] + t] = (kvtophys(l3_va) & DPU_PTE_ADDR_MASK) | 3ull;
+		}
+		for (vm_size_t p = 0; p < npages; p++) {
+			unsigned t = (unsigned)(p >> 9);
+			unsigned idx = (unsigned)(p & 0x1ffu);
+			uint64_t *l3 = (uint64_t *)(dpu_pt_va + (vm_size_t)(l3_first[b] + t) * 4096u);
+			l3[idx] = (kvtophys(vas[b] + p * 4096u) & DPU_PTE_ADDR_MASK) | DPU_PTE_PAGE;
+		}
+	}
+	for (vm_offset_t line = dpu_pt_va; line < dpu_pt_va + 14u * 4096u; line += 64u) {
+		__asm__ volatile ("dc civac, %0" : : "r" (line));
+	}
+	__asm__ volatile ("dsb sy" : : : "memory");
+
+	bool locked = (&hakios_smmu_lock != NULL);
+	if (locked) {
+		lck_mtx_lock(&hakios_smmu_lock);
+	}
+	uint64_t table_root = (kvtophys(dpu_pt_va) & DPU_PTE_ADDR_MASK) | (4ull << 48);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TTBR0, (uint32_t)table_root);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TTBR0 + 4u, (uint32_t)(table_root >> 32));
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TTBR1, 0u);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TTBR1 + 4u, 0u);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TCR2, DPU_SMMU_TCR2);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TCR, DPU_SMMU_TCR_39_BITS);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_MAIR0, DPU_SMMU_MAIR0);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_MAIR1, 0u);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_FSR, DPU_SMMU_FSR_ALL);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TLBIASID, 4u);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TLBSYNC, 1u);
+	bool synced = false;
+	for (unsigned ms = 0; ms < 100u; ms++) {
+		if ((rd(dpu_smmu_cb4, DPU_SMMU_CB_TLBSTATUS) & 1u) == 0) {
+			synced = true;
+			break;
+		}
+		delay_for_interval(1, NSEC_PER_MSEC);
+	}
+	__asm__ volatile ("dsb sy" : : : "memory");
+	if (synced) {
+		wr(dpu_smmu_cb4, DPU_SMMU_CB_SCTLR, DPU_SMMU_SCTLR_ON);
+	}
+	bool ok = synced &&
+	    (rd(dpu_smmu_cb4, DPU_SMMU_CB_SCTLR) & 1u) != 0 &&
+	    rd(dpu_smmu_cb4, DPU_SMMU_CB_TTBR0) == (uint32_t)table_root;
+	if (locked) {
+		lck_mtx_unlock(&hakios_smmu_lock);
+	}
+	if (!ok) {
+		dpu_smmu_err = 6;
+		return false;
+	}
+	*iova0_out = DPU_IOVA_BUF0;
+	*iova1_out = DPU_IOVA_BUF1;
+	dpu_smmu_ready = 1;
+	dpu_smmu_err = 0;
+	return true;
+}
+
+bool hakios_display_flip(uint64_t phys, uint32_t stride_bytes);
+bool
+hakios_display_flip(uint64_t phys, uint32_t stride_bytes)
+{
+	if (phys == 0 || (phys >> 32) != 0 || stride_bytes == 0 || (stride_bytes & 0x3u) != 0) {
+		dpu_flip_errs++;
+		return false;
+	}
+	if (display_blanked) {
+		return true;
+	}
+	if (mdp_base == 0) {
+		mdp_base = ml_io_map(MDP_PHYS, MDP_SIZE);
+	}
+	if (mdp_base == 0) {
+		dpu_flip_errs++;
+		return false;
+	}
+	if ((rd(mdp_base, MDP_CTL_BASE(0) + MDP_CTL_FLUSH) & 1u) != 0) {
+		dpu_flip_pending++;
+	}
+	wr(mdp_base, MDP_VIG_BASE(0) + SSPP_SRC0_ADDR, (uint32_t)phys);
+	wr(mdp_base, MDP_VIG_BASE(0) + SSPP_SRC_YSTRIDE0, stride_bytes);
+	__asm__ volatile ("dsb sy" : : : "memory");
+	wr(mdp_base, MDP_CTL_BASE(0) + MDP_CTL_FLUSH, 1u << 0);
+	dpu_flip_count++;
+	dpu_flip_last_pa = (uint32_t)phys;
+	return true;
+}
 
 static int
 sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
@@ -1171,6 +1350,11 @@ sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 				    rd(dpu_smmu_cb4, SMMU_CB_FSR));
 			}
 		}
+	}
+	if (off > 0 && (size_t)off < sizeof(buf)) {
+		off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+		    " flip=%u/%#x/%u/%u smmu_fb=%u/%u", dpu_flip_count, dpu_flip_last_pa, dpu_flip_errs, dpu_flip_pending,
+		    dpu_smmu_ready, dpu_smmu_err);
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
