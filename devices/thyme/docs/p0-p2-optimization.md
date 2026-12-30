@@ -250,6 +250,10 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 >   kern.hakios.dpu_probe: ... flip=1325/0x9f000000/0/63 smmu_fb=1/0
 >   ```
 > - **`859,979` warm-reset wakes / `0` errors**, **`38.9 °C` SoC**, **`29 °C` battery**, **`+53 mA` net drain** (`4093 mV`, `79%` SOC), `104,121,699` retention WFI calls / `0` errs. `soc_sleep` remains `aosd=0` because `CPU0` stays in retention `psci_wfi` pending SM8250 broadcast timer (`qcom,clstr-tmr-add`).
+> - **SM8250 QTimer Frame 0 (`0x17c21000`, SPI 40) Verified & `CPU0` `rail-pc` Blocker**:
+>   - Added `kern.hakios.qtimer_probe`, `kern.hakios.qtimer_test`, and `gic_v3_spi_route_mpidr(40, 0)`. Live check (`qtimer_test=20`): `inited=1 cnt=704245875 ctl=0x2 mach=704245885 arms=1 irqs=1 last_cpu=0` (exact 19.2 MHz hardware counter, SPI 40 routed to `CPU0`).
+>   - Exact SM8250 DTB `llcc-off` state ID from `device-tree.dtb`: `0x4000c244` (`qcom,psci-mode=0xc24 << 4 | 0x4 | (1 << 30)`).
+>   - Two live attempts enabling `rail-pc` (`0x40000004`) on `CPU0` (first with default SPI routing, second with SPI 40 explicitly routed to `CPU0` and `qtimer_ensure_init()` moved out of `cpu_idle()`) both timed out and WDT-recovered cleanly to Android. Stopped per hard-stop rule; `CPU0` `rail-pc` requires a RAM-boot `.live` console trace + `BootCpuData` / `ResetHandlerData` inspection before retrying.
 >
 > **GPU Instant Touch/Submit Boost (`gpu_boost=1`, default `0`)**:
 > - Replaced `sleep_ms(250)` in `gpu_dvfs_thread()` with `assert_wait_timeout(&gpu_boost_until, 250 ms)` woken immediately by `hakios_gpu_touch_boost()` (600 ms hold) from `touch_report()` or idle-to-active `hakios_gpu_submit()` (`gpu_perf_level <= 1`), raising floor to `525 MHz` (level 4; `587 MHz` for `gpu_boost=2`).

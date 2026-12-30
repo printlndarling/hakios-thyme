@@ -113,6 +113,7 @@ void gic_v3_irq_cpu_init(void);
 void gic_v3_irq_cpu_resume(void);
 void gic_v3_irq_quiesce(void);
 kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
+void gic_v3_spi_route_mpidr(uint32_t intid, uint64_t mpidr);
 void gic_v3_spi_mask(uint32_t intid);
 void gic_v3_spi_unmask(uint32_t intid);
 void gic_v3_spi_detach(uint32_t intid);
@@ -265,6 +266,17 @@ gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint
 	gic_distributor_settle();
 	gic_v3_spi_unmask(intid);
 	return KERN_SUCCESS;
+}
+
+void
+gic_v3_spi_route_mpidr(uint32_t intid, uint64_t mpidr)
+{
+	if (gicd_base == 0 || intid < GIC_INTID_SPI_MIN || intid >= GIC_INTID_SPURIOUS_MIN) {
+		return;
+	}
+	*(volatile uint64_t *)(gicd_base + GICD_IROUTER(intid)) =
+	    (mpidr & 0xff00000000ull) | (mpidr & 0xffffffull);
+	gic_distributor_settle();
 }
 
 /* ... and gives it back: disabled, nothing pending, and no handler of it running when this returns. */

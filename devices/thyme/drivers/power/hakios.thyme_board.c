@@ -53,8 +53,173 @@ static uint64_t psci_wfi_calls, psci_wfi_errs;
 /* Boot-arg psci_pc=1: use EL3 PSCI_CPU_SUSPEND rail-pc (0x40000004) on secondary cores during screen-off (2=always; default 0). */
 static TUNABLE(uint32_t, gPSCIPc, "psci_pc", 0);
 extern bool hakios_display_is_blanked(void) __attribute__((weak));
+extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge,
+    void (*handler)(void *context, uint32_t intid), void *context) __attribute__((weak));
+extern void gic_v3_spi_route_mpidr(uint32_t intid, uint64_t mpidr) __attribute__((weak));
+extern int cpu_number(void);
+
+#define QTIMER_FRAME0_PA  0x17c21000UL
+#define QTIMER_SIZE       0x1000UL
+#define QTIMER_SPI_INTID  40u
+#define QT_CNTPCT_LO      0x00u
+#define QT_CNTPCT_HI      0x04u
+#define QT_CNTP_TVAL      0x28u
+#define QT_CNTP_CTL       0x2cu
+#define QT_CTL_ENABLE     1u
+#define QT_CTL_IMASK      2u
+
+static vm_offset_t qtimer_base;
+static uint32_t qtimer_inited;
+static int qtimer_last_cpu = -1;
+static uint64_t qtimer_arms, qtimer_irqs;
 static uint64_t psci_pc_attempts, psci_pc_wakes, psci_pc_ret_zero, psci_pc_errs;
 static int64_t psci_pc_last_err;
+
+static inline uint32_t
+qt_rd(uint32_t off)
+{
+	return *(volatile uint32_t *)(qtimer_base + off);
+}
+
+static inline void
+qt_wr(uint32_t off, uint32_t val)
+{
+	*(volatile uint32_t *)(qtimer_base + off) = val;
+}
+
+static void
+qtimer_irq_handler(__unused void *ctx, __unused uint32_t intid)
+{
+	if (qtimer_base != 0) {
+		qt_wr(QT_CNTP_CTL, QT_CTL_IMASK);
+	}
+	qtimer_last_cpu = cpu_number();
+	os_atomic_inc(&qtimer_irqs, relaxed);
+}
+
+static bool
+qtimer_ensure_init(void)
+{
+	if (qtimer_inited) {
+		return qtimer_base != 0;
+	}
+	if (qtimer_base == 0) {
+		qtimer_base = ml_io_map(QTIMER_FRAME0_PA, QTIMER_SIZE);
+	}
+	if (qtimer_base == 0) {
+		return false;
+	}
+	qt_wr(QT_CNTP_CTL, QT_CTL_IMASK);
+	if (&gic_v3_spi_attach != NULL) {
+		if (gic_v3_spi_attach(QTIMER_SPI_INTID, false, qtimer_irq_handler, NULL) == KERN_SUCCESS) {
+			if (&gic_v3_spi_route_mpidr != NULL) {
+				gic_v3_spi_route_mpidr(QTIMER_SPI_INTID, 0ull);
+			}
+			qtimer_inited = 1;
+		}
+	}
+	return qtimer_inited != 0;
+}
+
+static int
+board_sysctl_psci_pc(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	int val = (int)gPSCIPc, error;
+	error = sysctl_handle_int(oidp, &val, 0, req);
+	if (error || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (val < 0 || val > 2) {
+		return EINVAL;
+	}
+	gPSCIPc = (uint32_t)val;
+	return 0;
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, psci_pc,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_psci_pc, "I", "runtime PSCI rail-pc mode (0..2)");
+
+static void
+qtimer_arm_ticks(uint64_t delta_ticks)
+{
+	if (qtimer_base == 0) {
+		return;
+	}
+	if (delta_ticks < 19200ULL) {
+		delta_ticks = 19200ULL;
+	} else if (delta_ticks > 96000000ULL) {
+		delta_ticks = 96000000ULL;
+	}
+	qt_wr(QT_CNTP_TVAL, (uint32_t)delta_ticks);
+	__asm__ volatile ("dsb sy" : : : "memory");
+	qt_wr(QT_CNTP_CTL, QT_CTL_ENABLE);
+	os_atomic_inc(&qtimer_arms, relaxed);
+}
+
+static void
+qtimer_disarm(void)
+{
+	if (qtimer_base != 0) {
+		qt_wr(QT_CNTP_CTL, QT_CTL_IMASK);
+	}
+}
+
+static int
+board_sysctl_qtimer_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[192];
+	if (qtimer_base == 0) {
+		qtimer_base = ml_io_map(QTIMER_FRAME0_PA, QTIMER_SIZE);
+	}
+	uint64_t cnt = 0;
+	uint32_t ctl = 0;
+	if (qtimer_base != 0) {
+		uint32_t hi1 = qt_rd(QT_CNTPCT_HI);
+		uint32_t lo = qt_rd(QT_CNTPCT_LO);
+		uint32_t hi2 = qt_rd(QT_CNTPCT_HI);
+		if (hi1 != hi2) {
+			lo = qt_rd(QT_CNTPCT_LO);
+		}
+		cnt = ((uint64_t)hi2 << 32) | lo;
+		ctl = qt_rd(QT_CNTP_CTL);
+	}
+	snprintf(buf, sizeof(buf),
+	    "inited=%u cnt=%llu ctl=0x%x mach=%llu arms=%llu irqs=%llu last_cpu=%d",
+	    qtimer_inited,
+	    (unsigned long long)cnt, ctl,
+	    (unsigned long long)mach_absolute_time(),
+	    (unsigned long long)os_atomic_load(&qtimer_arms, relaxed),
+	    (unsigned long long)os_atomic_load(&qtimer_irqs, relaxed),
+	    qtimer_last_cpu);
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, qtimer_probe,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_qtimer_probe, "A", "read-only SM8250 QTimer Frame 0 probe");
+
+static int
+board_sysctl_qtimer_test(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	int ms = 0, error;
+	error = sysctl_handle_int(oidp, &ms, 0, req);
+	if (error || req->newptr == USER_ADDR_NULL || ms <= 0) {
+		return error;
+	}
+	if (ms > 1000) {
+		ms = 1000;
+	}
+	if (!qtimer_ensure_init()) {
+		return ENXIO;
+	}
+	qtimer_arm_ticks((uint64_t)ms * 19200ULL);
+	return 0;
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, qtimer_test,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_qtimer_test, "I", "one-shot QTimer Frame 0 SPI 40 test (ms)");
 
 bool hakios_psci_powerdown_idle(int cpu, uint64_t entry_pa);
 void hakios_psci_pc_woke(void);
@@ -65,7 +230,8 @@ hakios_psci_powerdown_idle(int cpu, uint64_t entry_pa)
 	if (gPSCIPc == 0 || cpu == 0 || entry_pa == 0) {
 		return false;
 	}
-	if (gPSCIPc == 1 && (&hakios_display_is_blanked == NULL || !hakios_display_is_blanked())) {
+	if (gPSCIPc == 1u &&
+	    (&hakios_display_is_blanked == NULL || !hakios_display_is_blanked())) {
 		return false;
 	}
 	os_atomic_inc(&psci_pc_attempts, relaxed);
