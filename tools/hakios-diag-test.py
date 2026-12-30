@@ -36,6 +36,8 @@ def test_parse_panel_variant() -> None:
     assert (v, args) == ("0A", "fb_hz=90 panel_seq=0") and "42_02_0a" in raw
     v, args, _ = diag.parse_panel_variant("mdss_mdp.panel=1:dsi:0:qcom,mdss_dsi_j2s_mp_42_02_0b_dsc_cmd:1")
     assert (v, args) == ("0B", "fb_hz=90 panel_seq=1")
+    v, args, raw = diag.parse_panel_variant("console=tty0", "panel_name=dsi_j2s_mp_42_02_0a_dsc_cmd")
+    assert (v, args) == ("0A", "fb_hz=90 panel_seq=0") and "42_02_0a" in raw
     v, args, raw = diag.parse_panel_variant("msm_drm.dsi_display0=qcom,mdss_dsi_aftermarket_xyz:")
     assert (v, args) == ("unknown", "fb_hz=60") and "aftermarket" in raw
     v, args, raw = diag.parse_panel_variant("")
@@ -44,7 +46,8 @@ def test_parse_panel_variant() -> None:
 
 def test_analyze_diagnostics_warnings() -> None:
     bad = {
-        "android": {"device": "thyme", "panel_variant": "unknown", "panel_raw": "custom_panel"},
+        "repo": {"fw_counts": {"fw-gpu": 7, "fw-wifi": 0, "fw-audio": 0}},
+        "android": {"device": "thyme", "panel_variant": "unknown", "panel_raw": ""},
         "hakios": {
             "sysctls": {
                 "kern.bootargs": "cpufreq_startup=120 fb_hz=90",
@@ -57,7 +60,9 @@ def test_analyze_diagnostics_warnings() -> None:
     w = diag.analyze_diagnostics(bad)
     joined = "\n".join(w)
     for expected in (
-        "Unknown/aftermarket",
+        "Missing local fw-*",
+        "fw-wifi",
+        "Unknown/unreported",
         "fb_hz=60",
         "cpufreq_startup=120",
         "sensor_dyn=1",

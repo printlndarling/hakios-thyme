@@ -73,10 +73,12 @@ def sanitize_text(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
     return out
 
 
-def parse_panel_variant(cmdline: str) -> tuple[str, str, str]:
-    """Return (variant, recommended_args, raw_token) from Android /proc/cmdline."""
+def parse_panel_variant(cmdline: str, panel_info: str = "") -> tuple[str, str, str]:
+    """Return (variant, recommended_args, raw_token) from /proc/cmdline or Android 12/13 panel_info."""
     match = PANEL_TOKEN_RE.search(cmdline or "")
     raw = match.group(1) if match else ""
+    if not raw and panel_info:
+        raw = panel_info.strip()
     low = raw.lower()
     if "42_02_0a" in low:
         return ("0A", "fb_hz=90 panel_seq=0", raw)
@@ -92,22 +94,31 @@ def _parse_bootargs(bootargs: str) -> dict[str, str]:
 def analyze_diagnostics(report: dict[str, Any]) -> list[str]:
     """Emit actionable diagnostic warnings from collected Android/HakiOS data."""
     warnings: list[str] = []
+    repo = report.get("repo") or {}
     android = report.get("android") or {}
     hakios = report.get("hakios") or {}
     sysctls = hakios.get("sysctls") or {}
     args = _parse_bootargs(sysctls.get("kern.bootargs", ""))
+
+    fw_counts = repo.get("fw_counts") or {}
+    missing_fw = [k for k, v in fw_counts.items() if v == 0]
+    if missing_fw:
+        warnings.append(
+            f"Missing local fw-* directories ({', '.join(missing_fw)}); run: python3 tools/extract-thyme-fw.py --pull"
+        )
 
     device = (android.get("device") or "").strip()
     if device and device != "thyme":
         warnings.append(f"Non-thyme Android device detected: {device}")
 
     panel_variant = android.get("panel_variant")
-    if panel_variant == "unknown" and android.get("panel_raw"):
+    if panel_variant == "unknown":
+        raw_desc = android.get("panel_raw") or "not reported by /proc/cmdline or panel_info"
         warnings.append(
-            f"Unknown/aftermarket display panel ({android['panel_raw']}); keep fb_hz=60 to avoid flicker/color shift"
+            f"Unknown/unreported display panel ({raw_desc}); keep fb_hz=60 if flicker/color shift occurs"
         )
         if args.get("fb_hz") == "90":
-            warnings.append("Unknown panel is running fb_hz=90 — switch to fb_hz=60 immediately")
+            warnings.append("Unknown panel is running fb_hz=90 — switch to fb_hz=60 if flicker occurs")
 
     if sysctls:
         if args.get("cpufreq_startup") == "120":
@@ -190,7 +201,21 @@ def collect_android(serial: str | None) -> dict[str, Any] | None:
         _, val = _run(base + ["shell", "getprop", prop], timeout=6, unset_android_serial=bool(serial))
         props[key] = sanitize_text(val, (serial,) if serial else ())
     _, cmdline = _run(base + ["shell", "cat /proc/cmdline"], timeout=6, unset_android_serial=bool(serial))
-    variant, rec_args, raw_panel = parse_panel_variant(cmdline)
+    panel_info = ""
+    if not PANEL_TOKEN_RE.search(cmdline or ""):
+        for sysfs_path in (
+            "/sys/class/mi_display/disp-DSI-0/panel_info",
+            "/sys/devices/virtual/mi_display/disp_feature/disp-DSI-0/panel_info",
+        ):
+            _, candidate = _run(
+                base + ["shell", f"cat {sysfs_path} 2>/dev/null || su -c 'cat {sysfs_path}' 2>/dev/null"],
+                timeout=6,
+                unset_android_serial=bool(serial),
+            )
+            if candidate and "No such file" not in candidate and "Permission denied" not in candidate:
+                panel_info = candidate
+                break
+    variant, rec_args, raw_panel = parse_panel_variant(cmdline, panel_info)
     props["panel_variant"] = variant
     props["panel_recommended_args"] = rec_args
     props["panel_raw"] = sanitize_text(raw_panel, (serial,) if serial else ())

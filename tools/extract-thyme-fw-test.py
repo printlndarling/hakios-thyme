@@ -27,6 +27,8 @@ def test_panel_recommendation() -> None:
     assert p0a["variant"] == "0A" and p0a["recommended_fb_args"] == "fb_hz=90 panel_seq=0" and not p0a["warning"]
     p0b = mod.parse_panel_recommendation("mdss_mdp.panel=1:dsi:0:qcom,mdss_dsi_j2s_mp_42_02_0b_dsc_cmd:1")
     assert p0b["variant"] == "0B" and p0b["recommended_fb_args"] == "fb_hz=90 panel_seq=1" and not p0b["warning"]
+    psys = mod.parse_panel_recommendation("console=tty0", "panel_name=dsi_j2s_mp_42_02_0b_dsc_cmd")
+    assert psys["variant"] == "0B" and psys["recommended_fb_args"] == "fb_hz=90 panel_seq=1" and not psys["warning"]
     pu = mod.parse_panel_recommendation("msm_drm.dsi_display0=qcom,mdss_dsi_other_cmd:")
     assert pu["variant"] == "unknown" and pu["recommended_fb_args"] == "fb_hz=60" and "fb_hz=60" in pu["warning"]
 

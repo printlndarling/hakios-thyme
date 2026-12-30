@@ -69,10 +69,12 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
 }
 
 
-def parse_panel_recommendation(cmdline: str) -> dict[str, Any]:
-    """Identify thyme OLED panel batch and safe boot-args."""
+def parse_panel_recommendation(cmdline: str, panel_info: str = "") -> dict[str, Any]:
+    """Identify thyme OLED panel batch from /proc/cmdline or Android 12/13 panel_info sysfs."""
     match = PANEL_TOKEN_RE.search(cmdline or "")
     raw = match.group(1) if match else ""
+    if not raw and panel_info:
+        raw = panel_info.strip()
     low = raw.lower()
     if "42_02_0a" in low:
         return {
@@ -93,8 +95,8 @@ def parse_panel_recommendation(cmdline: str) -> dict[str, Any]:
         "raw": raw,
         "recommended_fb_args": "fb_hz=60",
         "warning": (
-            "Unknown or aftermarket display panel detected. Keep fb_hz=60 to avoid "
-            "flicker or color shift; test RAM Edition before flashing boot_b."
+            "Unknown or unreported display panel (Android 12/13 may omit cmdline panel token). "
+            "Keep fb_hz=60 if flicker or color shift occurs; test RAM Edition before flashing boot_b."
         ),
     }
 
@@ -197,7 +199,21 @@ def run_preflight(serial: str | None) -> tuple[bool, dict[str, Any]]:
         _, val = _adb_run(["shell", "getprop", prop], serial=serial, timeout=8)
         props[key] = val
     _, cmdline = _adb_run(["shell", "cat /proc/cmdline"], serial=serial, timeout=8)
-    panel = parse_panel_recommendation(cmdline)
+    panel_info = ""
+    if not PANEL_TOKEN_RE.search(cmdline or ""):
+        for sysfs_path in (
+            "/sys/class/mi_display/disp-DSI-0/panel_info",
+            "/sys/devices/virtual/mi_display/disp_feature/disp-DSI-0/panel_info",
+        ):
+            _, candidate = _adb_run(
+                ["shell", f"cat {sysfs_path} 2>/dev/null || su -c 'cat {sysfs_path}' 2>/dev/null"],
+                serial=serial,
+                timeout=8,
+            )
+            if candidate and "No such file" not in candidate and "Permission denied" not in candidate:
+                panel_info = candidate
+                break
+    panel = parse_panel_recommendation(cmdline, panel_info)
     profile = {**props, "panel": panel}
 
     print(f"Device      : {props['device']}")
