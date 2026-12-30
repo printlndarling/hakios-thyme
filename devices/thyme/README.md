@@ -161,7 +161,7 @@ make config
 Build the THYME-specific loader and RAM-boot image:
 
 ```sh
-DEVICE=thyme make loader       # xnuloader/loader-thyme.efi
+DEVICE=thyme make loader       # kernel/xnuloader/loader-thyme.efi
 devices/thyme/build-loader.sh  # devices/thyme/prebuilt/xnu-usb.img
 ```
 

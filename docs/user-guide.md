@@ -94,7 +94,7 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    ```sh
    # 可选：启用第三方 App Metal（metal_apps=2）
    ninja -C xnu-deps/build/mesa/build-softpipe-freedreno src/compiler/air/libair.a
-   source ./scripts/xnu-env.sh && make -C hakios-metal ios MESA=1
+   source ./tools/scripts/xnu-env.sh && make -C hakios-metal ios MESA=1
 
    # RAM 版 root-ssh.apfs
    SCENE=ssh METAL_PLUGIN=ca ./devices/thyme/build-root.sh
@@ -106,18 +106,27 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    ```
 5. 打包独立引导镜像 `xnu-standalone.img`（用于 `boot_b`）：
    ```sh
-   ARGS=$(cat devices/thyme/ram.args)
-   python3 xnuloader/mkpayload.py \
+   mkdir -p out/thyme-darwin
+   cp userland/root.apfs out/thyme-darwin/root-flash-nojb.apfs
+   cp userland/flashboot.apfs out/thyme-darwin/flashboot-nojb.apfs
+   ARGS=$(sed -E 's/(^| )bootcpu=7( |$)/\1bootcpu=0\2/; s/(^| )cpus=7( |$)/\1cpus=8\2/' devices/thyme/ram.args)
+   python3 kernel/xnuloader/mkpayload.py \
      -o out/thyme-darwin/standalone-payload.bin \
-     loader.efi=xnuloader/loader-thyme.efi \
+     loader.efi=kernel/xnuloader/loader-thyme.efi \
      kernel=./hakios-kernel \
      ramdisk=out/thyme-darwin/root-flash-nojb.apfs \
      resident=out/thyme-darwin/flashboot-nojb.apfs \
-     --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2"
-   python3 scripts/mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
+     --cmdline "$ARGS small_cores_after=0 ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2"
+   python3 tools/scripts/mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
      --shim out/thyme-boot/shim.bin -p out/thyme-darwin/standalone-payload.bin \
      -o out/thyme-darwin/xnu-standalone.img
    ```
+
+> **OpenCore 选 iOS 卡住 / 无法进系统的常见原因**：
+> 1. `xnu-standalone.img` 未压缩体积超过 `66,030,000 B`（须控制在限制内）。
+> 2. `--cmdline` 超过 `780 B`（`loader-thyme.efi` 会前置约 `225 B` 参数，总长度超过 `BOOT_LINE_LENGTH=1024` 会导致引导失败退回 Android）。
+> 3. 未提前创建/灌入 `ufs_darwin`（APFS `/`）与 `ufs_darwin_data`（HFSX `/private/var`）分区，或独立版误用 `bootcpu=7 cpus=7`（独立版需 `bootcpu=0 cpus=8`）。
+> 4. 刷入 `boot_b` 后忘记执行 `fastboot set_active a`（清除 `slot-unbootable:a`）。
 
 > 预编译开源产物（内核与 `xnuloader`）可从 [Releases](https://github.com/printlndarling/hakios-thyme/releases) 获取，用于跳过内核编译步骤。
 
@@ -133,7 +142,7 @@ python3 tools/hdb.py --host <手机IP> shell -- /var/jb/bin/sh -c 'uname -a; upt
 
 - 启动应用：`/var/jb/usr/bin/uiopen -b <bundle_id>`
 - 触控自动化：`/redwood/bin/rwtouch tap <0..1> <0..1>`、`swipe`
-- 实时截图（`xnuloader` USB 模式下）：`./scripts/xl screenshot out.png`
+- 实时截图（`xnuloader` USB 模式下）：`./tools/scripts/xl screenshot out.png`
 
 ### USB 模式切换
 
