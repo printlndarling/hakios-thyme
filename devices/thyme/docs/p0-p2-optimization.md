@@ -296,7 +296,20 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 > - `metal_gmem=1` (opt-in tiled GMEM rendering) remains default-off because CoreAnimation passes (~23 draws) ran **5.0 ms in GMEM vs 0.13 ms in sysmem** (`7.1 ms` tour regression; texture sampling from GMEM runs at ¼ rate).
 > - In-flight GPU safety is enforced by `IOSurfaceIncrementUseCount` / `DecrementUseCount` (`d181db49`, `HakiosMetalCA.m:7930-7948`) and GPU-write/display-read serialization (`760eb55d`), fixing Douyin black bars/tearing without introducing DPU `fb_direct=2` stalls (`cb4 fsr=0x400`, `sw=2/2/0`).
 
+### P1 Step 2: SM8250 DPU 6.0 Dual-Layer Hardware Composition Feasibility Assessment
+- **Hardware capability**: DPU 6.0 (`hw=0x60000000`) exposes 4 `VIG` planes (`SSPP_VIG0..3`, `QSEED3` v3.0 scaling + YUV/RGB) and 4 `DMA` planes (`SSPP_DMA0..3`, RGB only, no scaling), blended in `LM_0` (`STAGE_0..7`, premultiplied alpha) and latched atomically via `CTL_0` (`CTL_LAYER0` + `CTL_FLUSH`) synchronized to `INTF_1` CMD-mode TE.
+- **Constraints & costs**: Each active plane requires programming all 9 `SSPP_SW_PIX_EXT_*` registers (because ABL leaves `MDSS_MDP_OP_PE_OVERRIDE` set) and sharing the `apps_smmu` `CB4` Stage-1 IOVA cache (`0xa0000000..0xa3000000`, currently 4 slots for 1 layer; 2 layers need ≥6–8 slots or per-plane IOVA windows), plus `MiniIOMobileFramebuffer` multi-layer `IOSurface` retention and fallback to CPU/GPU blend whenever >2 layers, unsupported blend/transform, or non-BGRA/NV12 format occurs.
+- **Empirical iOS 16.5 measurement (`5290780a`, `93f3af8b`, `daily.args`, 2+ h live soak)**:
+  ```text
+  kern.hakios.fb_probe: ... zc=2455/0/0/0x42475241/1125x2436/4544/0x4000 ...
+  kern.hakios.dpu_probe: ... fl=0 ... cb4(... fsr=0x400) flip=2480/0xa2000000/0/110 smmu_fb=1/0 zc=2452/3/0 qs=0x3000/0x34001
+  kern.hakios.psci_pc_stats: enabled=1 attempts=353739 wakes=353739 ret_zero=0 errs=0 last_err=0
+  kern.hakios.thermal_hottest: 416
+  ```
+  `100.00%` of swaps (`2455/2455`) were single-layer `BGRA` (`0` multi-layer swaps); `dpu_probe` hit `99.88%` (`2452/2455`) in the 4-slot SMMU cache with `fl=0` and `cb4 fsr=0x400` (`41.6 °C`, `backboardd` `3.8%`). Unlike iOS 26.6.2 (K90), iOS 16.5 `backboardd` composites wallpaper + UI into a single `1125×2436` `BGRA` surface on Adreno 650.
+- **Conclusion**: Dual-layer DPU scanout is feasible in hardware, but yields near-zero ROI for normal iOS 16.5 UI (`0/2455` multi-layer swaps). Keep single-layer `fb_direct=2` (`VIG0` + `QSEED3`) as the active path and defer dual-layer DPU scanout until hardware video overlay (`venus` NV12/P010) is ready.
+
 ### Remaining Engineering Items (External / Long-Cycle)
 1. **P1.5c Deep Sleep (`aosd > 0`)**: `CPU1..7` `rail-pc` (`0x40000004`, `psci_pc=1`) and GPU GX slumber (`gpu_slumber=1`) are done; remaining blocker for `aosd > 0` is `CPU0` `rail-pc` with SM8250 broadcast timer (`qcom,clstr-tmr-add`) + `llcc-off` (`0x4000c244`).
 2. **P2.2 Goodix FOD**: requires QTEE TA / TZ power-enable path (`GPIO 10/23` are TZ/XPU-guarded) and staging `biometrickitd` / `BiometricKit*.framework` from the iOS 16.5 `20F66` IPSW.
-3. **HW/FW & Instrumentation**: `venus` `200 MHz` `MVS0` PLL / `mmcx` / `video-mem` NOC vote & XTSS reset (to clear `CPU_CS_SCIACMDARG0 == 0` under `venus=6`), SM8250 SDE/DPU dual-layer direct scanout, and unplugged / external USB wattmeter W baseline.
+3. **HW/FW & Instrumentation**: `venus` `200 MHz` `MVS0` PLL / `mmcx` / `video-mem` NOC vote & XTSS reset (to clear `CPU_CS_SCIACMDARG0 == 0` under `venus=6`), and unplugged / external USB wattmeter W baseline (SM8250 DPU dual-layer UI scanout evaluated above and deferred until `venus` video overlay).
