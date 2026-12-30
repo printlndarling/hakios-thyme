@@ -1401,6 +1401,9 @@ hakios_display_flip_surface(uint32_t sid, vm_offset_t va, vm_size_t bytes, uint3
 		dpu_surf_errs++;
 		return false;
 	}
+	if (display_blanked) {
+		return true;
+	}
 	for (unsigned s = 0; s < DPU_SURF_SLOTS; s++) {
 		if (dpu_surf_slots[s].sid == sid && dpu_surf_slots[s].va == va && dpu_surf_slots[s].bytes == bytes) {
 			dpu_surf_slots[s].lru = ++dpu_surf_seq;
@@ -1459,6 +1462,9 @@ hakios_display_flip_surface(uint32_t sid, vm_offset_t va, vm_size_t bytes, uint3
 bool
 hakios_display_flip(uint64_t phys, uint32_t stride_bytes)
 {
+	if (display_blanked) {
+		return true;
+	}
 	if (dpu_last_sw != 0 && (dpu_last_sw != 1080u || dpu_last_sh != 2340u)) {
 		dpu_vig0_set_scale(1080u, 2340u, 1080u, 2340u);
 	}
