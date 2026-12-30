@@ -82,6 +82,15 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    make doctor
    make thyme_defconfig
    ```
+   然后从**你自己的小米 10S** 提取本机厂商固件并校验面板批次（不会读取或覆盖 `fw-wifi/network`）：
+   ```sh
+   # 只读预检：检查设备代号、底包/基带与屏幕批次（0A/0B/未知屏）
+   python3 tools/extract-thyme-fw.py --preflight
+   # 一键提取并校验（等价于 make firmware）
+   python3 tools/extract-thyme-fw.py --pull
+   # 仅离线校验本地 fw-* 目录完整性
+   python3 tools/extract-thyme-fw.py --check
+   ```
 2. 本地解包你自备的 iOS 16.5 IPSW：
    ```sh
    make unpack IPSW=/path/to/iPhone10,3_16.5_Restore.ipsw
