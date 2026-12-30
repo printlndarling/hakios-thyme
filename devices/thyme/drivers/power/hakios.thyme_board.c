@@ -50,6 +50,60 @@ psci_smc(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
 static TUNABLE(uint32_t, gPSCIWfi, "psci_wfi", 0);
 static uint64_t psci_wfi_calls, psci_wfi_errs;
 
+/* Boot-arg psci_pc=1: use EL3 PSCI_CPU_SUSPEND rail-pc (0x40000004) on secondary cores during screen-off (2=always; default 0). */
+static TUNABLE(uint32_t, gPSCIPc, "psci_pc", 0);
+extern bool hakios_display_is_blanked(void) __attribute__((weak));
+static uint64_t psci_pc_attempts, psci_pc_wakes, psci_pc_ret_zero, psci_pc_errs;
+static int64_t psci_pc_last_err;
+
+bool hakios_psci_powerdown_idle(int cpu, uint64_t entry_pa);
+void hakios_psci_pc_woke(void);
+
+bool
+hakios_psci_powerdown_idle(int cpu, uint64_t entry_pa)
+{
+	if (gPSCIPc == 0 || cpu == 0 || entry_pa == 0) {
+		return false;
+	}
+	if (gPSCIPc == 1 && (&hakios_display_is_blanked == NULL || !hakios_display_is_blanked())) {
+		return false;
+	}
+	os_atomic_inc(&psci_pc_attempts, relaxed);
+	int64_t ret = psci_smc(0xc4000001ULL, 0x40000004ULL, entry_pa, 0);
+	if (ret == 0) {
+		os_atomic_inc(&psci_pc_ret_zero, relaxed);
+		return true;
+	}
+	psci_pc_last_err = ret;
+	os_atomic_inc(&psci_pc_errs, relaxed);
+	return false;
+}
+
+void
+hakios_psci_pc_woke(void)
+{
+	os_atomic_inc(&psci_pc_wakes, relaxed);
+}
+
+static int
+board_sysctl_psci_pc_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	char buf[192];
+	snprintf(buf, sizeof(buf),
+	    "enabled=%u attempts=%llu wakes=%llu ret_zero=%llu errs=%llu last_err=%lld",
+	    gPSCIPc,
+	    (unsigned long long)os_atomic_load(&psci_pc_attempts, relaxed),
+	    (unsigned long long)os_atomic_load(&psci_pc_wakes, relaxed),
+	    (unsigned long long)os_atomic_load(&psci_pc_ret_zero, relaxed),
+	    (unsigned long long)os_atomic_load(&psci_pc_errs, relaxed),
+	    (long long)psci_pc_last_err);
+	return sysctl_handle_string(oidp, buf, sizeof(buf), req);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, psci_pc_stats,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    board_sysctl_psci_pc_stats, "A", "read-only EL3 PSCI_CPU_SUSPEND rail-pc powerdown stats");
+
 bool
 hakios_psci_retention_wfi(void)
 {

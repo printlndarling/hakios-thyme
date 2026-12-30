@@ -2563,6 +2563,30 @@ index e26a1d70f470..f91095c98d26 100644
  
  #if APPLE_ARM64_ARCH_FAMILY
  	configure_late_apple_regs();
+@@ -791,6 +821,9 @@ arm_init_cpu(
+  * Routine:		arm_init_idle_cpu
+  * Function:	Resume from non-retention WFI.  Called from the reset vector.
+  */
++extern void gic_v3_irq_cpu_resume(void) __attribute__((weak));
++extern void hakios_psci_pc_woke(void) __attribute__((weak));
++
+ void __attribute__((noreturn))
+ arm_init_idle_cpu(
+ 	cpu_data_t      *cpu_data_ptr)
+@@ -825,6 +858,14 @@ arm_init_idle_cpu(
+ 
+ 	fiq_context_init(FALSE);
+ 
++	if (&gic_v3_irq_cpu_resume != NULL) {
++		gic_v3_irq_cpu_resume();
++	}
++	if (&hakios_psci_pc_woke != NULL) {
++		hakios_psci_pc_woke();
++	}
++	timer_resync_deadlines();
++
+ 	cpu_idle_exit(TRUE);
+ }
 diff --git a/osfmk/arm/cpu_internal.h b/osfmk/arm/cpu_internal.h
 index 73cae00a364d..6870f94ea39e 100644
 --- a/osfmk/arm/cpu_internal.h
@@ -2756,6 +2780,7 @@ index abf7ec7826e8..71fde6aefc7f 100644
  extern void arm64_retention_wfi(void);
  #endif
 +extern bool hakios_psci_retention_wfi(void) __attribute__((weak));
++extern bool hakios_psci_powerdown_idle(int cpu, uint64_t entry_pa) __attribute__((weak));
  
  sysreg_restore_t sysreg_restore __attribute__((section("__DATA, __const"))) = {
  	.tcr_el1 = TCR_EL1_BOOT,
@@ -2834,6 +2859,7 @@ index 94e91306b143..47adda211b61 100644
  extern void arm64_retention_wfi(void);
  #endif
 +extern bool hakios_psci_retention_wfi(void) __attribute__((weak));
++extern bool hakios_psci_powerdown_idle(int cpu, uint64_t entry_pa) __attribute__((weak));
  
  sysreg_restore_t sysreg_restore __attribute__((section("__DATA, __const"))) = {
  	.tcr_el1 = TCR_EL1_BOOT,
@@ -2938,7 +2964,7 @@ index 94e91306b143..47adda211b61 100644
  		platform_cache_idle_enter();
  #endif
  
-@@ -584,12 +671,19 @@ cpu_idle(void)
+@@ -584,12 +672,35 @@ cpu_idle(void)
  		// <rdar://problem/15827409> CPU1 Stuck in WFIWT Because of MMU Prefetch
  		typhoon_prepare_for_wfi();
  #endif
@@ -2946,9 +2972,25 @@ index 94e91306b143..47adda211b61 100644
 +			os_atomic_inc(&hakios_idle_trace[cpu_data_ptr->cpu_number].wfi, relaxed);
 +		}
  		__builtin_arm_dsb(DSB_SY);
-+		if (&hakios_psci_retention_wfi != NULL && hakios_psci_retention_wfi()) {
-+			/* entered EL3 PSCI retention WFI */
-+		} else {
+-		if (&hakios_psci_retention_wfi != NULL && hakios_psci_retention_wfi()) {
++		bool pc_done = false;
++		if (&hakios_psci_powerdown_idle != NULL && cpu_data_ptr->cpu_number != 0) {
++			uint64_t now = mach_absolute_time();
++			uint64_t min_idle = 0;
++			nanoseconds_to_absolutetime(50ULL * NSEC_PER_MSEC, &min_idle);
++			if (cpu_data_ptr->rtcPop == EndOfAllTime ||
++			    (cpu_data_ptr->rtcPop > now && (cpu_data_ptr->rtcPop - now) >= min_idle)) {
++				CleanPoC_DcacheRegion((vm_offset_t)cpu_data_ptr, sizeof(cpu_data_t));
++				__builtin_arm_dsb(DSB_SY);
++				pc_done = hakios_psci_powerdown_idle(cpu_data_ptr->cpu_number,
++				    ml_static_vtop((vm_offset_t)&LowResetVectorBase));
++			}
++		}
++		if (pc_done) {
++			/* EL3 aborted powerdown due to pending interrupt */
++		} else if (&hakios_psci_retention_wfi != NULL && hakios_psci_retention_wfi()) {
+ 			/* entered EL3 PSCI retention WFI */
+ 		} else {
  #if HAS_RETENTION_STATE
 -		arm64_retention_wfi();
 +			arm64_retention_wfi();

@@ -57,7 +57,7 @@ Status legend:
 | Capability | Priority | Status | Current Notes |
 |---|---|---|---|
 | All 8 CPU Cores Online | P1 | 🚧 | Protected RAM Boot confirmed 8 of 8 cores, native UFS reads and automatic return to Android. Daily use and installed boot remain to verify. [Probe](docs/power-validation.md#eight-core-ram-boot) |
-| CPU Idle / Deep Sleep | P0 | 🚧 | All 7 XNU cores enter `WFI` (`99.86%` Gold idle residency, `0–27` WFI/s) and `CPU0` enters event-stream `WFE`; `kern.hakios.soc_sleep` (`97d8070e`) parses SM8250 `0x20`-byte records (`@48:aosd`, `@68:cxsd`, `@88:ddr`, all `0`); EL3 `PSCI 1.1` `psci_wfi=1` retention idle (`d57b0da5`) live-verified (`2,183,850` calls, `0` errs); default-off `gpu_slumber=1` (`85e4d34a`) collapses GPU GX (`gx_gdsc=0x222801`, `sptprac=0xc0`, `rpmh_pwr=0xf`, `3/3` resumes, settled screen-off `+167 mA` / `46.3 °C` with `pcie2` off); `rail-pc` `mode=4` pending. See [P0–P2 report](docs/p0-p2-optimization.md). |
+| CPU Idle / Deep Sleep | P0 | 🚧 | All 7 XNU cores enter `WFI` (`99.86%` Gold idle residency, `0–27` WFI/s) and `CPU0` enters event-stream `WFE`; `kern.hakios.soc_sleep` (`97d8070e`) parses SM8250 `0x20`-byte records (`@48:aosd`, `@68:cxsd`, `@88:ddr`, all `0`); EL3 `PSCI 1.1` `psci_wfi=1` retention idle (`d57b0da5`) live-verified (`104,121,699` calls, `0` errs); default-off `gpu_slumber=1` (`85e4d34a`) collapses GPU GX (`gx_gdsc=0x222801`, `sptprac=0xc0`, `rpmh_pwr=0xf`, `3/3` resumes, settled screen-off `+48..54 mA` / `40.9 °C` with `pcie2_*` ON); default-off `psci_pc=1` (`rail-pc` `0x40000004` on `CPU1..7` during screen-off) 4 h soak verified (`859,979` warm-reset wakes / `0` errs, `38.9 °C`, `+53 mA`, `29 °C` battery); `CPU0` broadcast timer + `aosd > 0` pending. See [P0–P2 report](docs/p0-p2-optimization.md). |
 | GPU Dynamic Frequency Scaling | P1 | ✅ | GMU HFI `305 / 400 / 441.6 / 525 / 587 MHz` runtime scaling verified |
 | VPU Hardware Video Decode | P0 | 🚧 | `venus=1` prepares firmware, `venus=2` cycles GCC/MVS0C power, `venus=3` verifies the reversible MVS0C XO clock path, and `venus=4` also verifies the AXI0 gate. `venus=5` surveyed the non-secure DMA stream on thyme. PAS execution, an owned SMMU mapping and HFI decode remain pending. |
 | VPU Hardware Video Encode | P0 | ❌ | Depends on `pil-venus` HFI encode pipeline |
@@ -110,7 +110,7 @@ on its 300 s timer with the updated GNSS helper. Both runs preserved the
 
 | Gate | Target | Status |
 |---|---|---|
-| Continuous Uptime | 168 h zero panic/WDT reset | ❌ (longest: 32 min @ 60 Hz, 21 min @ 90 Hz) |
+| Continuous Uptime | 168 h zero panic/WDT reset | 🚧 (longest: **4+ h** @ 90 Hz + `psci_pc=1` + `fb_direct=1` + `gpu_slumber=1`) |
 | Screen-Off Standby | 8 h drain measurement | ❌ (65 s blank wake verified) |
 | Lock / Wake Cycles | 500 consecutive cycles | ❌ |
 | Cold Boots | 50 consecutive RAM boots | ❌ |

@@ -233,7 +233,23 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 > - **Live registers** (`boot_b`, `battery_stop=15`, `pcie2_*` OFF, `disp_blank=2`, `gpu_oob_idle=2`, `pmic_fg=2`, `pmic_charge=1`):
 >   - **Slumbered (`BLANK_2`)**: `gx_gdsc=0x222801` (`SW_COLLAPSE=1`, `POWER_ON=0`), `sptprac=0xc0`, `rpmh_pwr=0xf`, `cx_busy=0x71000000`, `slumber=1/1/3/2/0/0/0`.
 >   - **Resumed (`UNBLANK_2`)**: `gx_gdsc=0xf8222800`, `sptprac=0`, `rpmh_pwr=0`, `cx_busy=0x30000000`, `sw=4`, `oob=2/0/6/5/0`, **`slumber=1/0/3/3/0/0/0`** (`3` full cycles, **`0` errors**); swipe verified (`oob=2/1/5/5/0`).
-> - **Settled screen-off net drain (`45 s`, GX collapsed + `pcie2` OFF, 500 mA PC USB SDP)**: **`+167 mA`** (`3682 mV`, **`46.3 °C`**) vs `+258..310 mA` (`3620–3646 mV`, `48.3–48.7 °C`) baseline — a **`~90–140 mA`** drop. Note: with `pcie2_*` ON at `<= 30%` SOC on 500 mA PC USB, the cold-boot surge (`+1377 mA` even without `pcie2`) sags voltage below `3.31 V` and triggers reboot back to Android before SSH.
+> - **Settled screen-off net drain (`45 s`, GX collapsed + `pcie2` OFF, 500 mA PC USB SDP)**: **`+167 mA`** (`3682 mV`, **`46.3 °C`**) vs `+258..310 mA` (`3620–3646 mV`, `48.3–48.7 °C`) baseline — a **`~90–140 mA`** drop. Note: the earlier `pcie2_*` ON cold-boot bounce was later traced to `BOOT_LINE_LENGTH=1024` cmdline overflow (`CMDLINE_LEN <= 780 B` fixed it cleanly).
+> - **Settled screen-off net drain WITH `pcie2_*` ON (`45 s`, GX collapsed + `fb_direct=1` + `wifi_aspm=1` + `pcie2_aspm=1`, 500 mA PC USB SDP)**: `t=0s` `+52 mA` (`4186 mV`, `41.3 °C`) → `t=15s` `+54 mA` (`4184 mV`, `41.3 °C`) → `t=30s` **`+48 mA`** (`4185 mV`, **`40.9 °C`**) → `t=45s` `+158 mA` (`4171 mV`, `40.9 °C`, transient radio burst).
+>
+> **P1.5b `psci_pc=1` — SM8250 EL3 `rail-pc` (`0x40000004`) on Secondary Cores (`CPU1..7`, 4 h Soak Verified)**:
+> - Hooked `cpu_idle()` (`osfmk/arm64/cpu.c`) and `arm_init_idle_cpu()` (`osfmk/arm/arm_init.c`) plus `gic_v3_irq_cpu_resume()` (`osfmk/arm64/gic_v3_irq.c`, re-enabling `ICC_SRE_EL1`, waking `GICR_WAKER`, restoring PPI/SGI without clearing pending/active SGIs, restoring `ICC_PMR_EL1`/`ICC_IGRPEN1_EL1`). Behind default-off `psci_pc=1` (screen-off only; `2`=always) in `hakios.thyme_board.c`.
+> - **4-hour continuous screen-off soak (`5290780a`, `pcie2_*` ON, `fb_hz=90`, `fb_direct=1`, `gpu_slumber=1`, `disp_blank=2`, `psci_wfi=1`, `wifi_aspm=1`, `pcie2_aspm=1`, 500 mA PC USB SDP)**:
+>   ```text
+>   kern.hakios.display_blank: mode=2 blanked=1 off=2 on=1 errs=0
+>   kern.hakios.psci_pc_stats: enabled=1 attempts=859982 wakes=859979 ret_zero=0 errs=0 last_err=0
+>   kern.hakios.psci_wfi_stats: enabled=1 calls=104121699 errs=0
+>   kern.hakios.soc_sleep: h=[000f0040,000f0048,000f00a8,80860000] @48:aosd(c=0,ms=0) @68:cxsd(c=0,ms=0) @88:ddr(c=0,ms=0)
+>   kern.hakios.pmic_fg_live: mode=2 soc=79 mv=4093 ma=53 temp_c=29 poll=2995
+>   kern.hakios.gmu_pm: freq=587 opp=5 sw=72 cx_on=1 cx_gdsc=0xf8222000 gx_gdsc=0x222801 cx_gmu=0x4ff1 rpmh_pwr=0xf rpmh_ctrl=0xf11 sptprac=0xc0 ifpc=0x9c40401 cx_busy=0x71000000 oob=2/0/9/9/0 slumber=1/1/4/3/0/0/0 boost=1/0/20
+>   kern.hakios.thermal_hottest: 389
+>   kern.hakios.dpu_probe: ... flip=1325/0x9f000000/0/63 smmu_fb=1/0
+>   ```
+> - **`859,979` warm-reset wakes / `0` errors**, **`38.9 °C` SoC**, **`29 °C` battery**, **`+53 mA` net drain** (`4093 mV`, `79%` SOC), `104,121,699` retention WFI calls / `0` errs. `soc_sleep` remains `aosd=0` because `CPU0` stays in retention `psci_wfi` pending SM8250 broadcast timer (`qcom,clstr-tmr-add`).
 >
 > **GPU Instant Touch/Submit Boost (`gpu_boost=1`, default `0`)**:
 > - Replaced `sleep_ms(250)` in `gpu_dvfs_thread()` with `assert_wait_timeout(&gpu_boost_until, 250 ms)` woken immediately by `hakios_gpu_touch_boost()` (600 ms hold) from `touch_report()` or idle-to-active `hakios_gpu_submit()` (`gpu_perf_level <= 1`), raising floor to `525 MHz` (level 4; `587 MHz` for `gpu_boost=2`).
@@ -252,6 +268,6 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 | **Screen-OFF Standby** | 25 s blanked | **`46.3 °C`** / `34 °C` | — | `300/710/844` / `305` | `display_blank=1 off=3 on=2 errs=0`, `psci_wfi=2,183,850/0`, `oob=2/0/10/9/0`, `aosd=0` |
 
 ### Remaining Engineering Items (External / Long-Cycle)
-1. **P1.5 Deep Sleep (`aosd > 0`)**: send explicit `HFI_PREPARE_SLUMBER` on screen-off (collapsing `gx_gdsc`/`rpmh_pwr`), then implement SM8250 `rail-pc` (`qcom,psci-cpu-mode=4`, `qcom,is-reset`, EL1 save/restore, `qcom,clstr-tmr-add` broadcast timer) behind a default-off boot-arg.
+1. **P1.5c Deep Sleep (`aosd > 0`)**: `CPU1..7` `rail-pc` (`0x40000004`, `psci_pc=1`) and GPU GX slumber (`gpu_slumber=1`) are done; remaining blocker for `aosd > 0` is `CPU0` `rail-pc` with SM8250 broadcast timer (`qcom,clstr-tmr-add`) + `llcc-off` (`0x4000240c`).
 2. **P2.2 Goodix FOD**: requires QTEE TA / TZ power-enable path (`GPIO 10/23` are TZ/XPU-guarded) and staging `biometrickitd` / `BiometricKit*.framework` from the iOS 16.5 `20F66` IPSW.
 3. **HW/FW & Instrumentation**: `venus` PAS/SMMU/HFI hardware decode, SM8250 SDE/DPU dual-layer direct scanout (eliminates 10.1 MB CPU `blitPanel()` fast-scroll ghosting in the 2.76 ms 90 Hz TE window), and unplugged / external USB wattmeter W baseline.

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **564 arguments**: 484 read by the kernel, 19 by the loader, 75 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **565 arguments**: 485 read by the kernel, 19 by the loader, 75 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -398,7 +398,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `torch_secs` | K | `hakios.thyme_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 | `umi_haptic` | K | `hakios.thyme_haptic.c` | `CONFIG_UMI_HAPTIC` |  |
 
-## Chip, thermal and PMIC (28)
+## Chip, thermal and PMIC (29)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -419,6 +419,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `pmic_modem_pon` | K | `hakios.pmic.c` | `CONFIG_PMIC_MODEM_PON` |  |
 | `pmic_modem_pon_sid` | K | `hakios.pmic.c` | `CONFIG_PMIC_MODEM_PON_SID` |  |
 | `power_trace` | K | `hakios.thyme_thermal.c` | `CONFIG_POWER_TRACE` |  |
+| `psci_pc` | K | `hakios.thyme_board.c` | `CONFIG_PSCI_PC` |  |
 | `psci_wfi` | K | `hakios.thyme_board.c` | `CONFIG_PSCI_WFI` |  |
 | `soc_smem_size` | K | `hakios.socinfo.c` | `CONFIG_SOC_SMEM_SIZE` |  |
 | `socinfo` | K | `hakios.socinfo.c` | `CONFIG_SOCINFO` |  |
