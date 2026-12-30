@@ -3996,6 +3996,11 @@ gpu_exit_slumber_locked(void)
 	}
 	gpu_slumber_errs++;
 	gpu_slumber_fail_step = fail;
+	if (fail >= 3) {
+		wr(gmu.base + GMU_CM3_SYSRESET, 1);
+		gmu_runs = false;
+		gmu_talks = false;
+	}
 	printf("adreno: slumber: RESUME FAILED at step %u val=%#x (errs=%u)\n",
 	    fail, gpu_slumber_fail_val, gpu_slumber_errs);
 	return false;
