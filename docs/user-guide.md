@@ -145,6 +145,7 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
 > 2. `--cmdline` 超过 `780 B`（`loader-thyme.efi` 会前置约 `225 B` 参数，总长度超过 `BOOT_LINE_LENGTH=1024` 会导致引导失败退回 Android）。
 > 3. 未提前创建/灌入 `ufs_darwin`（APFS `/`）与 `ufs_darwin_data`（HFSX `/private/var`）分区，或独立版误用 `bootcpu=7 cpus=7`（独立版需 `bootcpu=0 cpus=8`）。
 > 4. 刷入 `boot_b` 后忘记执行 `fastboot set_active a`（清除 `slot-unbootable:a`）。
+> 5. **菜单选 Android 循环回到菜单**（日志见 `ab: no unit with boot_a and boot_b in a sound GPT`）：这通常不是 GPT 损坏，而是外部精简 UEFI FD 缺少内置 UFS Block I/O；`loader.c` 现已支持在菜单与 A/B 切槽前自动拉起 payload 内置的 `ufsdriver=`（`UFSDxe`），并在 `ab_switch_back()` 失败时显式弹窗报错（USB 连接下直接停留在 `xnuloader` 供 `oem log` 抓日志），不再静默重启循环。
 
 > 预编译开源产物（内核与 `xnuloader`）可从 [Releases](https://github.com/printlndarling/hakios-thyme/releases) 获取，用于跳过内核编译步骤。
 

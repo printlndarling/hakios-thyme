@@ -2927,6 +2927,8 @@ struct payload_info {
 	const uint8_t *resident;        /* ... or one the payload carries, which the loader puts there itself */
 	uint32_t resident_size;
 	const char *kernel_version;     /* kernel.ver: the version of the kernel in this payload (tools/kernel-version.py) */
+	const uint8_t *ufsdriver;       /* optional payload UFSDxe driver started before menu/A-B switch */
+	uint32_t ufsdriver_size;
 	int usb_mode;
 };
 
@@ -3005,6 +3007,9 @@ parse_payload(struct payload_info *pi, int verbose)
 			pi->kernel_version = text;                /* printed under the banner; the kernel gets it as hakios_kver */
 		} else if (str_eq(e->name, "checkpoint")) {
 			pi->checkpoint = parse_number(text, 10);  /* where the kernel should stop and come back */
+		} else if (str_eq(e->name, "ufsdriver")) {
+			pi->ufsdriver = p + sizeof(*e);           /* optional external UFSDxe for FDs without UFS BlockIo */
+			pi->ufsdriver_size = e->size;
 		} else if (str_eq(e->name, "usb")) {
 			pi->usb_mode = 1;                         /* stay in the loader and take commands over USB */
 		}
@@ -5166,8 +5171,14 @@ fb_command(char *cmd)
 					compose_logs(NULL, 0);
 				}
 			} else if (choice == BOOT_MENU_ANDROID) {
-				ab_switch_back();
-				reboot();
+				boot_menu_splash("Booting Android...", "Switching active slot back to Android (boot_a)");
+				if (!ab_switch_back()) {
+					boot_menu_splash("Slot switch failed!", "No UFS GPT (boot_a/boot_b). Use fastboot set_active a");
+					flush_log();
+					BS->stall(3000000);
+				} else {
+					reboot();
+				}
 			} else if (choice == BOOT_MENU_REBOOT) {
 				reboot();
 			}
@@ -5487,6 +5498,33 @@ print_banner(void)
 	print("\n");
 }
 
+#ifdef LOADER_THYME
+/*
+ * Start an optional payload-bundled UFSDxe driver before the boot menu and A/B
+ * helpers run, so FDs without built-in UFS Block I/O can still switch slots on
+ * a cold boot instead of looping with "ab: no unit with boot_a and boot_b".
+ */
+static void
+start_ufs_driver(const uint8_t *buf, uint32_t size)
+{
+	static int tried;
+	efi_handle drv = NULL;
+	efi_status st;
+
+	if (tried || buf == NULL || size == 0 || BS->load_image == NULL || BS->start_image == NULL) {
+		return;
+	}
+	tried = 1;
+	st = BS->load_image(0, IMAGE, NULL, (void *)buf, (uint64_t)size, &drv);
+	if (EFI_ERROR(st) || drv == NULL) {
+		print("ufsdriver: LoadImage failed (%x)\n", (uint64_t)st);
+		return;
+	}
+	st = BS->start_image(drv, NULL, NULL);
+	print("ufsdriver: StartImage %s (%x)\n", EFI_ERROR(st) ? "failed" : "ok", (uint64_t)st);
+}
+#endif
+
 efi_status EFIAPI
 efi_main(efi_handle image, efi_system_table *st)
 {
@@ -5552,6 +5590,11 @@ efi_main(efi_handle image, efi_system_table *st)
 	wdt_arm();
 
 	int have_payload = parse_payload(&pi, 0);
+#ifdef LOADER_THYME
+	if (have_payload && pi.ufsdriver != NULL && pi.ufsdriver_size != 0) {
+		start_ufs_driver(pi.ufsdriver, pi.ufsdriver_size);
+	}
+#endif
 	if (have_payload && pi.usb_mode && usb_start()) {
 		flush_log();
 		usb_command_loop();
@@ -5570,7 +5613,15 @@ efi_main(efi_handle image, efi_system_table *st)
 			ab_switch_back();
 		} else if (choice == BOOT_MENU_ANDROID) {
 			boot_menu_splash("Booting Android...", "Switching active slot back to Android (boot_a)");
-			ab_switch_back();
+			if (!ab_switch_back()) {
+				boot_menu_splash("Slot switch failed!", "No UFS GPT (boot_a/boot_b). Use fastboot set_active a");
+				flush_log();
+				if (usb_start()) {
+					usb_command_loop();
+				} else {
+					BS->stall(3000000);
+				}
+			}
 		} else if (choice == BOOT_MENU_USB && usb_start()) {
 			flush_log();
 			usb_command_loop();
