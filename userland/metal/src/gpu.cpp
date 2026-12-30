@@ -1,4 +1,5 @@
 #include "hakios-metal/gpu.hpp"
+#include "hakios-metal/pm4.hpp"
 
 #include <cerrno>
 #include <cstring>
@@ -160,17 +161,53 @@ int Gpu::submit(uint32_t queue, const Bo& commands, uint32_t offsetBytes, uint32
             bos.push_back(MsmSubmitBo{u.write ? kSubmitBoWrite : kSubmitBoRead, u.bo->handle(), u.bo->gpuAddress()});
         }
     }
-    MsmSubmitCmd cmd{};
-    cmd.type = kSubmitCmdBuf;
-    cmd.submit_idx = 0;
-    cmd.submit_offset = offsetBytes;
-    cmd.size = words * 4;
+    // Adreno A6xx CP_INDIRECT_BUFFER word 3 (IB_SIZE) is 20 bits wide (0x0fffff dwords max).
+    // Split larger command streams at PM4 packet boundaries into multiple IB1 chunks.
+    constexpr uint32_t kMaxIbWords = 0x80000u;
+    std::vector<MsmSubmitCmd> cmds;
+    if (words <= kMaxIbWords) {
+        MsmSubmitCmd cmd{};
+        cmd.type = kSubmitCmdBuf;
+        cmd.submit_idx = 0;
+        cmd.submit_offset = offsetBytes;
+        cmd.size = words * 4;
+        cmds.push_back(cmd);
+    } else {
+        const uint32_t* stream = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(commands.cpu()) + offsetBytes);
+        uint32_t chunkStart = 0;
+        uint32_t pos = 0;
+        while (pos < words) {
+            pm4::Header h = pm4::decode(stream[pos]);
+            uint32_t pktLen = (h.kind == pm4::Header::kBad) ? (words - pos) : (1u + h.count);
+            if (pktLen > words - pos) {
+                pktLen = words - pos;
+            }
+            if (pos > chunkStart && (pos - chunkStart) + pktLen > kMaxIbWords) {
+                MsmSubmitCmd cmd{};
+                cmd.type = kSubmitCmdBuf;
+                cmd.submit_idx = 0;
+                cmd.submit_offset = offsetBytes + chunkStart * 4;
+                cmd.size = (pos - chunkStart) * 4;
+                cmds.push_back(cmd);
+                chunkStart = pos;
+            }
+            pos += pktLen;
+        }
+        if (chunkStart < words) {
+            MsmSubmitCmd cmd{};
+            cmd.type = kSubmitCmdBuf;
+            cmd.submit_idx = 0;
+            cmd.submit_offset = offsetBytes + chunkStart * 4;
+            cmd.size = (words - chunkStart) * 4;
+            cmds.push_back(cmd);
+        }
+    }
     MsmGemSubmit s{};
     s.flags = kPipe3D;
     s.nr_bos = uint32_t(bos.size());
-    s.nr_cmds = 1;
+    s.nr_cmds = uint32_t(cmds.size());
     s.bos = uint64_t(uintptr_t(bos.data()));
-    s.cmds = uint64_t(uintptr_t(&cmd));
+    s.cmds = uint64_t(uintptr_t(cmds.data()));
     s.fence_fd = -1;
     s.queueid = queue;
     int e = t_->call(kGemSubmit, &s, sizeof(s));
