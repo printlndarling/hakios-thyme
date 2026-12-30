@@ -1449,8 +1449,18 @@ umi_cs35l41_memory(uint8_t address, uint32_t reg, const uint8_t *data, uint32_t 
 		uint32_t n = length - done;
 		if (n > sizeof(chunk)) n = sizeof(chunk);
 		memcpy(chunk, data + done, n);
-		if (!umi_cs35l41_bytes(address, reg + done, chunk, n, true) ||
-		    !umi_cs35l41_bytes(address, reg + done, readback, n, false) || memcmp(chunk, readback, n)) {
+		bool ok = false;
+		for (unsigned attempt = 0; attempt < 3; attempt++) {
+			if (cancelled && cancelled()) return false;
+			if (umi_cs35l41_bytes(address, reg + done, chunk, n, true) &&
+			    umi_cs35l41_bytes(address, reg + done, readback, n, false) &&
+			    !memcmp(chunk, readback, n)) {
+				ok = true;
+				break;
+			}
+			wait_ms(2);
+		}
+		if (!ok) {
 			say("umi-audio: amp %#x memory verification failed at %#x\n", address, reg + done);
 			return false;
 		}
@@ -2078,16 +2088,52 @@ umi_speaker_healthy(void)
 			goto transport_fail;
 		}
 		if (status & 0x800281c0) {
-			snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "hw_prot amp=%#x irq=%#x", a, status);
-			say("umi-audio: amp %#x hardware protection: IRQ1_STATUS1=%#x, faults=%#x\n",
-			    a, status, status & 0x800281c0);
-			goto fault;
+			uint32_t status2 = 0;
+			wait_ms(2);
+			if (!umi_cs35l41_health_read(a, 0x10010, &status2)) {
+				snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "i2c_irq_read_fail amp=%#x", a);
+				goto transport_fail;
+			}
+			if (!(status2 & 0x800281c0)) {
+				say("umi-audio: amp %#x transient bit-banged IRQ read glitch (%#x -> %#x); continuing\n",
+				    a, status, status2);
+				status = status2;
+			} else if (status2 == 0xffffffffu) {
+				snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "i2c_irq_ff amp=%#x", a);
+				say("umi-audio: amp %#x bus-high IRQ read (0xffffffff); soft-stopping output for retry\n", a);
+				goto transport_fail;
+			} else {
+				status = status2;
+				snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "hw_prot amp=%#x irq=%#x", a, status);
+				say("umi-audio: amp %#x hardware protection: IRQ1_STATUS1=%#x, faults=%#x\n",
+				    a, status, status & 0x800281c0);
+				goto fault;
+			}
 		}
 		if (!umi_cs35l41_health_read(a, umi_cspl_xm[i] + 12, &error)) {
 			snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "i2c_dsp_read_fail amp=%#x", a);
 			goto transport_fail;
 		}
 		if (error) {
+			uint32_t error2 = 0;
+			wait_ms(5);
+			if (!umi_cs35l41_health_read(a, umi_cspl_xm[i] + 12, &error2)) {
+				snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "i2c_dsp_read_fail amp=%#x", a);
+				goto transport_fail;
+			}
+			if (error2 == 0) {
+				say("umi-audio: amp %#x transient bit-banged DSP read glitch (%#x -> 0); continuing\n",
+				    a, error);
+				continue;
+			}
+			if (error2 & 0xff000000u) {
+				snprintf(umi_audio_last_err, sizeof(umi_audio_last_err),
+				    "dsp_i2c_ff amp=%#x err=%#x irq=%#x", a, error2, status);
+				say("umi-audio: amp %#x impossible 24-bit HALO DSP word (%#x, irq=%#x); soft-stopping output for retry\n",
+				    a, error2, status);
+				goto transport_fail;
+			}
+			error = error2;
 			snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "dsp_err amp=%#x err=%#x irq=%#x", a, error, status);
 			say("umi-audio: amp %#x protection DSP error=%#x, IRQ1_STATUS1=%#x\n", a, error, status);
 			goto fault;
@@ -2268,6 +2314,7 @@ umi_speaker_begin(bool keep, bool (*cancelled)(void))
 		    !umi_cs35l41_preload(a, cancelled) ||
 		    (cancelled && cancelled()) || !umi_cs35l41_dsp_boot(a)) {
 			if (!cancelled || !cancelled()) {
+				snprintf(umi_audio_last_err, sizeof(umi_audio_last_err), "prep_fail amp=%#x", a);
 				say("umi-audio: amp %#x HALO startup test failed; outputs kept disabled\n", a);
 			}
 			ok = false;
@@ -2292,7 +2339,23 @@ umi_speaker_begin(bool keep, bool (*cancelled)(void))
 }
 
 bool umi_speaker_dsp_test(void) { return umi_speaker_begin(false, NULL); }
-bool umi_speaker_prepare(bool (*cancelled)(void)) { return umi_speaker_begin(true, cancelled); }
+bool
+umi_speaker_prepare(bool (*cancelled)(void))
+{
+	for (unsigned attempt = 0; attempt < 3; attempt++) {
+		if (cancelled && cancelled()) return false;
+		if (umi_speaker_begin(true, cancelled)) {
+			strlcpy(umi_audio_last_err, "ok", sizeof(umi_audio_last_err));
+			return true;
+		}
+		if (attempt + 1 < 3) {
+			say("umi-audio: speaker_prepare attempt %u/3 failed (%s); retrying\n",
+			    attempt + 1, umi_audio_last_err);
+			wait_ms(100);
+		}
+	}
+	return false;
+}
 bool umi_speaker_calibrated(void) { return umi_output_ready && umi_unit_calibrated[0] && umi_unit_calibrated[1]; }
 
 static void
