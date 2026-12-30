@@ -496,7 +496,7 @@ struct ClearWords {
 uint32_t channelsOf(const FormatInfo& f) {
     switch (f.fmt6) {
     case FMT6_8_UNORM: case FMT6_16_FLOAT: case FMT6_32_UINT: case FMT6_32_FLOAT: case FMT6_16_UNORM: case FMT6_16_UINT: case FMT6_16_SINT: return 1;
-    case FMT6_8_8_UNORM: case FMT6_16_16_FLOAT: case FMT6_32_32_FLOAT: return 2;
+    case FMT6_8_8_UNORM: case FMT6_16_16_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_UINT: return 2;
     case FMT6_5_6_5_UNORM: case FMT6_11_11_10_FLOAT: return 3;
     default: return 4;
     }
@@ -534,7 +534,7 @@ bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, st
         out->ifmt = R2D_FLOAT32;
         for (uint32_t i = 0; i < channels; i++) out->value[i] = fui(float(colour[i]));
         return true;
-    case FMT6_32_UINT: case FMT6_32_32_32_32_UINT:
+    case FMT6_32_UINT: case FMT6_32_32_UINT: case FMT6_32_32_32_32_UINT:
         out->ifmt = R2D_INT32;
         for (uint32_t i = 0; i < channels; i++) {
             const double c = colour[i];
@@ -2648,7 +2648,7 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
         break;
     case FMT6_16_FLOAT: case FMT6_16_16_FLOAT: case FMT6_16_16_16_16_FLOAT: case FMT6_11_11_10_FLOAT: case FMT6_10_10_10_2_UNORM: ifmt = R2D_FLOAT16; break;
     case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: ifmt = R2D_FLOAT32; break;
-    case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: ifmt = R2D_INT32; break;
+    case FMT6_32_UINT: case FMT6_32_32_UINT: case FMT6_32_32_32_32_UINT: ifmt = R2D_INT32; break;
     default: {
         const uint32_t bpp = df.bytesPerPixel;
         if (scaled || linear || src.samples() != 1 || sf.bytesPerPixel != bpp || df.blockW != 1 || sf.blockW != 1 ||
