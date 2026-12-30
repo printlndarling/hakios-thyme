@@ -129,7 +129,7 @@ image loading and the `/fw` mount. Phone audio, GPU and radio operation
 need their own hardware tests.
 
 ```sh
-python3 xnuloader/mkpayload.py -o qemu/payload.bin kernel=hakios-kernel \
+python3 kernel/xnuloader/mkpayload.py -o qemu/payload.bin kernel=hakios-kernel \
     ramdisk=userland/root.apfs resident=userland/flashboot.apfs \
     --cmdline "debug=0x8 rd=md0 bootcpu=0 cpus=2 root_apfs=rvblk0 virtio_blk=1 epoch=$(date +%s)"
 QEMU_SMP=2 QEMU_MEM=5G qemu/run.sh 120 -global virtio-mmio.force-legacy=false \

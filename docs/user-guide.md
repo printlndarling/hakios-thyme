@@ -148,13 +148,21 @@ python3 tools/hdb.py --host <手机IP> shell -- /var/jb/bin/sh -c 'uname -a; upt
 
 | 启动参数 | 模式 | 用途 |
 |---|---|---|
-| 默认 | `xnuloader` USB 日志通道 | 查看 `.live` 内核实时日志与 `./xl screenshot`，用户态走 Wi-Fi SSH |
+| 默认 | `xnuloader` USB 日志通道 | 查看 `.live` 内核实时日志与 `./tools/scripts/xl screenshot`，用户态走 Wi-Fi SSH |
 | `XL_USB_HANDOFF=1 usb_gadget=2` | 纯 USB HDB (`1209:0001`) | `tools/hdb.py --usb` 直连（Linux 原生 `libusb-1.0` / Windows WinUSB） |
 | `usb_gadget=3` | Apple 设备模拟 (`05ac:12a8`) | PC 端爱思助手识别、电池/诊断读取、流式 TLS 安装 IPA |
 
 ### 大体积 IPA 安装
 
 RAM 环境下 `/private/var` 容量有限，建议用单份流式解包方式直接写入 `/var/jb/Applications`（或持久化 `/var/hakios/jb/Applications`），再用 `/var/jb/Applications/TrollStore.app/ldid -s` 签名并执行 `/var/jb/usr/bin/uicache -a`。
+
+### 可选流畅度与省电参数（全部默认关闭）
+
+以下参数在真机上已通过验证，**默认均为 `0`（不改变默认启动行为）**，可按需追加到 `--cmdline` 中进行体验或 A/B 对比：
+
+- **显示与流畅度**：`fb_direct=1`（SM8250 DPU 6.0 `VIG0` 零拷贝翻页）、`fb_frameinfo=1`（iOS 16.5 Type 3 TE 同步）、`fb_swapwait=2`（带 flags 的 `SwapWait`）、`dl_scroll_max=1`（慢拖 90 Hz）、`gpu_boost=1`（0 ms 触控/提交 GPU 升频）
+- **息屏省电与散热**：`disp_blank=2`（OLED DCS 关显与睡眠）、`gpu_slumber=1`（息屏 GPU GX 断电）、`sensor_dyn=1`（SLPI 按 `ReportInterval` 动态节流）、`psci_wfi=1`（EL3 保持态空闲）、`psci_pc=1`（息屏期间 `CPU1..7` `rail-pc` 断电，4 h 浸泡 `859,979` 次唤醒零错误）、`wifi_aspm=1` / `pcie2_aspm=1`（PCIe0/2 ASPM L1）
+- **注意长度上限**：同时开启较多参数时，请确保 `--cmdline` 总长度 `<= 780 B`（可省略默认 `0` 的 `thermal_stop=0 thermal_rise_stop=0 touch_lat=0 battery_stop_poll=30` 等），否则加上 `loader-thyme.efi` 前置的 ~225 B 会超过 `BOOT_LINE_LENGTH=1024`。
 
 ### 常见问题
 
