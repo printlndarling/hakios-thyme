@@ -90,6 +90,7 @@
 #                    the kernel's apfs_lib has to read every volume back as the directory it was made of
 #                    (../tools/apfs/check-image.sh; the system image takes a few minutes more)
 set -e
+umask 022
 # a copy of a tree that shares its files' data: hard links (Linux), clones of the files (macOS's APFS, whose cp has no -l)
 linkcopy() { if [ "$(uname)" = Darwin ]; then cp -cRp "$1" "$2"; else cp -al "$1" "$2"; fi; }
 cd "$(dirname "$(readlink -f "$0")")"
@@ -260,10 +261,14 @@ mkdir -p obj
 if [ -n "$PREBUILT" ]; then
 	echo "build.sh: not compiling, using the programs in prebuilt/userland"
 	for f in ../prebuilt/userland/*; do
+		dst="obj/$(basename "$f")"
 		# keep a file that did not change (and its time stamp): system.apfs depends on stage0
-		cmp -s "$f" "obj/$(basename "$f")" || cp "$f" obj/
+		cmp -s "$f" "$dst" || cp "$f" "$dst"
+		# ensure executable bits survive Windows zip/unpack cycles (avoid launchd errno 13)
+		chmod 0755 "$dst"
 	done
 	cp obj/hello hello
+	chmod 0755 hello
 else
 	$CC $LD -o hello src/hello.c
 	$CC -Ilibmini -c libmini/mini.c -o obj/mini.o
