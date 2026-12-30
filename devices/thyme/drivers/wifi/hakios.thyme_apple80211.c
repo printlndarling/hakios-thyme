@@ -31,6 +31,7 @@
  * outcome as one of Apple80211's result numbers, which the framework turns into its errors:
  * 1 success, 21 "invalid PMK" (a wrong passphrase), 9 a timeout, 2 anything else.
  */
+#include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
 #include <libkern/libkern.h>
@@ -204,6 +205,53 @@ static uint32_t join_result;                    /* of the last join asked for: 0
 static char country_code[4] = "CN";             /* ISO 3166-1 alpha-2 country code (matches regdb.bin) */
 static uint32_t last_deauth_reason;
 static uint8_t last_deauth_bssid[6];
+static int32_t last_posted_rssi;
+static uint64_t last_link_post_sec;
+static bool link_repost_done;
+
+static uint64_t
+uptime_sec(void)
+{
+	uint64_t ns = 0;
+
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	return ns / 1000000000ull;
+}
+
+static void post(uint32_t code, const void *data, uint32_t length);
+
+static void
+maybe_repost_link_rssi(int32_t rssi)
+{
+	uint64_t now_sec;
+	bool should_post = false;
+	struct apple80211_link_changed link = {
+		.down = 0,
+		.rssi = rssi,
+	};
+
+	if (rssi >= 0) {
+		return;
+	}
+	now_sec = uptime_sec();
+	lck_mtx_lock(&apple80211_lock);
+	if (!link_repost_done && now_sec >= last_link_post_sec + 8) {
+		should_post = true;
+	} else if (last_posted_rssi < 0 &&
+	    (rssi - last_posted_rssi >= 5 || last_posted_rssi - rssi >= 5) &&
+	    now_sec >= last_link_post_sec + 10) {
+		should_post = true;
+	}
+	if (should_post) {
+		last_posted_rssi = rssi;
+		last_link_post_sec = now_sec;
+		link_repost_done = true;
+	}
+	lck_mtx_unlock(&apple80211_lock);
+	if (should_post) {
+		post(EVENT_LINK_CHANGED, &link, sizeof(link));
+	}
+}
 
 /* ---- channels ---------------------------------------------------------------------------------------- */
 
@@ -463,6 +511,9 @@ get(struct apple80211req *request)
 			     .each_ext = { state->bss.rssi }, .all_ext = state->bss.rssi };
 
 		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
+		if (state->phase == HAKIOS_STA_JOINED && error == 0) {
+			maybe_repost_link_rssi(state->bss.rssi);
+		}
 		break;
 	}
 	case 17: {                              /* noise floor: dBm, matching the RSSI layout */
@@ -477,6 +528,9 @@ get(struct apple80211req *request)
 	}
 	case 103:                               /* all of it, as a scan's result */
 		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give_network(request, &state->bss);
+		if (state->phase == HAKIOS_STA_JOINED && error == 0) {
+			maybe_repost_link_rssi(state->bss.rssi);
+		}
 		break;
 	case 2: {                               /* how it was joined: open system, then WPA2 with a passphrase */
 		struct {
@@ -739,6 +793,17 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 		}
 		post(EVENT_SSID_CHANGED, NULL, 0);
 		post(EVENT_BSSID_CHANGED, NULL, 0);
+		lck_mtx_lock(&apple80211_lock);
+		if (status == 1) {
+			last_posted_rssi = link.rssi;
+			last_link_post_sec = uptime_sec();
+			link_repost_done = false;
+		} else {
+			last_posted_rssi = 0;
+			last_link_post_sec = 0;
+			link_repost_done = false;
+		}
+		lck_mtx_unlock(&apple80211_lock);
 		post(EVENT_LINK_CHANGED, &link, sizeof(link));
 		break;
 	}
