@@ -52,6 +52,14 @@ extern void loader_log_putc(char c);
 #define SMMU_IDR0                  0x020u
 #define SMMU_SMR(n)                (0x800u + 4u * (n))
 #define SMMU_S2CR(n)               (0xc00u + 4u * (n))
+#define SMMU_IDR1                  0x024u
+#define SMMU_CBAR(n)               (4u * (n))
+#define SMMU_CBA2R(n)              (0x800u + 4u * (n))
+#define SMMU_CB_SCTLR              0x00u
+#define SMMU_CB_TCR2               0x10u
+#define SMMU_CB_TTBR0              0x20u
+#define SMMU_CB_TCR                0x30u
+#define SMMU_CB_FSR                0x58u
 #define MDP_CTL_LAYER0             0x000u
 #define MDP_CTL_FLUSH              0x018u
 #define MDP_CTL_LAYER0_EXT         0x040u
@@ -1060,6 +1068,8 @@ sysctl_display_blank(__unused struct sysctl_oid *oidp, __unused void *arg1, __un
 
 static vm_offset_t mdp_base;
 static vm_offset_t dpu_smmu_base;
+static vm_offset_t dpu_smmu_s1;
+static vm_offset_t dpu_smmu_cb4;
 
 static int
 sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
@@ -1135,6 +1145,31 @@ sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 		}
 		if (off > 0 && (size_t)off < sizeof(buf)) {
 			off += snprintf(buf + off, sizeof(buf) - (size_t)off, ")");
+		}
+		uint32_t idr1 = rd(dpu_smmu_base, SMMU_IDR1);
+		uint32_t smmu_page = (idr1 >> 31) ? 0x10000u : 0x1000u;
+		uint32_t smmu_pages = 2u << ((idr1 >> 28) & 7u);
+		if (2u * smmu_pages * smmu_page == 0x100000u) {
+			if (dpu_smmu_s1 == 0) {
+				dpu_smmu_s1 = ml_io_map(APPS_SMMU_PHYS + smmu_page, 0x1000);
+			}
+			if (dpu_smmu_cb4 == 0) {
+				dpu_smmu_cb4 = ml_io_map(APPS_SMMU_PHYS + (smmu_pages + 4u) * smmu_page, 0x1000);
+			}
+			if (dpu_smmu_s1 != 0 && dpu_smmu_cb4 != 0 && off > 0 && (size_t)off < sizeof(buf)) {
+				uint64_t ttbr0 = (uint64_t)rd(dpu_smmu_cb4, SMMU_CB_TTBR0) |
+				    ((uint64_t)rd(dpu_smmu_cb4, SMMU_CB_TTBR0 + 4u) << 32);
+				off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+				    " cb4(pg=%#x/%u,cbar=%#x,cba2r=%#x,sctlr=%#x,tcr2=%#x,tcr=%#x,ttbr0=%#llx,fsr=%#x)",
+				    smmu_page, smmu_pages,
+				    rd(dpu_smmu_s1, SMMU_CBAR(4)),
+				    rd(dpu_smmu_s1, SMMU_CBA2R(4)),
+				    rd(dpu_smmu_cb4, SMMU_CB_SCTLR),
+				    rd(dpu_smmu_cb4, SMMU_CB_TCR2),
+				    rd(dpu_smmu_cb4, SMMU_CB_TCR),
+				    ttbr0,
+				    rd(dpu_smmu_cb4, SMMU_CB_FSR));
+			}
 		}
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
