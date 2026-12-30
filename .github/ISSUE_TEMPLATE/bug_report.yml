@@ -1,0 +1,60 @@
+name: Bug Report (Xiaomi Mi 10S / thyme)
+description: Report a boot, display, lag, flicker, or subsystem issue on HakiOS (thyme).
+title: "[thyme] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue on `hakios-thyme`.
+        Please run `python3 tools/hakios-diag.py` (with your phone connected over ADB and/or HakiOS Wi-Fi SSH) and paste the **sanitized** output below so we can inspect your panel variant, firmware state, and boot-args without guessing.
+
+  - type: dropdown
+    id: boot_mode
+    attributes:
+      label: Boot Mode
+      options:
+        - RAM Edition (zero UFS writes)
+        - Installed Edition (boot_b / persistent UFS)
+        - Source build / custom cmdline
+    validations:
+      required: true
+
+  - type: dropdown
+    id: panel_variant
+    attributes:
+      label: Display Panel Variant
+      description: Found via `python3 tools/extract-thyme-fw.py --preflight` or `python3 tools/hakios-diag.py --android`.
+      options:
+        - Original 0A (42_02_0a)
+        - Original 0B (42_02_0b)
+        - Unknown / Aftermarket replacement
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: android_base
+    attributes:
+      label: Android Base / Firmware Version
+      description: e.g., Official MIUI 14 / HyperOS base, or third-party ROM name + firmware version.
+      placeholder: "e.g. HyperOS 1.0.x / MIUI 14.0.x"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem Description & Steps to Reproduce
+      placeholder: What happened (e.g., screen flicker, lag, black screen, no audio)? When does it occur?
+    validations:
+      required: true
+
+  - type: textarea
+    id: diag_output
+    attributes:
+      label: Sanitized Diagnostic Report
+      description: Output of `python3 tools/hakios-diag.py` (MAC, IMEI, email, secrets, and serials are automatically redacted).
+      render: markdown
+    validations:
+      required: false
