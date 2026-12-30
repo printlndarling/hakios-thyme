@@ -1100,6 +1100,22 @@ static vm_offset_t dpu_pt_va;
 #define DPU_IOVA_BUF0              0x9e000000u
 #define DPU_IOVA_BUF1              0x9f000000u
 #define DPU_MAX_BYTES              (12u * 1024u * 1024u)
+#define DPU_SURF_SLOTS             4u
+#define DPU_IOVA_SURF_BASE         0xa0000000u
+#define DPU_IOVA_SURF_STRIDE       0x01000000u
+
+struct dpu_surf_slot {
+	uint32_t sid;
+	vm_offset_t va;
+	vm_size_t bytes;
+	uint32_t iova;
+	uint64_t lru;
+};
+
+static vm_offset_t dpu_surf_pt_va;
+static struct dpu_surf_slot dpu_surf_slots[DPU_SURF_SLOTS];
+static uint32_t dpu_surf_hits, dpu_surf_misses, dpu_surf_errs;
+static uint64_t dpu_surf_seq;
 
 bool hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
     uint32_t *iova0_out, uint32_t *iova1_out);
@@ -1173,6 +1189,36 @@ hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
 	for (vm_offset_t line = dpu_pt_va; line < dpu_pt_va + 14u * 4096u; line += 64u) {
 		__asm__ volatile ("dc civac, %0" : : "r" (line));
 	}
+	/* Pre-allocate 4-slot IOSurface L3 page tables and link into L2 before SCTLR turns on. */
+	if (dpu_surf_pt_va == 0) {
+		if (kmem_alloc(kernel_map, &dpu_surf_pt_va, DPU_SURF_SLOTS * 6u * 4096u,
+		    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+			dpu_surf_pt_va = 0;
+		}
+	} else {
+		bzero((void *)dpu_surf_pt_va, DPU_SURF_SLOTS * 6u * 4096u);
+	}
+	if (dpu_surf_pt_va != 0) {
+		for (unsigned s = 0; s < DPU_SURF_SLOTS; s++) {
+			uint32_t iova = DPU_IOVA_SURF_BASE + s * DPU_IOVA_SURF_STRIDE;
+			uint32_t l2_base = (iova >> 21) & 0x1ffu;
+			dpu_surf_slots[s].sid = 0;
+			dpu_surf_slots[s].va = 0;
+			dpu_surf_slots[s].bytes = 0;
+			dpu_surf_slots[s].iova = iova;
+			dpu_surf_slots[s].lru = 0;
+			for (unsigned t = 0; t < 6u; t++) {
+				vm_offset_t l3_va = dpu_surf_pt_va + (vm_size_t)(s * 6u + t) * 4096u;
+				l2[l2_base + t] = (kvtophys(l3_va) & DPU_PTE_ADDR_MASK) | 3ull;
+			}
+		}
+		for (vm_offset_t line = dpu_pt_va + 4096u; line < dpu_pt_va + 2u * 4096u; line += 64u) {
+			__asm__ volatile ("dc civac, %0" : : "r" (line));
+		}
+		for (vm_offset_t line = dpu_surf_pt_va; line < dpu_surf_pt_va + DPU_SURF_SLOTS * 6u * 4096u; line += 64u) {
+			__asm__ volatile ("dc civac, %0" : : "r" (line));
+		}
+	}
 	__asm__ volatile ("dsb sy" : : : "memory");
 
 	bool locked = (&hakios_smmu_lock != NULL);
@@ -1220,9 +1266,100 @@ hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
 	return true;
 }
 
-bool hakios_display_flip(uint64_t phys, uint32_t stride_bytes);
-bool
-hakios_display_flip(uint64_t phys, uint32_t stride_bytes)
+/* SSPP_SW_PIX_EXT_* offsets relative to SSPP_VIG_BASE (from upstream Linux dpu_hw_sspp.c, GPL-2.0). */
+#define SSPP_SW_PIX_EXT_C0_LR      0x100u
+#define SSPP_SW_PIX_EXT_C0_TB      0x104u
+#define SSPP_SW_PIX_EXT_C0_REQ_PIXELS 0x108u
+#define SSPP_SW_PIX_EXT_C1C2_LR    0x110u
+#define SSPP_SW_PIX_EXT_C1C2_TB    0x114u
+#define SSPP_SW_PIX_EXT_C1C2_REQ_PIXELS 0x118u
+#define SSPP_SW_PIX_EXT_C3_LR      0x120u
+#define SSPP_SW_PIX_EXT_C3_TB      0x124u
+#define SSPP_SW_PIX_EXT_C3_REQ_PIXELS 0x128u
+
+/* QSEED3 register offsets relative to SSPP_VIG_BASE + 0xa00 (from upstream Linux dpu_hw_util.c / dpu_plane.c, GPL-2.0). */
+#define SSPP_VIG_SCALER_OFF        0xa00u
+#define QSEED3_HW_VERSION          0x00u
+#define QSEED3_OP_MODE             0x04u
+#define QSEED3_PHASE_STEP_Y_H      0x10u
+#define QSEED3_PHASE_STEP_Y_V      0x14u
+#define QSEED3_PHASE_STEP_UV_H     0x18u
+#define QSEED3_PHASE_STEP_UV_V     0x1cu
+#define QSEED3_PRELOAD             0x20u
+#define QSEED3_SRC_SIZE_Y_RGB_A    0x40u
+#define QSEED3_SRC_SIZE_UV         0x44u
+#define QSEED3_DST_SIZE            0x48u
+#define QSEED3_PHASE_INIT_Y_H      0x90u
+#define QSEED3_PHASE_INIT_Y_V      0x94u
+#define QSEED3_PHASE_INIT_UV_H     0x98u
+#define QSEED3_PHASE_INIT_UV_V     0x9cu
+#define DPU_SCALE_BIL              3u
+#define DPU_QSEED3_PRELOAD_H       0x4u
+#define DPU_QSEED3_PRELOAD_V       0x3u
+#define DPU_QSEED4_PRELOAD_V       0x2u
+
+static uint32_t dpu_last_sw, dpu_last_sh, dpu_last_dw, dpu_last_dh;
+
+static void
+dpu_vig0_set_scale(uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h)
+{
+	if (mdp_base == 0) {
+		mdp_base = ml_io_map(MDP_PHYS, MDP_SIZE);
+	}
+	if (mdp_base == 0) {
+		return;
+	}
+	if (dpu_last_sw == src_w && dpu_last_sh == src_h &&
+	    dpu_last_dw == dst_w && dpu_last_dh == dst_h) {
+		return;
+	}
+	uint32_t vb = MDP_VIG_BASE(0);
+	uint32_t sb = vb + SSPP_VIG_SCALER_OFF;
+	uint32_t ssz = (src_h << 16) | src_w;
+	uint32_t dsz = (dst_h << 16) | dst_w;
+	wr(mdp_base, vb + SSPP_SRC_SIZE, ssz);
+	wr(mdp_base, vb + SSPP_SRC_IMG_SIZE, ssz);
+	wr(mdp_base, vb + SSPP_OUT_SIZE, dsz);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C0_LR, 0u);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C0_TB, 0u);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C0_REQ_PIXELS, ssz);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C1C2_LR, 0u);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C1C2_TB, 0u);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C1C2_REQ_PIXELS, ssz);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C3_LR, 0u);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C3_TB, 0u);
+	wr(mdp_base, vb + SSPP_SW_PIX_EXT_C3_REQ_PIXELS, ssz);
+	if (src_w == dst_w && src_h == dst_h) {
+		wr(mdp_base, sb + QSEED3_OP_MODE, 0u);
+	} else {
+		uint32_t qver = rd(mdp_base, sb + QSEED3_HW_VERSION);
+		uint32_t preload_h = DPU_QSEED3_PRELOAD_H;
+		uint32_t preload_v = (qver >= 0x3000u) ? DPU_QSEED4_PRELOAD_V : DPU_QSEED3_PRELOAD_V;
+		uint32_t step_x = (uint32_t)((((uint64_t)src_w << 21) / dst_w) & 0xffffffu);
+		uint32_t step_y = (uint32_t)((((uint64_t)src_h << 21) / dst_h) & 0xffffffu);
+		wr(mdp_base, sb + QSEED3_PHASE_INIT_Y_H, 0u);
+		wr(mdp_base, sb + QSEED3_PHASE_INIT_Y_V, 0u);
+		wr(mdp_base, sb + QSEED3_PHASE_INIT_UV_H, 0u);
+		wr(mdp_base, sb + QSEED3_PHASE_INIT_UV_V, 0u);
+		wr(mdp_base, sb + QSEED3_PHASE_STEP_Y_H, step_x);
+		wr(mdp_base, sb + QSEED3_PHASE_STEP_Y_V, step_y);
+		wr(mdp_base, sb + QSEED3_PHASE_STEP_UV_H, step_x);
+		wr(mdp_base, sb + QSEED3_PHASE_STEP_UV_V, step_y);
+		wr(mdp_base, sb + QSEED3_PRELOAD,
+		    preload_h | (preload_v << 8) | (preload_h << 16) | (preload_v << 24));
+		wr(mdp_base, sb + QSEED3_SRC_SIZE_Y_RGB_A, ssz);
+		wr(mdp_base, sb + QSEED3_SRC_SIZE_UV, ssz);
+		wr(mdp_base, sb + QSEED3_DST_SIZE, dsz);
+		wr(mdp_base, sb + QSEED3_OP_MODE, (1u << 0) | (1u << 14) | (DPU_SCALE_BIL << 16));
+	}
+	dpu_last_sw = src_w;
+	dpu_last_sh = src_h;
+	dpu_last_dw = dst_w;
+	dpu_last_dh = dst_h;
+}
+
+static bool
+dpu_vig0_flip_raw(uint64_t phys, uint32_t stride_bytes)
 {
 	if (phys == 0 || (phys >> 32) != 0 || stride_bytes == 0 || (stride_bytes & 0x3u) != 0) {
 		dpu_flip_errs++;
@@ -1248,6 +1385,84 @@ hakios_display_flip(uint64_t phys, uint32_t stride_bytes)
 	dpu_flip_count++;
 	dpu_flip_last_pa = (uint32_t)phys;
 	return true;
+}
+
+bool hakios_display_flip(uint64_t phys, uint32_t stride_bytes);
+bool hakios_display_flip_surface(uint32_t sid, vm_offset_t va, vm_size_t bytes, uint32_t stride_bytes,
+    uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h);
+bool
+hakios_display_flip_surface(uint32_t sid, vm_offset_t va, vm_size_t bytes, uint32_t stride_bytes,
+    uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h)
+{
+	if (!dpu_smmu_ready || dpu_surf_pt_va == 0 || sid == 0 || va == 0 ||
+	    (va & 4095u) != 0 || bytes == 0 || bytes > DPU_MAX_BYTES ||
+	    stride_bytes == 0 || (stride_bytes & 3u) != 0 ||
+	    src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0) {
+		dpu_surf_errs++;
+		return false;
+	}
+	for (unsigned s = 0; s < DPU_SURF_SLOTS; s++) {
+		if (dpu_surf_slots[s].sid == sid && dpu_surf_slots[s].va == va && dpu_surf_slots[s].bytes == bytes) {
+			dpu_surf_slots[s].lru = ++dpu_surf_seq;
+			dpu_surf_hits++;
+			dpu_vig0_set_scale(src_w, src_h, dst_w, dst_h);
+			return dpu_vig0_flip_raw(dpu_surf_slots[s].iova, stride_bytes);
+		}
+	}
+	unsigned victim = 0;
+	for (unsigned s = 1; s < DPU_SURF_SLOTS; s++) {
+		if (dpu_surf_slots[s].lru < dpu_surf_slots[victim].lru) {
+			victim = s;
+		}
+	}
+	vm_offset_t base_l3 = dpu_surf_pt_va + (vm_size_t)victim * 6u * 4096u;
+	vm_size_t npages = (bytes + 4095u) / 4096u;
+	for (vm_size_t p = 0; p < npages; p++) {
+		uint64_t pa = kvtophys(va + p * 4096u);
+		if (pa == 0) {
+			dpu_surf_errs++;
+			return false;
+		}
+		unsigned t = (unsigned)(p >> 9);
+		unsigned idx = (unsigned)(p & 0x1ffu);
+		uint64_t *l3 = (uint64_t *)(base_l3 + (vm_size_t)t * 4096u);
+		l3[idx] = (pa & DPU_PTE_ADDR_MASK) | DPU_PTE_PAGE;
+	}
+	for (vm_offset_t line = base_l3; line < base_l3 + 6u * 4096u; line += 64u) {
+		__asm__ volatile ("dc civac, %0" : : "r" (line));
+	}
+	__asm__ volatile ("dsb sy" : : : "memory");
+	bool locked = (&hakios_smmu_lock != NULL);
+	if (locked) {
+		lck_mtx_lock(&hakios_smmu_lock);
+	}
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TLBIASID, 4u);
+	wr(dpu_smmu_cb4, DPU_SMMU_CB_TLBSYNC, 1u);
+	for (unsigned ms = 0; ms < 10u; ms++) {
+		if ((rd(dpu_smmu_cb4, DPU_SMMU_CB_TLBSTATUS) & 1u) == 0) {
+			break;
+		}
+		delay_for_interval(1, NSEC_PER_MSEC);
+	}
+	if (locked) {
+		lck_mtx_unlock(&hakios_smmu_lock);
+	}
+	dpu_surf_slots[victim].sid = sid;
+	dpu_surf_slots[victim].va = va;
+	dpu_surf_slots[victim].bytes = bytes;
+	dpu_surf_slots[victim].lru = ++dpu_surf_seq;
+	dpu_surf_misses++;
+	dpu_vig0_set_scale(src_w, src_h, dst_w, dst_h);
+	return dpu_vig0_flip_raw(dpu_surf_slots[victim].iova, stride_bytes);
+}
+
+bool
+hakios_display_flip(uint64_t phys, uint32_t stride_bytes)
+{
+	if (dpu_last_sw != 0 && (dpu_last_sw != 1080u || dpu_last_sh != 2340u)) {
+		dpu_vig0_set_scale(1080u, 2340u, 1080u, 2340u);
+	}
+	return dpu_vig0_flip_raw(phys, stride_bytes);
 }
 
 static int
@@ -1352,9 +1567,12 @@ sysctl_dpu_probe(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 		}
 	}
 	if (off > 0 && (size_t)off < sizeof(buf)) {
+		uint32_t sb = MDP_VIG_BASE(0) + SSPP_VIG_SCALER_OFF;
 		off += snprintf(buf + off, sizeof(buf) - (size_t)off,
-		    " flip=%u/%#x/%u/%u smmu_fb=%u/%u", dpu_flip_count, dpu_flip_last_pa, dpu_flip_errs, dpu_flip_pending,
-		    dpu_smmu_ready, dpu_smmu_err);
+		    " flip=%u/%#x/%u/%u smmu_fb=%u/%u zc=%u/%u/%u qs=%#x/%#x",
+		    dpu_flip_count, dpu_flip_last_pa, dpu_flip_errs, dpu_flip_pending,
+		    dpu_smmu_ready, dpu_smmu_err, dpu_surf_hits, dpu_surf_misses, dpu_surf_errs,
+		    rd(mdp_base, sb + QSEED3_HW_VERSION), rd(mdp_base, sb + QSEED3_OP_MODE));
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }

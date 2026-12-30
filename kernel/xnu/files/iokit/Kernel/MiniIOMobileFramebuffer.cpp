@@ -116,12 +116,15 @@ static uint32_t gFBSwapWaitWaits, gFBSwapWaitTimeouts;
 static uint32_t gFBSwapWaitBusy, gFBSwapWaitFlagsSeen;
 /* Boot-arg fb_frameinfo=1: advertise Presentation_time via selector 74 and emit TE-aligned Type 3 FrameInfo (default 0). */
 static TUNABLE(uint32_t, gFBFrameInfo, "fb_frameinfo", 0);
-/* Boot-arg fb_direct=1: zero-copy double-buffered DPU VIG0 hardware page-flip (default 0). */
+/* Boot-arg fb_direct=1: zero-copy double-buffered DPU VIG0 page-flip (2=direct IOSurface zero-copy scanout; default 0). */
 static TUNABLE(uint32_t, gFBDirect, "fb_direct", 0);
 static uint32_t gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut;
 static uint32_t gFBProbeSel73Mask, gFBProbeFISent, gFBProbeFIErrs;
 static uint32_t gFBDirectActive, gFBDirectErr;
 static uint64_t gFBDirectPA[2];
+static uint32_t gFBDirectZCHits, gFBDirectZCFallbacks;
+static uint32_t gFBDirectZCWhy, gFBDirectZCFmt, gFBDirectZCW, gFBDirectZCH, gFBDirectZCStr;
+static uint32_t gFBDirectZCAddrLo;
 
 static int
 fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unused int arg2,
@@ -129,7 +132,7 @@ fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unuse
 {
 	char buf[512];
 	int off = snprintf(buf, sizeof(buf),
-	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u/%u/0x%x fi=%u/%u/%u/0x%x/%u:%u:%u direct=%u/%u/%u/%#llx/%#llx sels=",
+	    "sel6=%u sel73=%u sel74=%u ports=0x%x sel72=[%u,%u,%u,%u,%u,%u,%u,%u] sw=%u/%u/%u/%u/0x%x fi=%u/%u/%u/0x%x/%u:%u:%u direct=%u/%u/%u/%#llx/%#llx zc=%u/%u/%#x/%#x/%ux%u/%u/%#x sels=",
 	    gFBProbeSel6, gFBProbeSel73, gFBProbeSel74, gFBProbePortsMask,
 	    gFBProbeSel72[0], gFBProbeSel72[1], gFBProbeSel72[2], gFBProbeSel72[3],
 	    gFBProbeSel72[4], gFBProbeSel72[5], gFBProbeSel72[6], gFBProbeSel72[7],
@@ -137,7 +140,9 @@ fb_probe_sysctl(__unused struct sysctl_oid * oidp, __unused void * arg1, __unuse
 	    gFBFrameInfo, gFBProbeFISent, gFBProbeFIErrs, gFBProbeSel73Mask,
 	    gFBProbeSel74ScIn, gFBProbeSel74ScOut, gFBProbeSel74StOut,
 	    gFBDirect, gFBDirectActive, gFBDirectErr,
-	    (unsigned long long)gFBDirectPA[0], (unsigned long long)gFBDirectPA[1]);
+	    (unsigned long long)gFBDirectPA[0], (unsigned long long)gFBDirectPA[1],
+	    gFBDirectZCHits, gFBDirectZCFallbacks,
+	    gFBDirectZCWhy, gFBDirectZCFmt, gFBDirectZCW, gFBDirectZCH, gFBDirectZCStr, gFBDirectZCAddrLo);
 	bool first = true;
 	for (unsigned i = 0; i < 128 && off > 0 && (size_t)off < sizeof(buf); i++) {
 		if (gFBCalls[i] > 0) {
@@ -474,6 +479,8 @@ extern "C" int hakios_display_wait_copy(uint64_t copy_ns, uint64_t limit_ns) __a
 extern "C" bool hakios_display_direct_setup(vm_offset_t va0, vm_offset_t va1, vm_size_t bytes,
     uint32_t *iova0_out, uint32_t *iova1_out) __attribute__((weak));
 extern "C" bool hakios_display_flip(uint64_t phys, uint32_t stride_bytes) __attribute__((weak));
+extern "C" bool hakios_display_flip_surface(uint32_t sid, vm_offset_t va, vm_size_t bytes, uint32_t stride_bytes,
+    uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h) __attribute__((weak));
 extern "C" uint64_t hakios_display_next_frame_ns(void) __attribute__((weak));
 static inline bool cmdTeSyncActive(void)
 {
@@ -540,6 +547,8 @@ public:
 	uint64_t        fDirectPhys[2];
 	unsigned        fDirectBack;
 	bool            fDirectActive;
+	MiniIOSurface * fDirectShownSurf;
+	MiniIOSurface * fDirectPrevSurf;
 	uint32_t *      fBacking;               /* the bottom layer's pixels alone, where a layer above is transparent: see drawRows() */
 	uint32_t        fPanelWidth, fPanelHeight, fRowBytes;
 	uint32_t        fWidth, fHeight;        /* the display as user space sees it */
@@ -2460,6 +2469,16 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	uint32_t cleared = swapWord(swap, SWAP_LAYERS_CLEARED);
 	MiniIOSurface * newActive[SWAP_LAYERS] = { NULL };
 	MiniIOSurface * dropActive[SWAP_LAYERS] = { NULL };
+	MiniIOSurface * zcCand = NULL;
+	MiniIOSurface * zcDrop = NULL;
+	uint32_t zcSid = swapWord(swap, SWAP_SURFACE(0));
+	if (gFBDirect >= 2 && fDirectActive && zcSid != 0 && surfaces[0] != NULL &&
+	    &hakios_display_flip_surface != NULL && set == 1u) {
+		zcCand = MiniIOSurfaceCopy(zcSid);
+		if (zcCand != NULL) {
+			MiniIOSurfaceHoldUse(zcCand);
+		}
+	}
 	for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 		if (sid != 0 && surfaces[layer] != NULL && !(cleared & (1u << layer))) {
@@ -2515,6 +2534,79 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		memcpy(fShadow, fBacking, (size_t) fPanelWidth * fPanelHeight * 4);
 		blit0 = 0;
 		blit1 = (int32_t) fPanelHeight;
+	}
+	if (zcCand != NULL) {
+		bool noUpper = true;
+		for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
+			if (fActiveLayer[layer] != NULL) {
+				noUpper = false;
+				break;
+			}
+		}
+		int32_t zsrc[4], zdst[4];
+		memcpy(zsrc, swap + SWAP_SOURCE(0), sizeof(zsrc));
+		memcpy(zdst, swap + SWAP_DEST(0), sizeof(zdst));
+		uint32_t zwhy = 0;
+		bool sizeOk = (zcCand->info.width == fPanelWidth && zcCand->info.height == fPanelHeight) ||
+		    (zcCand->info.width == fWidth && zcCand->info.height == fHeight);
+		if (!noUpper) zwhy |= 1u << 0;
+		if (zcCand->pixels() == NULL) zwhy |= 1u << 1;
+		if (((vm_offset_t) zcCand->pixels() & 4095u) != 0) zwhy |= 1u << 2;
+		if (zcCand->info.planeCount != 0) zwhy |= 1u << 3;
+		if (zcCand->info.bytesPerElement != 4) zwhy |= 1u << 4;
+		if (zcCand->info.pixelFormat != 0x42475241u) zwhy |= 1u << 5;
+		if (!sizeOk) zwhy |= 1u << 6;
+		if ((zcCand->info.bytesPerRow & 3u) != 0 || zcCand->info.bytesPerRow < zcCand->info.width * 4u) zwhy |= 1u << 7;
+		if (zsrc[0] != 0 || zsrc[1] != 0 || zsrc[2] != (int32_t) zcCand->info.width || zsrc[3] != (int32_t) zcCand->info.height) zwhy |= 1u << 8;
+		if (zdst[0] != 0 || zdst[1] != 0 || zdst[2] != (int32_t) fWidth || zdst[3] != (int32_t) fHeight) zwhy |= 1u << 9;
+		gFBDirectZCWhy = zwhy;
+		gFBDirectZCFmt = zcCand->info.pixelFormat;
+		gFBDirectZCW = zcCand->info.width;
+		gFBDirectZCH = zcCand->info.height;
+		gFBDirectZCStr = zcCand->info.bytesPerRow;
+		gFBDirectZCAddrLo = (uint32_t) ((vm_offset_t) zcCand->pixels() & 0xffffu);
+		bool zcOk = (zwhy == 0);
+		if (zcOk) {
+			if (!fGraphics) {
+				fGraphics = true;
+				PE_initialize_console(NULL, kPEGraphicsMode);
+			}
+			vm_size_t sbytes = (vm_size_t) zcCand->info.bytesPerRow * (vm_size_t) zcCand->info.height;
+			if (hakios_display_flip_surface(zcCand->sid, (vm_offset_t) zcCand->pixels(),
+			    sbytes, zcCand->info.bytesPerRow,
+			    zcCand->info.width, zcCand->info.height, fPanelWidth, fPanelHeight)) {
+				zcDrop = fDirectPrevSurf;
+				fDirectPrevSurf = fDirectShownSurf;
+				fDirectShownSurf = zcCand;
+				zcCand = NULL;
+				fStatDrawn++;
+				gShownSurface = zcSid;
+				gFBDirectZCHits++;
+				for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+					if (readHeld[layer]) {
+						MiniIOSurfaceEndRead(surfaces[layer]);
+						readHeld[layer] = false;
+					}
+				}
+				IOLockUnlock(fLock);
+				if (zcDrop != NULL) {
+					MiniIOSurfaceDropUse(zcDrop);
+					MiniIOSurfaceDrop(zcDrop);
+				}
+				for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
+					if (dropActive[layer] != NULL) {
+						MiniIOSurfaceDropUse(dropActive[layer]);
+						MiniIOSurfaceDrop(dropActive[layer]);
+					}
+					if (newActive[layer] != NULL) {
+						MiniIOSurfaceDropUse(newActive[layer]);
+						MiniIOSurfaceDrop(newActive[layer]);
+					}
+				}
+				return;
+			}
+		}
+		gFBDirectZCFallbacks++;
 	}
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
@@ -2878,6 +2970,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	if (blit1 > blit0) {
 		if (fDirectActive) {
 			blitPanel(blit0, blit1);
+			if (fDirectShownSurf != NULL && zcDrop == NULL) {
+				zcDrop = fDirectPrevSurf;
+				fDirectPrevSurf = fDirectShownSurf;
+				fDirectShownSurf = NULL;
+			}
 		} else if (cmdTe) {
 			const struct hakios_display_scan * scan = hakios_display_scan();
 			uint64_t wait_began = mach_absolute_time();
@@ -3010,6 +3107,14 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		fStatSince = 0;
 	}
 	IOLockUnlock(fLock);
+	if (zcDrop != NULL) {
+		MiniIOSurfaceDropUse(zcDrop);
+		MiniIOSurfaceDrop(zcDrop);
+	}
+	if (zcCand != NULL) {
+		MiniIOSurfaceDropUse(zcCand);
+		MiniIOSurfaceDrop(zcCand);
+	}
 	for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
 		if (dropActive[layer] != NULL) {
 			MiniIOSurfaceDropUse(dropActive[layer]);
