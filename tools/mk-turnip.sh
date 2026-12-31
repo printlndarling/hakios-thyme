@@ -12,7 +12,7 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VERSION=25.0.7
-B=$ROOT/xnu-deps/build/mesa
+B=$ROOT/kernel/xnu-deps/build/mesa
 BUILD=build-turnip
 cd "$B"
 [ -d mesa-$VERSION ] && [ -f cross.ini ] || { echo "mk-turnip.sh: no Mesa tree in $B: tools/mk-mesa.sh first" >&2; exit 1; }
@@ -30,5 +30,5 @@ ninja -C $BUILD src/freedreno/vulkan/libvulkan_freedreno.dylib > turnip-ninja.lo
 mkdir -p out
 cp $BUILD/src/freedreno/vulkan/libvulkan_freedreno.dylib out/
 install_name_tool -id /redwood/lib/libvulkan_freedreno.dylib out/libvulkan_freedreno.dylib 2>/dev/null ||
-	"$ROOT/xnu-deps/host/bin/install_name_tool" -id /redwood/lib/libvulkan_freedreno.dylib out/libvulkan_freedreno.dylib
+	"$ROOT/kernel/xnu-deps/host/bin/install_name_tool" -id /redwood/lib/libvulkan_freedreno.dylib out/libvulkan_freedreno.dylib
 echo "mk-turnip.sh: Turnip $VERSION: $B/out/libvulkan_freedreno.dylib ($(stat -c %s out/libvulkan_freedreno.dylib) bytes)"

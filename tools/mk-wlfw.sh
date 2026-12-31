@@ -9,8 +9,8 @@
 # usage: tools/mk-wlfw.sh          then build the kernel (./scripts/xnu-build.sh); again after a clean build
 set -e
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-source "$ROOT/scripts/xnu-env.sh"
-ATH=$ROOT/xnu-deps/build/ath11k/src/ath11k
+source "$ROOT/tools/scripts/xnu-env.sh"
+ATH=$ROOT/kernel/xnu-deps/build/ath11k/src/ath11k
 [ -f "$ATH/qmi.c" ] || "$ROOT/tools/mk-ath11k.sh"
 OUT=$XNU_SRC/BUILD/obj/DEVELOPMENT_ARM64_${MACHINE:-BCM2837}/bsd/DEVELOPMENT
 [ -d "$OUT" ] || { echo "mk-wlfw.sh: no build directory $OUT: build the kernel once first" >&2; exit 1; }

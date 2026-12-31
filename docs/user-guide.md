@@ -13,8 +13,13 @@
 - **电量与线缆**：建议电量 ≥ 40%、电池温度 < 40 °C，使用可靠数据线直连主板 USB 口。
 - **电脑**：Windows / Linux / macOS，安装 **Python 3.8+**。首次运行启动脚本时会自动下载 [Google Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 至本地缓存。
 - **合规输入**（需自行准备，本仓库与 Release **均不分发**）：
-  - `iPhone10,3_16.5_Restore.ipsw`（用于本地解包未修改的 iOS 16.5 用户态）
-  - 从自己手机提取的硬件固件（`fw-gpu`、`fw-wifi`、`fw-bluetooth`、`fw-audio`、`fw-camera`、`fw-haptic`、`fw-slpi`、`fw-sensors`、`fw-modem-sdx55m` 等）
+  - `iPhone10,3_16.5_Restore.ipsw`（用于本地解包未修改的 iOS 16.5 用户态，以及提取 `Firmware/Mav17-*.Release.bbfw` 作为 `fw-baseband/Mav17/`）
+  - 从自己手机提取的硬件固件（`fw-gpu`、`fw-wifi`、`fw-bluetooth`、`fw-audio`、`fw-camera`、`fw-haptic`、`fw-slpi`、`fw-sensors`、`fw-modem-sdx55m`、`fw-modem/image` 等）：
+    - `fw-wifi/qca6390/` 至少包含 `amss20.bin`、`m3.bin`（`0x411bc` 字节）、`bd_j2s.elf`、`regdb.bin`、`Data.msc`、`WCNSS_qcom_cfg.ini`
+    - `fw-wifi/network`：两行纯文本（第一行 Wi-Fi 名称，第二行密码），权限 `0600`，已在 `.gitignore` 中，**切勿提交或分享**
+    - `fw-modem-sdx55m/` 需包含 `sbl1.mbn`、`apps.mbn`、`qdsp6sw.mbn`、`aop.mbn`、`tz.mbn`、`acdb.mbn`、`hyp.mbn`、`mdmddr.mbn`、`multi_image.mbn`、`multi_image_qti.mbn`、`apdp.mbn`、`devcfg.mbn`、`efs1.bin`、`efs2.bin`、`efs3.bin`、`sec.elf`
+    - `fw-modem/image/modem_pr/` 来自手机 `/vendor/firmware_mnt/image/modem_pr`（含 `mcfg` 与 `so`）
+    - `fw-baseband/Mav17/` 从你自己的 `iPhone10,3_16.5_Restore.ipsw` 中 `Firmware/Mav17-*.Release.bbfw` 解出
 
 ---
 
@@ -86,33 +91,60 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    ```sh
    # 只读预检：检查设备代号、底包/基带与屏幕批次（0A/0B/未知屏）
    python3 tools/extract-thyme-fw.py --preflight
-   # 一键提取并校验（等价于 make firmware）
+   # 一键提取手机固件（fw-gpu/fw-wifi qca6390/fw-audio/fw-modem-sdx55m/fw-modem/image 等）并校验
    python3 tools/extract-thyme-fw.py --pull
    # 仅离线校验本地 fw-* 目录完整性
    python3 tools/extract-thyme-fw.py --check
    ```
+   脚本自动拉取手机端固件，但以下两项需要手动准备，否则 `--check` 会报告 `MISSING`：
+   - `fw-wifi/network`（两行：Wi-Fi 名称、密码；`chmod 600 fw-wifi/network`；不提交）
+     ```sh
+     printf '%s\n%s\n' '你的Wi-Fi名称' '你的Wi-Fi密码' > fw-wifi/network
+     chmod 600 fw-wifi/network
+     ```
+   - `fw-baseband/Mav17/`（Apple 基带固件，来自你自己的 iOS 16.5 IPSW）
+     ```sh
+     unzip -p /path/to/iPhone10,3_16.5_Restore.ipsw 'Firmware/Mav17-*.Release.bbfw' > /tmp/Mav17.zip
+     mkdir -p fw-baseband/Mav17
+     unzip -o /tmp/Mav17.zip -d fw-baseband/Mav17
+     ```
 2. 本地解包你自备的 iOS 16.5 IPSW：
    ```sh
    make unpack IPSW=/path/to/iPhone10,3_16.5_Restore.ipsw
    ```
 3. 构建 XNU 内核（修改 `devices/thyme/drivers/` 后自动同步并更新 `./hakios-kernel`）：
    ```sh
+   # 先生成 QCA6390 Wi-Fi 驱动的内核对象 kernel/xnu-deps/build/ath11k/out/ath11k.o；
+   # 缺少它时内核仍能编译，但运行时 Wi-Fi 驱动会提示 "lx: THE DRIVER IS NOT BUILT IN" 且无 Wi-Fi。
+   tools/mk-ath11k.sh
+   # 若首次构建提示缺 libpthread_kext.a，先执行 kernel/xnu-deps/setup.sh --stage2
    tools/make-kernel.sh -j8
    ```
-4. 构建用户态与 `hakios-metal`：
+4. 构建用户态、Metal 插件与镜像：
    ```sh
    # 可选：启用第三方 App Metal（metal_apps=2）
-   ninja -C xnu-deps/build/mesa/build-softpipe-freedreno src/compiler/air/libair.a
-   source ./tools/scripts/xnu-env.sh && make -C hakios-metal ios MESA=1
+   ninja -C kernel/xnu-deps/build/mesa/build-softpipe-freedreno src/compiler/air/libair.a
+   source ./tools/scripts/xnu-env.sh && make -C userland/metal ios MESA=1
 
-   # RAM 版 root-ssh.apfs
-   SCENE=ssh METAL_PLUGIN=ca ./devices/thyme/build-root.sh
+   # 可选但 App Store / 天气需要：构建 sapd 与 SAP 缓存（详见 tools/sapd/README.md）
+   export SDK="$THEOS/sdks/iPhoneOS16.5.sdk"
+   export LD64="$THEOS/toolchain/linux/iphone/bin/ld"
+   export SAPD_DIR="$HOME/hakios-build/sapd"
+   tools/sapd/build-ios.sh "$SAPD_DIR"
+
+   # RAM 版：同时生成 root.apfs 与 system.apfs（userland/root.apfs、userland/system.apfs）
+   SYSTEM=1 SDX55=1 STOREFRONT=1 SCENE=ssh METAL_PLUGIN=ca \
+     SAPD_DIR="$HOME/hakios-build/sapd" ./devices/thyme/build-root.sh
 
    # UFS 持久化版（需保持 standalone-payload.bin <= 66,060,288 字节）
    cd userland
    env -u SHARE REST=1 BLUETOOTH=1 ADSP=1 GL=1 STOREFRONT=1 DEVICE=thyme \
      METAL_PLUGIN=ca NO_JB=1 FLASHBOOT=1 CRYPTEXES=flash SLPI=1 RC_JOBS=rc.jobs.ssh ./build.sh
    ```
+   RAM 构建参数说明：
+   - `SYSTEM=1` 同时构建 `system.apfs`；若存在 `fw-modem-sdx55m/qdsp6sw.mbn`，`build-root.sh` 会自动补 `SDX55=1`，把 SDX55M 基带启动镜像（`fw-modem-sdx55m/`）放进 system.apfs 的 `/fw/modem`，把 `fw-modem/image/` 放进 `/fw/image`，把 `fw-baseband/Mav17/` 放进 `/usr/local/standalone/firmware/Baseband/Mav17` 及 preboot 路径。缺少这些输入时基带不会启动，蜂窝不可用。
+   - `STOREFRONT=1` 向 root.apfs 安装 store/mescal/fairplay/mad/installd 等 shim 并启用 App Store / 天气注入；`SAPD_DIR` 将 `sapd-ios` 与 `sap-cache` 放进 system.apfs 的 `/usr/local/sapd` 与 `/usr/local/sapd-home/...`。两者都不会被 `build-root.sh` 自动补上；缺少 `STOREFRONT=1` 或 `SAPD_DIR` 时 App Store 会显示“无法连接 App Store”、天气显示“无天气数据”。
+   - 若 RAM 启动使用 `thyme-bundle/`，重建后把新的 4 个文件（`hakios-kernel`、`root.apfs`、`system.apfs`、`xnu-usb.img`）重新复制进去，并确保 payload ≤ `66,060,288` 字节。
 5. 打包独立引导镜像 `xnu-standalone.img`（用于 `boot_b`，默认使用经真机验证的 [`devices/thyme/daily.args`](../devices/thyme/daily.args)；若屏幕出现异常闪烁或需保守排错，可改用 [`devices/thyme/ram.args`](../devices/thyme/ram.args) 并将 `fb_hz=60`）：
    ```sh
    mkdir -p out/thyme-darwin

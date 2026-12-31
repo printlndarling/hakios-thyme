@@ -4,7 +4,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
 MU=${MU:-$ROOT/Mu-Silicium}
 COMMON=$ROOT/uefi
 DTB=${THYME_DTB:-/home/darling/thyme-assets/thyme.dtb}

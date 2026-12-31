@@ -24,7 +24,7 @@
 #                                                   Apple's internal SDK has and the public one lacks
 set -e -o pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-source "$HERE/../scripts/xnu-env.sh"
+source "$HERE/../../tools/scripts/xnu-env.sh"
 cd "$XNUDEPS"
 JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 CCTOOLS=$THEOS/toolchain/linux/iphone/bin
@@ -146,12 +146,16 @@ stage1() {
 		rm -f host/bin/python
 		printf '#!/bin/sh\nexec python3 "$@"\n' | update host/bin/python
 		chmod +x host/bin/python
+	else
+		# XNU's build and lldbmacros call `python`; many Linux distributions ship only `python3`.
+		printf '#!/bin/sh\nexec python3 "$@"\n' | update host/bin/python
+		chmod +x host/bin/python
 	fi
 	# mig: Apple's own does not build on glibc; this is a port that does
 	if [ ! -x host/bin/migcom ] || [ ! -x host/bin/mig ]; then
 		log "building mig"
 		(cd mm_bootstrap_cmds && autoreconf --install && sh configure --prefix="$XNUDEPS/host" &&
-			make -j$JOBS && make install) > mig-build.log 2>&1 || die "mig did not build, see xnu-deps/mig-build.log"
+			make -j$JOBS && make install) > mig-build.log 2>&1 || die "mig did not build, see kernel/xnu-deps/mig-build.log"
 	fi
 	if [ ! -x host/bin/unifdef ]; then
 		log "building unifdef"
@@ -164,7 +168,7 @@ stage1() {
 	if [ ! -x host/bin/tcsh ]; then
 		log "building tcsh"
 		(cd tcsh && ./configure --prefix="$XNUDEPS/host" && make -j$JOBS) > tcsh-build.log 2>&1 ||
-			die "tcsh did not build, see xnu-deps/tcsh-build.log"
+			die "tcsh did not build, see kernel/xnu-deps/tcsh-build.log"
 		cp tcsh/tcsh host/bin/tcsh
 	fi
 	link tcsh host/bin/csh
@@ -223,8 +227,8 @@ stage2() {
 		return 0
 	fi
 	log "exporting the kernel's headers (xnu-build.sh exporthdrs)"
-	"$DARWIN_REDWOOD/scripts/xnu-build.sh" -j$JOBS exporthdrs > exporthdrs.log 2>&1 && [ -d "$hdrs/osfmk" ] ||
-		die "the kernel headers were not exported, see xnu-deps/exporthdrs.log"
+	"$DARWIN_REDWOOD/tools/scripts/xnu-build.sh" -j$JOBS exporthdrs > exporthdrs.log 2>&1 && [ -d "$hdrs/osfmk" ] ||
+		die "the kernel headers were not exported, see kernel/xnu-deps/exporthdrs.log"
 	if [ ! -f $lib/libfirehose_kernel.a ]; then
 		log "building libfirehose_kernel.a"
 		mkdir -p build/firehose
@@ -243,7 +247,7 @@ stage2() {
 		log "building libpthread_kext.a"
 		build/pthread/build.sh
 	fi
-	log "stage 2 done; now: ./scripts/xnu-build.sh -j$JOBS -k"
+	log "stage 2 done; now: ./tools/scripts/xnu-build.sh -j$JOBS -k"
 }
 
 case "$1" in

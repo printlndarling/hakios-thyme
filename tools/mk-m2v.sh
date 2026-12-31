@@ -12,7 +12,7 @@
 # (apt: llvm-21), clang, and the theos iPhoneOS16.5 SDK.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-B=$ROOT/xnu-deps/build/m2v
+B=$ROOT/kernel/xnu-deps/build/m2v
 SDK=${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk
 M2V_PIN=624bab3918de5b978e1101517abca2b4fa426565            # steelbrain/metal2vulkan, branch development
 AM_PIN=243d63cf43305a85c8119b66b49cb7df4b30b019             # UniXNU/AdrenoMetal
@@ -72,6 +72,6 @@ cp target/aarch64-apple-ios/release/libadreno_metal_bridge.a out/
 
 # the frontend: the Metal objects
 clang++ -target arm64-apple-ios16.0 -isysroot $SDK -O2 -std=c++17 -fobjc-arc -Wno-deprecated-declarations \
-	-include $ROOT/tools/m2v/ios16-compat.h -I $A -I $ROOT/xnu-deps/build/mesa/mesa-25.0.7/include \
+	-include $ROOT/tools/m2v/ios16-compat.h -I $A -I $ROOT/kernel/xnu-deps/build/mesa/mesa-25.0.7/include \
 	-x objective-c++ -c $A/NativeBridgeMetalFrontend.mm -o out/frontend.o
 echo "mk-m2v.sh: $B/out: frontend.o ($(stat -c %s out/frontend.o) bytes), libadreno_metal_bridge.a ($(stat -c %s out/libadreno_metal_bridge.a) bytes)"

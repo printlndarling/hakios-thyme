@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import mkapfs  # noqa: E402  (the same reading of DIR and manifest)
 
-APFSCK = os.path.join(ROOT, 'xnu-deps/build/apfsprogs/apfsck/apfsck')
+APFSCK = os.path.join(ROOT, 'kernel/xnu-deps/build/apfsprogs/apfsck/apfsck')
 TOOL = os.path.join(ROOT, 'apfs-work/apfs-tool')
 FNVSUM = os.path.join(ROOT, 'apfs-work/fnvsum')
 

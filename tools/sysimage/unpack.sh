@@ -44,7 +44,7 @@ ROOTFS_DMG=096-04088-077.dmg                    # the root filesystem, APFS
 CRYPTEX_DMG=096-04666-078.dmg                   # the OS cryptex: dyld shared cache and a few libraries
 APP_CRYPTEX_DMG=096-03536-083.dmg               # the App cryptex (BuildManifest: Cryptex1,AppOS)
 CACHE=20F66__iPhone10,3_6
-UNZBM=../xnu-deps/host/bin/unzbm
+UNZBM=../../kernel/xnu-deps/host/bin/unzbm
 
 for tool in python3 7z cc; do
 	command -v $tool >/dev/null || { echo "unpack.sh: $tool is not installed"; exit 1; }
@@ -52,7 +52,7 @@ done
 # 7z leaves files compressed with LZBITMAP as an empty file and two attribute files; unzbm finishes them
 if [ ! -x $UNZBM ]; then
 	mkdir -p "$(dirname $UNZBM)"
-	cc -O2 -w -o $UNZBM ../xnu-deps/build/lzbitmap/unzbm.c ../xnu-deps/build/lzbitmap/libzbitmap.c
+	cc -O2 -w -o $UNZBM ../../kernel/xnu-deps/build/lzbitmap/unzbm.c ../../kernel/xnu-deps/build/lzbitmap/libzbitmap.c
 fi
 unzbm_all() { # unzbm_all DIR: expand every LZBITMAP file below DIR
 	find "$1" -type f -name '*:com.apple.decmpfs' | sed 's/:com\.apple\.decmpfs$//' | tr '\n' '\0' | xargs -0 -r -n 200 $UNZBM
@@ -76,9 +76,9 @@ if [ ! -f .done-rootfs ] || [ select-system.py -nt .done-rootfs ]; then
 	rm -rf rootfs
 	7z x -y -orootfs rootfs.dmg @system.files > extract-system.log
 	# the two fonts too big for the image as they are, made smaller in place (see select-system.py)
-	python3 ../tools/font_trim.py emoji rootfs/System/Library/Fonts/CoreAddition/AppleColorEmoji-160px.ttc \
+	python3 ../font_trim.py emoji rootfs/System/Library/Fonts/CoreAddition/AppleColorEmoji-160px.ttc \
 		rootfs/System/Library/Fonts/CoreAddition/AppleColorEmoji-160px.ttc 40,64,96
-	python3 ../tools/font_trim.py faces rootfs/System/Library/Fonts/LanguageSupport/PingFang.ttc \
+	python3 ../font_trim.py faces rootfs/System/Library/Fonts/LanguageSupport/PingFang.ttc \
 		rootfs/System/Library/Fonts/LanguageSupport/PingFang.ttc \
 		'^\.?PingFangSC-(Regular|Medium|Semibold|Light|Thin|Ultralight)$|^\.?PingFang(TC|HK)-(Regular|Medium|Semibold)$'
 	touch .done-rootfs

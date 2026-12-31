@@ -10,7 +10,7 @@ if [ -z "${SDK:-}" ]; then
     if [ -d "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" ]; then
         SDK="${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk"
     else
-        SDK="$ROOT/xnu-deps/sdk"
+        SDK="$ROOT/kernel/xnu-deps/sdk"
     fi
 fi
 
@@ -24,8 +24,8 @@ CXX_BIN="${CXX:-clang++}"
 AR_BIN="${AR:-llvm-ar}"
 RANLIB_BIN="${RANLIB:-llvm-ranlib}"
 TARGET="-target arm64-apple-ios16.5 -isysroot $SDK"
-if [ -x "$ROOT/xnu-deps/host/bin/ld64" ]; then
-    TARGET="$TARGET --ld-path=$ROOT/xnu-deps/host/bin/ld64"
+if [ -x "$ROOT/kernel/xnu-deps/host/bin/ld64" ]; then
+    TARGET="$TARGET --ld-path=$ROOT/kernel/xnu-deps/host/bin/ld64"
 fi
 
 mkdir -p "$WORK" "$OUT/lib" "$OUT/include"

@@ -33,8 +33,8 @@ PATCHES=$(cat "$ROOT"/tools/mesa/air*.patch "$ROOT"/tools/mesa/ir3-*.patch | sha
 if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.air-patches" 2>/dev/null)" != "$PATCHES" ]; then
 	if [ ! -f mesa-$VERSION.tar.xz ]; then
 		# the cross build may already have fetched it
-		if [ -f "$ROOT/xnu-deps/build/mesa/mesa-$VERSION.tar.xz" ]; then
-			cp "$ROOT/xnu-deps/build/mesa/mesa-$VERSION.tar.xz" .
+		if [ -f "$ROOT/kernel/xnu-deps/build/mesa/mesa-$VERSION.tar.xz" ]; then
+			cp "$ROOT/kernel/xnu-deps/build/mesa/mesa-$VERSION.tar.xz" .
 		else
 			curl -sL --fail -o mesa-$VERSION.tar.xz \
 				https://archive.mesa3d.org/mesa-$VERSION.tar.xz

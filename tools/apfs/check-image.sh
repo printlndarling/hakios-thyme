@@ -15,7 +15,7 @@
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-APFSPROGS=$ROOT/xnu-deps/build/apfsprogs
+APFSPROGS=$ROOT/kernel/xnu-deps/build/apfsprogs
 APFSPROGS_URL=https://github.com/linux-apfs/apfsprogs.git
 APFSPROGS_COMMIT=1bd1c1c2140d13d1b6d2e03379316572bee70aa3   # "mkapfs: set INODE_NO_RSRC_FORK on the directories"
 
@@ -34,7 +34,7 @@ TOOL=$ROOT/apfs-work/apfs-tool
 stale=""
 [ -x "$TOOL" ] || stale=1
 for f in "$HERE/apfs-tool.c" "$HERE/build-tool.sh" \
-	"$ROOT"/xnu/files/bsd/miscfs/apfs/*.[ch] "$ROOT"/xnu/files/bsd/miscfs/apfs/libzbitmap/*.[ch]; do
+	"$ROOT"/kernel/xnu/files/bsd/miscfs/apfs/*.[ch] "$ROOT"/kernel/xnu/files/bsd/miscfs/apfs/libzbitmap/*.[ch]; do
 	[ -n "$stale" ] && break
 	[ "$f" -nt "$TOOL" ] && stale=1
 done

@@ -24,9 +24,23 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
         "sources": ("/vendor/firmware",),
     },
     "fw-wifi": {
-        "required": ("qca6390/amss20.bin", "qca6390/bd_j2s.elf"),
+        # QCA6390 firmware used by drivers/wifi/hakios.thyme_wifi.c and hakios.thyme_wlfw.c.
+        # m3.bin is size-checked by the driver (0x411bc); Data.msc and WCNSS_qcom_cfg.ini are
+        # required by devices/thyme/check-root.py.
+        "required": (
+            "qca6390/amss20.bin",
+            "qca6390/m3.bin",
+            "qca6390/bd_j2s.elf",
+            "qca6390/regdb.bin",
+            "qca6390/Data.msc",
+            "qca6390/WCNSS_qcom_cfg.ini",
+        ),
+        "sizes": {"qca6390/m3.bin": 0x411BC},
         "globs": (),
-        "sources": ("/vendor/firmware_mnt/image", "/vendor/firmware/wlan/qca_cld"),
+        # Private and Git-ignored: checked for existence only, never read or printed.
+        "private": ("network",),
+        "private_note": "create with two lines: Wi-Fi SSID, then passphrase; chmod 600; never commit",
+        "sources": ("/vendor/firmware_mnt/image", "/vendor/firmware/wlan/qca_cld", "/vendor/etc/wifi/qca6390"),
     },
     "fw-bluetooth": {
         "required": ("htbtfw20.tlv", "htnv20.bin"),
@@ -34,9 +48,13 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
         "sources": ("/vendor/bt_firmware/image", "/vendor/firmware"),
     },
     "fw-audio": {
-        "required": ("adsp.mdt",),
-        "globs": ("adsp.b[0-9][0-9]", "acdbdata/*"),
-        "sources": ("/vendor/firmware_mnt/image", "/vendor/etc/acdbdata"),
+        "required": (
+            "adsp.mdt",
+            "acdbdata/Tutu/Tutu_Bluetooth_cal.acdb",
+            "cs35l41/cs35l41-dsp1-spk-prot.bin",
+        ),
+        "globs": ("adsp.b[0-9][0-9]", "cs35l41/cs35l41-dsp1-spk-prot*", "cs35l41/cs35l41_cal*.bin"),
+        "sources": ("/vendor/firmware_mnt/image", "/vendor/etc/acdbdata", "/vendor/firmware/cs35l41"),
     },
     "fw-slpi": {
         "required": ("slpi.mdt",),
@@ -49,7 +67,7 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
         "sources": ("/vendor/dsp", "/vendor/etc/sensors/config", "/mnt/vendor/persist/sensors"),
     },
     "fw-haptic": {
-        "required": ("aw8697_haptic.bin",),
+        "required": ("aw8697_haptic.bin", "aw8697_rtp_1.bin"),
         "globs": (),
         "sources": ("/vendor/firmware",),
     },
@@ -62,12 +80,38 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
         "sources": ("/vendor/lib64/camera",),
     },
     "fw-modem-sdx55m": {
-        "required": ("sbl1.mbn", "apps.mbn", "qdsp6sw.mbn"),
+        # The images the SDX55M SBL's Sahara stream asks for (drivers/modem/hakios.thyme_pcie2.c,
+        # mhi_images), staged into system.apfs /fw/modem by SDX55=1.
+        "required": (
+            "sbl1.mbn", "apps.mbn", "qdsp6sw.mbn", "aop.mbn", "tz.mbn", "acdb.mbn",
+            "hyp.mbn", "mdmddr.mbn", "multi_image.mbn", "multi_image_qti.mbn",
+            "apdp.mbn", "devcfg.mbn", "efs1.bin", "efs2.bin", "efs3.bin", "sec.elf",
+        ),
         "globs": (),
         "sources": ("/vendor/firmware_mnt/image",),
     },
+    "fw-modem": {
+        # Carrier configuration and modem registry read over TFTP from system.apfs /fw/image.
+        "required": ("image/modem_pr/so/517_0_0.mbn",),
+        "globs": ("image/modem_pr/mcfg/configs/mcfg_sw/*.txt",),
+        "note": "pull from Android /vendor/firmware_mnt/image/modem_pr or extract from your own phone's firmware package",
+        "sources": ("/vendor/firmware_mnt/image/modem_pr",),
+    },
+    "fw-baseband/Mav17": {
+        # Apple's Mav17 baseband firmware for the CommCenter/AppleBaseband bridge (pcie2_mhi=2).
+        "required": (
+            "Info.plist", "acdb.mbn", "apps.mbn", "bbcfg.mbn", "mba.mbn",
+            "qdsp6sw.mbn", "restoresbl1.mbn", "rpm.mbn", "sbl1.mbn", "tz.mbn",
+        ),
+        "globs": (),
+        "note": (
+            "extract Firmware/Mav17-*.Release.bbfw from your own iPhone10,3 16.5 IPSW: "
+            "unzip -p YOUR.ipsw 'Firmware/Mav17-*.Release.bbfw' > /tmp/Mav17.zip && "
+            "unzip -o /tmp/Mav17.zip -d fw-baseband/Mav17"
+        ),
+        "sources": ("IPSW:Firmware/Mav17-*.Release.bbfw",),
+    },
 }
-
 
 def parse_panel_recommendation(cmdline: str, panel_info: str = "") -> dict[str, Any]:
     """Identify thyme OLED panel batch from /proc/cmdline or Android 12/13 panel_info sysfs."""
@@ -115,18 +159,27 @@ def check_firmware_tree(root: Path) -> tuple[bool, list[str]]:
                 p = base / rel
                 if not p.is_file() or p.stat().st_size == 0:
                     missing.append(f"{fw_dir}/{rel}")
+            for rel, want in spec.get("sizes", {}).items():
+                p = base / rel
+                if p.is_file() and p.stat().st_size not in (0, want):
+                    missing.append(f"{fw_dir}/{rel} (size {p.stat().st_size}, expected {want:#x})")
+            # Private files are checked for presence/size only; their contents are never read.
+            for rel in spec.get("private", ()):
+                p = base / rel
+                if not p.is_file() or p.stat().st_size == 0:
+                    missing.append(f"{fw_dir}/{rel} ({spec.get('private_note', 'private input')})")
             for pat in spec["globs"]:
                 matches = [p for p in base.glob(pat) if p.is_file() and p.stat().st_size > 0]
                 if not matches:
                     missing.append(f"{fw_dir}/{pat}")
         if missing:
             all_ok = False
-            lines.append(f"MISSING  {fw_dir}: {', '.join(missing)}")
+            note = f" -- {spec['note']}" if spec.get("note") else ""
+            lines.append(f"MISSING  {fw_dir}: {', '.join(missing)}{note}")
         else:
-            count = sum(1 for p in base.rglob("*") if p.is_file() and p.name != "network")
+            count = sum(1 for p in base.rglob("*") if p.is_file() and p.name not in spec.get("private", ()))
             lines.append(f"PASS     {fw_dir} ({count} files)")
     return (all_ok, lines)
-
 
 def _adb_run(args: list[str], serial: str | None, timeout: int = 30) -> tuple[int, str]:
     cmd = ["adb"]
@@ -183,6 +236,27 @@ def _pull_glob(serial: str | None, remote_dir: str, pattern: str, local_dir: Pat
     return pulled
 
 
+def _pull_tree(serial: str | None, remote_dir: str, subdir: str, local_dir: Path) -> int:
+    """Pull a remote directory subtree (e.g. modem_pr), keeping relative paths under local_dir."""
+    rel_base = "" if subdir in ("", ".") else subdir
+    cmd = (
+        f"su -c 'cd {remote_dir} && find {rel_base or '.'} -type f' 2>/dev/null || "
+        f"(cd {remote_dir} && find {rel_base or '.'} -type f 2>/dev/null)"
+    )
+    rc, out = _adb_run(["shell", cmd], serial=serial, timeout=30)
+    if rc != 0 or not out:
+        return 0
+    pulled = 0
+    for line in out.splitlines():
+        rel = line.strip()
+        if not rel or rel.startswith(("find:", "su:", "ls:")) or rel.startswith("/"):
+            continue
+        rel = rel[2:] if rel.startswith("./") else rel
+        target = local_dir / rel
+        if _pull_file(serial, f"{remote_dir}/{rel}", target):
+            pulled += 1
+    return pulled
+
 def run_preflight(serial: str | None) -> tuple[bool, dict[str, Any]]:
     rc, state = _adb_run(["get-state"], serial=serial, timeout=8)
     if rc != 0 or state != "device":
@@ -235,37 +309,61 @@ def run_pull(root: Path, serial: str | None) -> int:
     ok, profile = run_preflight(serial)
     if not ok:
         return 1
-    print("\nPulling vendor firmware from the connected phone (skipping fw-wifi/network)...")
+    print("\nPulling vendor firmware from the connected phone (skipping fw-wifi/network; fill it in manually)...")
+    print("Note: fw-baseband/Mav17 comes from your own iPhone10,3 16.5 IPSW, not from this phone.")
     # Required single files (remote candidates -> local relative path under repo root).
-    single_map = (
+    wifi_remotes = (
+        ("/vendor/firmware_mnt/image/qca6390/{name}", "/vendor/firmware_mnt/image/{name}",
+         "/vendor/firmware/wlan/qca_cld/qca6390/{name}", "/vendor/firmware/wlan/qca_cld/{name}"),
+    )
+    def wifi_candidates(name: str) -> tuple[str, ...]:
+        return tuple(p.format(name=name) for p in wifi_remotes[0])
+    single_map: list[tuple[tuple[str, ...], str]] = [
         (("/vendor/firmware/a650_gmu.bin",), "fw-gpu/a650_gmu.bin"),
         (("/vendor/firmware/a650_sqe.fw",), "fw-gpu/a650_sqe.fw"),
         (("/vendor/firmware_mnt/image/a650_zap.mdt", "/vendor/firmware/a650_zap.mdt"), "fw-gpu/a650_zap.mdt"),
-        (("/vendor/firmware_mnt/image/amss20.bin", "/vendor/firmware/wlan/qca_cld/amss20.bin"), "fw-wifi/qca6390/amss20.bin"),
-        (("/vendor/firmware_mnt/image/bd_j2s.elf", "/vendor/firmware/wlan/qca_cld/bd_j2s.elf"), "fw-wifi/qca6390/bd_j2s.elf"),
+        (wifi_candidates("amss20.bin"), "fw-wifi/qca6390/amss20.bin"),
+        (wifi_candidates("m3.bin"), "fw-wifi/qca6390/m3.bin"),
+        (wifi_candidates("bd_j2s.elf"), "fw-wifi/qca6390/bd_j2s.elf"),
+        (wifi_candidates("regdb.bin"), "fw-wifi/qca6390/regdb.bin"),
+        (wifi_candidates("Data.msc"), "fw-wifi/qca6390/Data.msc"),
+        ((
+            "/vendor/etc/wifi/qca6390/WCNSS_qcom_cfg.ini",
+            "/vendor/firmware/wlan/qca_cld/qca6390/WCNSS_qcom_cfg.ini",
+            "/vendor/firmware_mnt/image/qca6390/WCNSS_qcom_cfg.ini",
+        ), "fw-wifi/qca6390/WCNSS_qcom_cfg.ini"),
         (("/vendor/bt_firmware/image/htbtfw20.tlv", "/vendor/firmware/htbtfw20.tlv"), "fw-bluetooth/htbtfw20.tlv"),
         (("/vendor/bt_firmware/image/htnv20.bin", "/vendor/firmware/htnv20.bin"), "fw-bluetooth/htnv20.bin"),
         (("/vendor/firmware_mnt/image/adsp.mdt",), "fw-audio/adsp.mdt"),
         (("/vendor/firmware_mnt/image/slpi.mdt",), "fw-slpi/slpi.mdt"),
         (("/vendor/dsp/adsp/fastrpc_shell_2",), "fw-sensors/adsp/fastrpc_shell_2"),
         (("/vendor/firmware/aw8697_haptic.bin",), "fw-haptic/aw8697_haptic.bin"),
+        (("/vendor/firmware/aw8697_rtp_1.bin",), "fw-haptic/aw8697_rtp_1.bin"),
         (("/vendor/lib64/camera/com.qti.sensormodule.umi_semco_s5khmx.bin",), "fw-camera/com.qti.sensormodule.umi_semco_s5khmx.bin"),
         (("/vendor/lib64/camera/com.qti.sensormodule.umi_sunny_s5k3t2.bin",), "fw-camera/com.qti.sensormodule.umi_sunny_s5k3t2.bin"),
-        (("/vendor/firmware_mnt/image/sbl1.mbn",), "fw-modem-sdx55m/sbl1.mbn"),
-        (("/vendor/firmware_mnt/image/apps.mbn",), "fw-modem-sdx55m/apps.mbn"),
-        (("/vendor/firmware_mnt/image/qdsp6sw.mbn",), "fw-modem-sdx55m/qdsp6sw.mbn"),
-    )
+    ]
+    for name in (
+        "sbl1.mbn", "apps.mbn", "qdsp6sw.mbn", "aop.mbn", "tz.mbn", "acdb.mbn",
+        "hyp.mbn", "mdmddr.mbn", "multi_image.mbn", "multi_image_qti.mbn",
+        "apdp.mbn", "devcfg.mbn", "efs1.bin", "efs2.bin", "efs3.bin", "sec.elf",
+    ):
+        single_map.append((("/vendor/firmware_mnt/image/" + name,), "fw-modem-sdx55m/" + name))
     for remotes, rel in single_map:
         for remote in remotes:
             if _pull_file(serial, remote, root / rel):
                 print(f"  OK  {rel} <- {remote}")
                 break
-    # Multi-file glob sets.
+    # Multi-file glob/tree sets.
     _pull_glob(serial, "/vendor/firmware_mnt/image", "a650_zap.b*", root / "fw-gpu")
     _pull_glob(serial, "/vendor/firmware_mnt/image", "adsp.b*", root / "fw-audio")
-    _pull_glob(serial, "/vendor/etc/acdbdata", "*", root / "fw-audio/acdbdata")
+    _pull_tree(serial, "/vendor/etc/acdbdata", ".", root / "fw-audio" / "acdbdata")
+    for cs_dir in ("/vendor/firmware/cs35l41", "/vendor/etc/cs35l41", "/vendor/firmware_mnt/image/cs35l41"):
+        if _pull_glob(serial, cs_dir, "*", root / "fw-audio" / "cs35l41"):
+            break
     _pull_glob(serial, "/vendor/firmware_mnt/image", "slpi.b*", root / "fw-slpi")
     _pull_glob(serial, "/vendor/etc/sensors/config", "*.json", root / "fw-sensors/config")
+    # The modem's TFTP tree (mcfg/so) used by SDX55=1 / SYSTEM=1, and the haptic RTP set.
+    _pull_tree(serial, "/vendor/firmware_mnt/image", "modem_pr", root / "fw-modem" / "image")
 
     out_profile = root / "out" / "thyme-device-profile.json"
     out_profile.parent.mkdir(parents=True, exist_ok=True)
