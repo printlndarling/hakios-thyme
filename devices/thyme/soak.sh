@@ -15,6 +15,15 @@ SCENE=${SCENE:-out/thyme-boot/root-wirelessfull.apfs}
 SOAK_SECS=${SOAK_SECS:-1800}
 SOAK_STEP=${SOAK_STEP:-300}
 ARGS=$(tr -d '\n' < devices/thyme/ram.args)
+# ram.args omits boot arguments that equal their kernel defaults to stay inside the
+# command-line limit. Name the ones the soak switches edit so both the default run
+# and an explicit override reach the loader as a single, unambiguous value.
+for arg in thermal_stop=0 thermal_rise_stop=0 touch_lat=0; do
+	name=${arg%%=*}
+	if ! grep -Eq "(^| )${name}=[^ ]*( |$)" <<<"$ARGS"; then
+		ARGS="$ARGS $arg"
+	fi
+done
 
 case "${SOAK_RADIO_PROFILE:-daily}" in
 daily) ;;
@@ -25,7 +34,7 @@ esac
 
 # Thermal diagnostics can set a cutoff while keeping any non-zero ram.args cap.
 if [ -n "${SOAK_THERMAL_STOP_C:-}" ]; then
-	default_stop=$(sed -n 's/.*\bthermal_stop=\([0-9]*\).*/\1/p' devices/thyme/ram.args)
+	default_stop=$(sed -n 's/.*\bthermal_stop=\([0-9]*\).*/\1/p' <<<"$ARGS")
 	if ! [[ $SOAK_THERMAL_STOP_C =~ ^[1-9][0-9]{0,2}$ ]] ||
 	   (( SOAK_THERMAL_STOP_C > 105 )) ||
 	   ! [[ $default_stop =~ ^(0|[1-9][0-9]*)$ ]] ||

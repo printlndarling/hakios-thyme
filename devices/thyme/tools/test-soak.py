@@ -3,6 +3,7 @@
 import gzip
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -174,9 +175,11 @@ case "$1" in
             daily|startup-ramp)
                 profile_args="pcie2_test=1 pcie2_bhi=2 pcie2_mhi=2"
                 ramp_arg=${TEST_STARTUP_RAMP_S:-1}
+                daily_startup=$(sed -n 's/.* cpufreq_startup=\\([0-9]*\\).*/\\1/p' devices/thyme/ram.args)
+                [ -n "$daily_startup" ] || daily_startup=120
                 case " $XL_CMDLINE :$TEST_POWER_PROFILE" in
                     *" cpufreq_startup=$ramp_arg "*":startup-ramp") ;;
-                    *" cpufreq_startup=120 "*":daily") ;;
+                    *" cpufreq_startup=$daily_startup "*":daily") ;;
                     *) exit 1 ;;
                 esac
                 case " $XL_CMDLINE " in
@@ -681,11 +684,22 @@ esac
 
     def test_thermal_stop_override_respects_nonzero_ram_args_cap(self):
         ram_args = self.root / "devices" / "thyme" / "ram.args"
-        ram_args.write_text(ram_args.read_text().replace("thermal_stop=0", "thermal_stop=60"))
+        text = ram_args.read_text()
+        if "thermal_stop=0" in text:
+            text = text.replace("thermal_stop=0", "thermal_stop=60")
+        else:
+            text = text.rstrip() + " thermal_stop=60\n"
+        ram_args.write_text(text)
         refused = self.soak(SOAK_THERMAL_STOP_C="61")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("SOAK_THERMAL_STOP_C", refused.stderr)
         self.assertFalse((self.root / "uploaded").exists())
+
+    def test_thermal_stop_override_works_when_ram_args_omits_default(self):
+        ram_args = self.root / "devices" / "thyme" / "ram.args"
+        ram_args.write_text(re.sub(r"\s*\bthermal_stop=\S+", "", ram_args.read_text()).rstrip() + "\n")
+        result = self.soak(SOAK_THERMAL_STOP_C="60")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
