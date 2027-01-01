@@ -2378,6 +2378,59 @@ mhi_image_open(const char *name, vnode_t *vnode, uint64_t *size)
 	return error;
 }
 
+/*
+ * On a flash-root boot the root volume is the small RAM root (root.apfs), which carries only
+ * sbl1.mbn; the full SDX55M set is in the persistent data volume that init mounts and binds
+ * over /fw later in the boot.  Starting the modem before that bind succeeds leaves Sahara with
+ * no images (it gives up after its own 10 s wait).  Wait here, before the modem is touched,
+ * until the bound /fw (or a RAM root's own /redwood/fw) has qdsp6sw.mbn.
+ */
+static bool
+pcie2_modem_images_present(void)
+{
+	static const char *const paths[] = {
+		"/redwood/fw/modem/qdsp6sw.mbn",
+		"/fw/modem/qdsp6sw.mbn",
+	};
+	vfs_context_t context = vfs_context_kernel();
+
+	if (rootvnode == NULLVP) {
+		return false;
+	}
+	for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		vnode_t vnode = NULLVP;
+
+		if (vnode_lookup(paths[i], 0, &vnode, context) == 0) {
+			vnode_put(vnode);
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+pcie2_wait_for_modem_images(void)
+{
+	unsigned waited_ms = 0;
+
+	if (pcie2_modem_images_present()) {
+		return;
+	}
+	hakios_tl("pcie2: the SDX55M images are not on the root yet; waiting for /fw on the data volume\n");
+	printf("pcie2: waiting for /fw/modem/qdsp6sw.mbn (was not present at boot)\n");
+	while (waited_ms < 120000 && !pcie2_modem_images_present()) {
+		delay(200000);
+		waited_ms += 200;
+	}
+	if (pcie2_modem_images_present()) {
+		hakios_tl("pcie2: the SDX55M images appeared after %u ms\n", waited_ms);
+		printf("pcie2: SDX55M images ready after %u ms\n", waited_ms);
+	} else {
+		hakios_tl("pcie2: no SDX55M images after %u ms; the modem boot will have nothing to load\n", waited_ms);
+		printf("pcie2: SDX55M images still missing after %u ms\n", waited_ms);
+	}
+}
+
 static int
 mhi_image_read(vnode_t vnode, uint64_t offset, void *data, size_t length)
 {
@@ -17854,6 +17907,7 @@ pcie2_run(void)
 		pcie2_power();
 		return;
 	}
+	pcie2_wait_for_modem_images();
 	/* pcie2_bhi=2 is the vendor's first power-on before the link: the PMIC
 	 * warm reset (qpnp_pon_modem_pwr_off(1), now that the PMIC bus has a
 	 * write path), a pause, and then the AP2MDM_STATUS handshake below. */

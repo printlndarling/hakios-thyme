@@ -786,15 +786,31 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	# leaves tmp out), open to every user like tmp, since the window server may not be root
 	printf 'd\t1777\t0\t0\t/private/var/db/hakios-metal-cache\n' >> root/etc/var.skel
 	if [ -n "${STOREFRONT:-}" ]; then
+		printf 'd\t755\t0\t0\t/private/var/hakios\n' >> root/etc/var.skel
 		if [ -n "${STORE_FROM_VAR:-}" ]; then
 			mkdir -p root/var/hakios
 			cp obj/libhakios.store.dylib root/var/hakios/libhakios.store.dylib
-			printf 'd\t755\t0\t0\t/private/var/hakios\n' >> root/etc/var.skel
 			printf 'f\t644\t0\t0\t/private/var/hakios/libhakios.store.dylib\t/var/hakios/libhakios.store.dylib\n' >> root/etc/var.skel
 		fi
 		store_conf=${STORE_CONF:-HAKIOS_MAKE_TYPES=1;HAKIOS_FAKE_MEDIA_TOKEN=1;HAKIOS_NO_APPSSO=1;HAKIOS_FIX_ICONS=1}
 		printf '%s\n' "$store_conf" | tr ';' '\n' > root/var/hakios-store.conf
 		printf 'f\t644\t0\t0\t/private/var/hakios-store.conf\t/var/hakios-store.conf\n' >> root/etc/var.skel
+		# the loopback anisette daemon and its URL file: without the binary com.hakios.anisetted
+		# exits 78 and every loopback request fails with -1004; the plist's PathState also
+		# keeps the job unloaded until the URL file exists
+		if [ -f obj/redwood_anisetted ]; then
+			mkdir -p root/var/hakios/bin root/var/hakios_sapd
+			cp obj/redwood_anisetted root/var/hakios/bin/redwood_anisetted
+			chmod 755 root/var/hakios/bin/redwood_anisetted
+			if [ ! -f root/var/hakios_sapd/anisette_url.txt ]; then
+				printf 'http://127.0.0.1:6969\n' > root/var/hakios_sapd/anisette_url.txt
+			fi
+			chmod 644 root/var/hakios_sapd/anisette_url.txt
+			printf 'd\t755\t0\t0\t/private/var/hakios/bin\n' >> root/etc/var.skel
+			printf 'd\t755\t0\t0\t/private/var/hakios_sapd\n' >> root/etc/var.skel
+			printf 'f\t755\t0\t0\t/private/var/hakios/bin/redwood_anisetted\t/var/hakios/bin/redwood_anisetted\n' >> root/etc/var.skel
+			printf 'f\t644\t0\t0\t/private/var/hakios_sapd/anisette_url.txt\t/var/hakios_sapd/anisette_url.txt\n' >> root/etc/var.skel
+		fi
 	fi
 	# the third-party install helper (rc.jobs.apptest5): a list line cannot carry ">> FILE 2>&1",
 	# and the /var/jb graft's links have to be replaced by real files before an app can exec

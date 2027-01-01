@@ -6725,10 +6725,77 @@ new_type_with_identifier(id self, SEL cmd, id identifier)
 
 static id (*old_local_itunes_account)(id, SEL);
 
+/*
+ * ... AND THE ROUND THAT NEVER ENDS. On a phone whose accounts database has a row, the original
+ * -[ACAccountStore ams_localiTunesAccount] normally answers it straight away. One branch of it calls
+ * -[ACAccountStore _ams_localiTunesAccountForAccountMediaType:updateStorefront:] -- which is ours --
+ * and ours asks -ams_localiTunesAccount again: the original, that same branch, ours ... The frames in
+ * the appstored crash read exactly that way, 512 KB of thread stack into the guard page. So while the
+ * original is on this thread's stack for that selector, asking the original again is not allowed:
+ * the account is read from -[ACAccountStore accounts] instead, which is the same row without going
+ * back through the branch that brought us here. Outside that window nothing changes.
+ */
+static __thread int inside_original_local_account;
+
+static id
+local_account_direct(id store)
+{
+	id all, first = NULL;
+	long n;
+
+	if (store == NULL) {
+		return NULL;
+	}
+	all = ((id (*)(id, SEL))objc_msgSend)(store, sel_registerName("accounts"));
+	n = all != NULL ? ((long (*)(id, SEL))objc_msgSend)(all, sel_registerName("count")) : -1;
+	for (long i = 0; i < n; i++) {
+		id account = ((id (*)(id, SEL, long))objc_msgSend)(all, sel_registerName("objectAtIndex:"), i);
+		id type = account != NULL ? ((id (*)(id, SEL))objc_msgSend)(account,
+		    sel_registerName("accountType")) : NULL;
+		id ident = type != NULL ? ((id (*)(id, SEL))objc_msgSend)(type, sel_registerName("identifier"))
+		    : NULL;
+
+		if (i == 0) {
+			first = account;
+		}
+		if (ident != NULL && ((BOOL (*)(id, SEL, id))objc_msgSend)(ident,
+		    sel_registerName("isEqual:"), (id)CFSTR("com.apple.account.iTunesStore"))) {
+			return account;
+		}
+	}
+	return n == 1 ? first : NULL;
+}
+
+static id
+original_local_account(id store)
+{
+	id account;
+
+	if (inside_original_local_account) {
+		account = local_account_direct(store);
+		if (account != NULL) {
+			static bool said;
+
+			if (!said) {
+				said = true;
+				say("hakios: store: the original ams_localiTunesAccount came back round; answering "
+				    "from the account list instead\n");
+			}
+		}
+		return account;
+	}
+	inside_original_local_account = 1;
+	account = old_local_itunes_account != NULL ? old_local_itunes_account(store,
+	    sel_registerName("ams_localiTunesAccount"))
+	    : ((id (*)(id, SEL))objc_msgSend)(store, sel_registerName("ams_localiTunesAccount"));
+	inside_original_local_account = 0;
+	return account;
+}
+
 static id
 new_local_itunes_account(id self, SEL cmd)
 {
-	id account = old_local_itunes_account != NULL ? old_local_itunes_account(self, cmd) : NULL;
+	id account = original_local_account(self);
 	const char *fake;
 
 	if (account != NULL) {
@@ -6831,10 +6898,9 @@ put_storefront_on(id store, id account)
 static id
 local_account_of(id store, const char *who)
 {
-	/* the original, not our own answer: this wants the account, whatever the door now hands out */
-	id account = old_local_itunes_account != NULL ? old_local_itunes_account(store,
-	    sel_registerName("ams_localiTunesAccount"))
-	    : ((id (*)(id, SEL))objc_msgSend)(store, sel_registerName("ams_localiTunesAccount"));
+	/* the original, not our own answer: this wants the account, whatever the door now hands out --
+	 * and guarded, because the original can call back into our media type hook on this same thread */
+	id account = original_local_account(store);
 	static int told;
 
 	{

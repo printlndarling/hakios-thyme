@@ -144,6 +144,14 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    RAM 构建参数说明：
    - `SYSTEM=1` 同时构建 `system.apfs`；若存在 `fw-modem-sdx55m/qdsp6sw.mbn`，`build-root.sh` 会自动补 `SDX55=1`，把 SDX55M 基带启动镜像（`fw-modem-sdx55m/`）放进 system.apfs 的 `/fw/modem`，把 `fw-modem/image/` 放进 `/fw/image`，把 `fw-baseband/Mav17/` 放进 `/usr/local/standalone/firmware/Baseband/Mav17` 及 preboot 路径。缺少这些输入时基带不会启动，蜂窝不可用。
    - `STOREFRONT=1` 向 root.apfs 安装 store/mescal/fairplay/mad/installd 等 shim 并启用 App Store / 天气注入；`SAPD_DIR` 将 `sapd-ios` 与 `sap-cache` 放进 system.apfs 的 `/usr/local/sapd` 与 `/usr/local/sapd-home/...`。两者都不会被 `build-root.sh` 自动补上；缺少 `STOREFRONT=1` 或 `SAPD_DIR` 时 App Store 会显示“无法连接 App Store”、天气显示“无天气数据”。
+   - **UFS 持久化卷 `/private/var` 的首次准备**：UFS 版的 `/private/var` 在 `darwin` 分区的 HFSX 数据卷上，不会被每次刷写的 `root.apfs` 覆盖。首次进入 UFS 前请把以下运行资产放进持久卷（否则天气/App Store 无数据或无连接、基带无法启动）：
+     - UFS 启动后挂载在 `/private/var` 下的 `/private/var/hakios/fw/modem/`：`fw-modem-sdx55m/` 全部文件（须含 `qdsp6sw.mbn`、`*.mbn`、`efs*.bin`、`sec.elf`）
+     - `/private/var/hakios/fw/image/`：`fw-modem/image/` 全部文件
+     - `/private/var/hakios/usr_local/sapd`：构建出的 `sapd-ios`（`0755`）
+     - `/private/var/hakios/usr_local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2/`：`CommerceCore`、`CommerceKit`、`CoreFP`、`CoreFP.icxs`
+     - `/private/var/hakios/usr_local/standalone/firmware/Baseband/Mav17/`：`fw-baseband/Mav17/` 全部文件（10 个）
+     - `/private/var/hakios-store.conf`、`/private/var/hakios/bin/redwood_anisetted`（`0755`）、`/private/var/hakios_sapd/anisette_url.txt`（内容 `http://127.0.0.1:6969`）会由 `var.skel` 在首次启动时创建；若旧镜像曾留下不可执行的 anisetted 副本，先删除它让下次启动重建。
+   - UFS 独立版 `pcie2` 驱动会在启动基带前等待 `/fw/modem/qdsp6sw.mbn` 出现（最多 120 秒），因此持久卷中的 modem 固件必须先准备好；`root.apfs` 的 `/etc/inject.conf` 中已把 `libhakios.store.dylib` 注入 `appstored`、`amsaccountsd`、`AppStore`，无需在运行中用 `kern.exec_inject` 手工改写。
    - 若 RAM 启动使用 `thyme-bundle/`，重建后把新的 4 个文件（`hakios-kernel`、`root.apfs`、`system.apfs`、`xnu-usb.img`）重新复制进去，并确保 payload ≤ `66,060,288` 字节。
 5. 打包独立引导镜像 `xnu-standalone.img`（用于 `boot_b`，默认使用经真机验证的 [`devices/thyme/daily.args`](../devices/thyme/daily.args)；若屏幕出现异常闪烁或需保守排错，可改用 [`devices/thyme/ram.args`](../devices/thyme/ram.args) 并将 `fb_hz=60`）：
    ```sh
@@ -157,7 +165,7 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
      kernel=./hakios-kernel \
      ramdisk=out/thyme-darwin/root-flash-nojb.apfs \
      resident=out/thyme-darwin/flashboot-nojb.apfs \
-     --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2 usb_gadget=3"
+     --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 usb_gadget=3"
    python3 tools/scripts/mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
      --shim out/thyme-boot/shim.bin -p out/thyme-darwin/standalone-payload.bin \
      -o out/thyme-darwin/xnu-standalone.img
