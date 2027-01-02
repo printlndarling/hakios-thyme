@@ -20,6 +20,7 @@ Stream persistent UFS /private/var/hakios/ runtime assets over HDB SSH:
   - SAPD_DIR/sapd-ios       -> /private/var/hakios/usr_local/sapd (0755)
   - SAPD_DIR/sap-cache/...  -> /private/var/hakios/usr_local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2/
   - jb/root/var/jb/         -> /private/var/hakios/jb/ (optional overlay if present)
+  - libOSMesa/HakiosMetal/ldid -> /private/var/hakios/lib/ (used by SLIM_VAR_LIBS=1)
 
 Options:
   --host <IP>       Phone IP address reachable over HDB SSH (required)
@@ -115,6 +116,9 @@ stream_dir "$ROOT/fw-baseband/Mav17" "/private/var/hakios/usr_local/standalone/f
 stream_file "$SAPD_DIR/sapd-ios" "/private/var/hakios/usr_local/sapd" "0755" "sapd-ios"
 stream_dir "$SAPD_DIR/sap-cache/apple-assets-v2" "/private/var/hakios/usr_local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2" "sap-cache/apple-assets-v2"
 stream_dir "$ROOT/jb/root/var/jb" "/private/var/hakios/jb" "jb/root/var/jb"
+stream_file "$ROOT/userland/obj/libOSMesa.8.dylib" "/private/var/hakios/lib/libOSMesa.8.dylib" "0755" "libOSMesa.8.dylib"
+stream_file "$ROOT/userland/obj/HakiosMetal" "/private/var/hakios/lib/HakiosMetal" "0755" "HakiosMetal"
+stream_file "$ROOT/userland/trollstore/tsldid/ldid" "/private/var/hakios/lib/ldid" "0755" "ldid"
 
 if [ "$DRY_RUN" = 1 ]; then
 	echo "ufs-seed-var: dry-run complete"

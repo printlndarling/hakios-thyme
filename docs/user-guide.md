@@ -142,8 +142,9 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
      SAPD_DIR="$HOME/hakios-build/sapd" ./devices/thyme/build-root.sh
 
    # UFS 持久化版（需保持 standalone-payload.bin <= 66,060,288 字节）
+   # SLIM_VAR_LIBS=1 将 libOSMesa.8.dylib / HakiosMetal / ldid（约 26 MB）移至 /private/var/hakios/lib/（由 tools/ufs-seed-var.sh 同步）
    cd userland
-   env -u SHARE REST=1 BLUETOOTH=1 ADSP=1 GL=1 STOREFRONT=1 DEVICE=thyme \
+   env -u SHARE SLIM_VAR_LIBS=1 REST=1 BLUETOOTH=1 ADSP=1 GL=1 STOREFRONT=1 DEVICE=thyme \
      METAL_PLUGIN=ca NO_JB=1 FLASHBOOT=1 CRYPTEXES=flash SLPI=1 RC_JOBS=rc.jobs.ssh ./build.sh
    ```
    RAM 构建参数说明：

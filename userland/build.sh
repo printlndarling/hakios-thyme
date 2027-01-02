@@ -684,8 +684,12 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	# used to arrive as an EXTRA_SHARE from /tmp, so the first clean `rm -rf root` rebuild
 	# silently dropped it and the store stopped installing (the 16:03 run, 2026-11-18).
 	mkdir -p root/share/tsldid
-	cp trollstore/tsldid/ldid root/share/tsldid/ldid
-	chmod 755 root/share/tsldid/ldid
+	if [ "${SLIM_VAR_LIBS:-}" = 1 ]; then
+		ln -sf /private/var/hakios/lib/ldid root/share/tsldid/ldid
+	else
+		cp trollstore/tsldid/ldid root/share/tsldid/ldid
+		chmod 755 root/share/tsldid/ldid
+	fi
 	# (the self-built weather and map screens were removed on 2026-11-18: the owner
 	# wants existing apps, installed as IPAs, not replacements written here)
 	[ -f obj/https_test ] && cp obj/https_test root/bin/
@@ -739,7 +743,11 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	fi
 	if [ -f obj/HakiosMetal ]; then
 		mkdir -p root/lib/HakiosMetal.bundle
-		cp obj/HakiosMetal root/lib/HakiosMetal.bundle/
+		if [ "${SLIM_VAR_LIBS:-}" = 1 ]; then
+			ln -sf /private/var/hakios/lib/HakiosMetal root/lib/HakiosMetal.bundle/HakiosMetal
+		else
+			cp obj/HakiosMetal root/lib/HakiosMetal.bundle/
+		fi
 		cp src/HakiosMetal.plist root/lib/HakiosMetal.bundle/Info.plist
 	fi
 	if [ -n "${TURNIP:-}" ]; then
@@ -748,7 +756,11 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		[ -f obj/m2v_test ] && cp obj/m2v_test root/bin/
 	fi
 	if [ -n "$GL" ]; then
-		cp obj/libOSMesa.8.dylib root/lib/
+		if [ "${SLIM_VAR_LIBS:-}" = 1 ]; then
+			ln -sf /private/var/hakios/lib/libOSMesa.8.dylib root/lib/libOSMesa.8.dylib
+		else
+			cp obj/libOSMesa.8.dylib root/lib/
+		fi
 		cp obj/gl_test root/bin/
 		if [ -f obj/u2f_test ]; then cp obj/u2f_test root/bin/; fi   # an "if": see the inject.conf loop below
 		[ -f obj/air_run ] && cp obj/air_run root/bin/
