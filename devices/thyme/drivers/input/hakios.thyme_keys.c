@@ -1903,10 +1903,28 @@ thyme_pil_boot_one(const char *tag, const char *mdt_name, const char *seg_fmt,
 #define VENUS_CORE_RESET       (1u << 2)
 #define VENUS_MVS0C_GDSCR       0xbf8u
 #define VENUS_MVS0C_CBCR        0xc34u
+#define VENUS_MVS0_GDSCR        0xd18u
+#define VENUS_MVS0_CBCR         0xd34u
+#define VENUS_PLL0_BASE         0x42cu
+#define VENUS_PLL_MODE          0x00u
+#define VENUS_PLL_L_VAL         0x04u
+#define VENUS_PLL_CAL_L_VAL     0x08u
+#define VENUS_PLL_USER_CTL      0x0cu
+#define VENUS_PLL_USER_CTL_U    0x10u
+#define VENUS_PLL_USER_CTL_U1   0x14u
+#define VENUS_PLL_CONFIG_CTL    0x18u
+#define VENUS_PLL_CONFIG_CTL_U  0x1cu
+#define VENUS_PLL_CONFIG_CTL_U1 0x20u
+#define VENUS_PLL_OPMODE        0x38u
+#define VENUS_PLL_ALPHA_VAL     0x40u
+#define VENUS_RCG_PLL0_DIV1     ((1u << 8) | 1u)
 #define VENUS_CLK_ENABLE        1u
 #define VENUS_CLK_OFF           (1u << 31)
 #define VENUS_SW_COLLAPSE       1u
 #define VENUS_PWR_ON            (1u << 31)
+
+extern int umi_rpmh_arc_vote(const char *res, uint16_t min_vlvl);
+extern int umi_rpmh_bcm_vote(const char *res, uint32_t vote);
 
 static bool
 thyme_venus_wait_reg(vm_offset_t base, uint32_t offset, uint32_t mask, uint32_t expected)
@@ -2192,9 +2210,11 @@ thyme_venus_hfi_probe(void)
 	bool smmu_saved = false, route_touched = false;
 	bool gcc_mapped = false, pwr_saved = false;
 	uint32_t old_gcc_ahb = 0, old_gcc_xo = 0, old_gcc_axi = 0;
-	uint32_t old_gdsc = 0, old_vcc_xo = 0, old_vcc_ahb = 0;
-	uint32_t old_rcg_cfg = 0, old_mvs0c = 0;
+	uint32_t old_gdsc = 0, old_mvs0_gdsc = 0, old_vcc_xo = 0, old_vcc_ahb = 0;
+	uint32_t old_rcg_cfg = 0, old_mvs0c = 0, old_mvs0 = 0;
 	bool changed_rcg = false, vote_vcc_xo = false, vote_vcc_ahb = false;
+	bool pll_started = false, bcm_voted = false;
+	int pll_ok = 0, rpmh_arc = -1, rpmh_bcm = -1;
 	bool smmu_locked = (&hakios_smmu_lock != NULL);
 
 	uint32_t hw_ver = 0, ctrl_sts = 0, intr_sts = 0, fsr = 0;
@@ -2352,7 +2372,16 @@ thyme_venus_hfi_probe(void)
 	}
 	hakios_tl("UMI venus: SMMU CB%u SMR%u mapped 0x25800000 (1 MB)\n", bank, slot);
 
-	/* 2. Power and clocks ON (held active across firmware boot and HFI SYS_INIT). */
+	/* 2. RPMh ARC/BCM votes + power/clocks ON (VIDEO_CC_PLL0 @ 720 MHz). */
+	{
+		int e_mmcx = umi_rpmh_arc_vote("mmcx.lvl", 256u);
+		int e_mx = umi_rpmh_arc_vote("mx.lvl", 256u);
+		rpmh_arc = (e_mmcx == 0 && e_mx == 0) ? 1 : (e_mmcx ? e_mmcx : e_mx);
+		int e_mm1 = umi_rpmh_bcm_vote("MM1", (1u << 29) | (1u << 14) | 1u);
+		int e_mc0 = umi_rpmh_bcm_vote("MC0", (1u << 29) | (100u << 14) | 100u);
+		rpmh_bcm = (e_mm1 == 0 && e_mc0 == 0) ? 1 : (e_mm1 ? e_mm1 : e_mc0);
+		bcm_voted = (e_mm1 == 0 || e_mc0 == 0);
+	}
 	gcc_mapping = ml_io_map_unmappable(gcc_pa, gcc_size, VM_WIMG_IO);
 	if (gcc_mapping == 0) {
 		snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=gcc_map cb=%u smr=%u", bank, slot);
@@ -2382,10 +2411,16 @@ thyme_venus_hfi_probe(void)
 		    keys_reg(vcc, VENUS_MVS0C_GDSCR));
 		goto cleanup;
 	}
+	old_mvs0_gdsc = keys_reg(vcc, VENUS_MVS0_GDSCR);
+	if ((old_mvs0_gdsc & VENUS_SW_COLLAPSE) != 0) {
+		keys_write(vcc, VENUS_MVS0_GDSCR, old_mvs0_gdsc & ~VENUS_SW_COLLAPSE);
+		(void)thyme_venus_wait_reg(vcc, VENUS_MVS0_GDSCR, VENUS_PWR_ON, VENUS_PWR_ON);
+	}
 	old_vcc_xo = keys_reg(vcc, VENUS_VIDEO_XO_CBCR);
 	old_vcc_ahb = keys_reg(vcc, VENUS_VIDEO_AHB_CBCR);
 	old_rcg_cfg = keys_reg(vcc, VENUS_MVS0_RCG_CFG);
 	old_mvs0c = keys_reg(vcc, VENUS_MVS0C_CBCR);
+	old_mvs0 = keys_reg(vcc, VENUS_MVS0_CBCR);
 	vote_vcc_xo = (old_vcc_xo & VENUS_CLK_OFF) != 0;
 	if (vote_vcc_xo && !thyme_venus_set_branch(vcc, VENUS_VIDEO_XO_CBCR, VENUS_CLK_ENABLE)) {
 		snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=vcc_xo");
@@ -2396,18 +2431,50 @@ thyme_venus_hfi_probe(void)
 		snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=vcc_ahb");
 		goto cleanup;
 	}
-	uint32_t test_cfg = (old_rcg_cfg & ~VENUS_RCG_RATE_MASK) | VENUS_RCG_XO_DIV1;
+	/* Lock VIDEO_CC_PLL0 (Lucid PLL) at 720 MHz per Linux videocc-sm8250.c. */
+	{
+		vm_offset_t pll = vcc + VENUS_PLL0_BASE;
+		if ((keys_reg(pll, VENUS_PLL_MODE) & 1u) != 0) {
+			pll_ok = 2; /* already running */
+		} else {
+			keys_write(pll, VENUS_PLL_L_VAL, 0x25u);
+			keys_write(pll, VENUS_PLL_CAL_L_VAL, 0x44u);
+			keys_write(pll, VENUS_PLL_ALPHA_VAL, 0x8000u);
+			keys_write(pll, VENUS_PLL_CONFIG_CTL, 0x20485699u);
+			keys_write(pll, VENUS_PLL_CONFIG_CTL_U, 0x00002261u);
+			keys_write(pll, VENUS_PLL_CONFIG_CTL_U1, 0x329a699cu);
+			keys_write(pll, VENUS_PLL_USER_CTL, 0x00000000u);
+			keys_write(pll, VENUS_PLL_USER_CTL_U, 0x00000805u);
+			keys_write(pll, VENUS_PLL_USER_CTL_U1, 0x00000000u);
+			keys_write(pll, VENUS_PLL_MODE, keys_reg(pll, VENUS_PLL_MODE) | (1u << 23));
+			keys_write(pll, VENUS_PLL_MODE, keys_reg(pll, VENUS_PLL_MODE) & ~1u);
+			keys_write(pll, VENUS_PLL_OPMODE, 0u);
+			keys_write(pll, VENUS_PLL_MODE, keys_reg(pll, VENUS_PLL_MODE) | (1u << 2));
+			keys_write(pll, VENUS_PLL_OPMODE, 1u);
+			if (thyme_venus_wait_reg(pll, VENUS_PLL_MODE, 1u << 31, 1u << 31)) {
+				keys_write(pll, VENUS_PLL_USER_CTL, keys_reg(pll, VENUS_PLL_USER_CTL) | 1u);
+				keys_write(pll, VENUS_PLL_MODE, keys_reg(pll, VENUS_PLL_MODE) | 1u);
+				pll_started = true;
+				pll_ok = 1;
+			}
+		}
+		hakios_tl("UMI venus: PLL0 ok=%d mode=%#x rpmh=%d/%d\n",
+		    pll_ok, keys_reg(pll, VENUS_PLL_MODE), rpmh_arc, rpmh_bcm);
+	}
+	uint32_t test_cfg = (old_rcg_cfg & ~VENUS_RCG_RATE_MASK) |
+	    (pll_ok ? VENUS_RCG_PLL0_DIV1 : VENUS_RCG_XO_DIV1);
 	if (test_cfg != old_rcg_cfg) {
 		changed_rcg = true;
 		if (!thyme_venus_set_rcg(vcc, test_cfg)) {
-			snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=rcg");
+			snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=rcg pll=%d", pll_ok);
 			goto cleanup;
 		}
 	}
 	if (!thyme_venus_set_branch(vcc, VENUS_MVS0C_CBCR, VENUS_CLK_ENABLE)) {
-		snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=mvs0c_cbcr");
+		snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=mvs0c_cbcr pll=%d", pll_ok);
 		goto cleanup;
 	}
+	(void)thyme_venus_set_branch(vcc, VENUS_MVS0_CBCR, VENUS_CLK_ENABLE);
 
 	/* 3. Load firmware and execute TZ PAS_AUTH_AND_RESET(9). */
 	thyme_pil_boot_one("venus", "venus.mdt", "venus.b%02u",
@@ -2563,9 +2630,17 @@ cleanup:
 		}
 	}
 	if (vcc != 0) {
+		(void)thyme_venus_set_branch(vcc, VENUS_MVS0_CBCR, old_mvs0);
 		(void)thyme_venus_set_branch(vcc, VENUS_MVS0C_CBCR, old_mvs0c);
 		if (changed_rcg) {
 			(void)thyme_venus_set_rcg(vcc, old_rcg_cfg);
+		}
+		if (pll_started) {
+			vm_offset_t pll = vcc + VENUS_PLL0_BASE;
+			keys_write(pll, VENUS_PLL_MODE, keys_reg(pll, VENUS_PLL_MODE) & ~1u);
+			keys_write(pll, VENUS_PLL_USER_CTL, keys_reg(pll, VENUS_PLL_USER_CTL) & ~1u);
+			keys_write(pll, VENUS_PLL_OPMODE, 0u);
+			keys_write(pll, VENUS_PLL_MODE, keys_reg(pll, VENUS_PLL_MODE) & ~(1u << 2));
 		}
 		if (vote_vcc_ahb) {
 			(void)thyme_venus_set_branch(vcc, VENUS_VIDEO_AHB_CBCR, old_vcc_ahb);
@@ -2573,11 +2648,18 @@ cleanup:
 		if (vote_vcc_xo) {
 			(void)thyme_venus_set_branch(vcc, VENUS_VIDEO_XO_CBCR, old_vcc_xo);
 		}
+		if ((old_mvs0_gdsc & VENUS_SW_COLLAPSE) != 0) {
+			keys_write(vcc, VENUS_MVS0_GDSCR, keys_reg(vcc, VENUS_MVS0_GDSCR) | VENUS_SW_COLLAPSE);
+		}
 		if ((old_gdsc & VENUS_SW_COLLAPSE) != 0) {
 			keys_write(vcc, VENUS_MVS0C_GDSCR, keys_reg(vcc, VENUS_MVS0C_GDSCR) | VENUS_SW_COLLAPSE);
 			(void)thyme_venus_wait_reg(vcc, VENUS_MVS0C_GDSCR, VENUS_PWR_ON, old_gdsc & VENUS_PWR_ON);
 		}
 		ml_io_unmap(vcc, PAGE_SIZE);
+	}
+	if (bcm_voted) {
+		(void)umi_rpmh_bcm_vote("MM1", 1u << 29);
+		(void)umi_rpmh_bcm_vote("MC0", 1u << 29);
 	}
 	if (pwr_saved) {
 		if ((old_gcc_axi & VENUS_CLK_ENABLE) == 0) {
@@ -2613,11 +2695,11 @@ cleanup:
 	}
 	if (venus_state_str[0] == 'd' || strncmp(venus_state_str, "mode=6 err=", 11) != 0) {
 		snprintf(venus_state_str, sizeof(venus_state_str),
-		    "mode=6 segs=%d pas=%d rs=%d/%#llx hw=%#x ctrl=%#x init_ok=%d msg=%#x/%u/%u intr=%#x cb=%u smr=%u fsr=%#x far=%#llx halt=%d sd=%d",
+		    "mode=6 segs=%d pas=%d rs=%d/%#llx hw=%#x ctrl=%#x init_ok=%d msg=%#x/%u/%u intr=%#x cb=%u smr=%u fsr=%#x far=%#llx halt=%d sd=%d pll=%d rpmh=%d/%d",
 		    venus_segments, (hw_ver != 0 || ctrl_sts != 0 || sd_ret != -999) ? 1 : 0,
 		    rs_ret, rs_ans,
 		    hw_ver, ctrl_sts, init_ok, msg_type, msg_err, msg_nprops, intr_sts,
-		    bank, slot, fsr, far, halt_ok, sd_ret);
+		    bank, slot, fsr, far, halt_ok, sd_ret, pll_ok, rpmh_arc, rpmh_bcm);
 	}
 	hakios_tl("UMI venus: %s\n", venus_state_str);
 }

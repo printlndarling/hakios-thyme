@@ -17,6 +17,8 @@ int umi_rpmh_vreg_enable(const char *res, unsigned mv);
 int umi_rpmh_wifi_power(void);
 int umi_rpmh_bluetooth_power(void);
 int umi_rpmh_camera_vreg(unsigned rail, bool enable);
+int umi_rpmh_arc_vote(const char *res, uint16_t min_vlvl);
+int umi_rpmh_bcm_vote(const char *res, uint32_t vote);
 
 /* Live downstream DT has two positional reg entries, no reg-names. */
 #define RH_RSC_PA       0x18220000u
@@ -506,6 +508,205 @@ umi_rpmh_bluetooth_power(void)
 	for (unsigned i = 0; !error && i < sizeof(rails) / sizeof(rails[0]); ++i) {
 		printf("UMI RPMH: Bluetooth %s minimum=%u mV\n", rails[i].resource, rails[i].mv);
 		error = rh_send(addresses[i], rails[i].mv, false);
+	}
+out:
+	__atomic_store_n(&rh_lock, 0, __ATOMIC_RELEASE);
+	return error;
+}
+
+#define RH_ARC 3u
+#define RH_BCM 5u
+
+static int
+rh_lookup_typed(const char *res, unsigned want_slave, uint32_t *address,
+    uint32_t *aux_off_out, uint16_t *aux_len_out)
+{
+	uint32_t key[2] = {0, 0};
+	for (unsigned i = 0; i < 8 && res[i]; ++i) {
+		key[i / 4] |= (uint32_t)(uint8_t)res[i] << (8u * (i % 4));
+	}
+	unsigned matches = 0;
+	for (unsigned i = 0; i < 8; ++i) {
+		uint32_t h = 8u + 16u * i;
+		unsigned slave = rh_db16(h);
+		if (!slave) {
+			break;
+		}
+		uint32_t entries = RH_DB_HEADER + rh_db16(h + 2);
+		uint32_t aux = RH_DB_HEADER + rh_db16(h + 4);
+		unsigned count = rh_db16(h + 6);
+		if (slave < 3 || slave > 5 || (entries & 3u) ||
+		    !rh_range(entries, count * RH_DB_ENTRY) || !rh_range(aux, 0)) {
+			return EINVAL;
+		}
+		if (slave != want_slave) {
+			continue;
+		}
+		for (unsigned j = 0; j < count; ++j) {
+			uint32_t e = entries + RH_DB_ENTRY * j;
+			if (rh_read(rh_db, e) != key[0] || rh_read(rh_db, e + 4) != key[1]) {
+				continue;
+			}
+			uint32_t addr = rh_read(rh_db, e + 16);
+			uint16_t a_len = rh_db16(e + 20);
+			uint32_t a_off = aux + rh_db16(e + 22);
+			if ((addr >> 16) != want_slave || (addr & 3u) || !rh_range(a_off, a_len)) {
+				return EINVAL;
+			}
+			if (matches && *address != addr) {
+				return EINVAL;
+			}
+			*address = addr;
+			if (aux_off_out) *aux_off_out = a_off;
+			if (aux_len_out) *aux_len_out = a_len;
+			++matches;
+		}
+	}
+	return matches ? 0 : ENODEV;
+}
+
+static int
+rh_send_one_locked(uint32_t address, uint32_t data)
+{
+	int chosen = -1;
+	for (unsigned t = 0; t < RH_ACTIVE_N; ++t) {
+		if (rh_free(t)) {
+			chosen = (int)t;
+			break;
+		}
+	}
+	if (chosen < 0) {
+		return EBUSY;
+	}
+	unsigned t = (unsigned)chosen;
+	uint32_t b = t * RH_TCS_STRIDE, bit = 1u << t;
+	uint32_t irq_en = rh_read(rh_tcs, RH_IRQ_EN);
+	uint32_t inherited_control = rh_read(rh_tcs, b + RH_CONTROL);
+	if (irq_en == 0xffffffffu || !rh_free(t)) {
+		return EBUSY;
+	}
+	rh_uncertain_irq = bit;
+	if (!rh_sync(RH_IRQ_EN, irq_en & ~bit)) {
+		rh_poisoned = true;
+		return EIO;
+	}
+	if (!rh_free(t)) {
+		if (!rh_sync(RH_IRQ_EN, (rh_read(rh_tcs, RH_IRQ_EN) & ~bit) | (irq_en & bit))) {
+			rh_poisoned = true;
+		}
+		return EBUSY;
+	}
+	rh_poisoned = true;
+	if (!rh_sync(b + RH_MSGID, RH_WRITE_ACK) ||
+	    !rh_sync(b + RH_ADDR, address) ||
+	    !rh_sync(b + RH_DATA, data) ||
+	    !rh_sync(b + RH_WAIT, 1u) ||
+	    !rh_sync(b + RH_ENABLE, 1u) ||
+	    !rh_sync(b + RH_CONTROL, 0) ||
+	    !rh_sync(b + RH_CONTROL, RH_AMC_EN)) {
+		return EIO;
+	}
+	bool latch_irq = rh_gic && (rh_read(rh_gic, 0x84) & (1u << 5)) &&
+	    !(rh_read(rh_gic, 0x104) & (1u << 5)) && !(rh_read(rh_gic, 0xc08) & (2u << 10));
+	if (latch_irq && !rh_sync(RH_IRQ_EN, rh_read(rh_tcs, RH_IRQ_EN) | bit)) {
+		return EIO;
+	}
+	rh_write(rh_tcs, b + RH_CONTROL, RH_AMC_EN | RH_TRIGGER);
+	uint32_t irq = 0, idle = 0, status = 0;
+	bool done = false, progress = false;
+	for (unsigned us = 0; us < RH_TIMEOUT_US; ++us) {
+		irq = rh_read(rh_tcs, RH_IRQ_STATUS);
+		idle = rh_read(rh_tcs, b + RH_STATUS);
+		status = rh_read(rh_tcs, b + RH_CMD_STATUS);
+		bool complete = status != 0xffffffffu &&
+		    (status & (RH_ISSUED | RH_COMPLETE)) == (RH_ISSUED | RH_COMPLETE);
+		progress |= idle == 0 || !complete;
+		if (idle && idle != 0xffffffffu && irq != 0xffffffffu &&
+		    ((irq & bit) || progress) && complete) {
+			done = true;
+			break;
+		}
+		delay(1);
+	}
+	if (!done) {
+		printf("UMI RPMH: TCS%u raw vote timeout addr=%#x data=%#x\n", t, address, data);
+		return ETIMEDOUT;
+	}
+	if (!rh_sync(RH_IRQ_EN, rh_read(rh_tcs, RH_IRQ_EN) & ~bit) ||
+	    !rh_sync(b + RH_CONTROL, RH_AMC_EN) || !rh_sync(b + RH_CONTROL, inherited_control) ||
+	    !rh_sync(b + RH_ENABLE, 0) || !rh_sync(b + RH_WAIT, 0)) {
+		return EIO;
+	}
+	rh_write(rh_tcs, RH_IRQ_CLEAR, bit);
+	if ((rh_read(rh_tcs, RH_IRQ_STATUS) & bit) ||
+	    !rh_sync(RH_IRQ_EN, (rh_read(rh_tcs, RH_IRQ_EN) & ~bit) | (irq_en & bit))) {
+		return EIO;
+	}
+	rh_poisoned = false;
+	return 0;
+}
+
+static int
+rh_send_one(uint32_t address, uint32_t data)
+{
+	if (ml_get_interrupts_enabled()) lck_mtx_lock(&hakios_rsc_lock);
+	else if (!lck_mtx_try_lock(&hakios_rsc_lock)) return EBUSY;
+	int error = rh_send_one_locked(address, data);
+	if (rh_poisoned && rh_uncertain_irq) {
+		uint32_t irq_en = rh_read(rh_tcs, RH_IRQ_EN);
+		if (irq_en != 0xffffffffu) (void)rh_sync(RH_IRQ_EN, irq_en & ~rh_uncertain_irq);
+	}
+	if (!rh_poisoned) rh_uncertain_irq = 0;
+	lck_mtx_unlock(&hakios_rsc_lock);
+	return error;
+}
+
+int
+umi_rpmh_arc_vote(const char *res, uint16_t min_vlvl)
+{
+	if (!res) return EINVAL;
+	if (__atomic_exchange_n(&rh_lock, 1, __ATOMIC_ACQUIRE)) return EBUSY;
+	int error = EIO;
+	uint32_t addr = 0, a_off = 0;
+	uint16_t a_len = 0;
+	if (rh_poisoned) goto out;
+	error = rh_map();
+	if (!error) error = rh_lookup_typed(res, RH_ARC, &addr, &a_off, &a_len);
+	if (!error) {
+		unsigned count = a_len / 2u;
+		int idx = -1;
+		for (unsigned i = 0; i < count; ++i) {
+			uint16_t lvl = rh_db16(a_off + i * 2u);
+			if (lvl >= min_vlvl) {
+				idx = (int)i;
+				break;
+			}
+		}
+		if (idx < 0) {
+			error = ERANGE;
+		} else {
+			printf("UMI RPMH: ARC %s addr=%#x vlvl>=%u -> idx=%d\n", res, addr, min_vlvl, idx);
+			error = rh_send_one(addr, (uint32_t)idx);
+		}
+	}
+out:
+	__atomic_store_n(&rh_lock, 0, __ATOMIC_RELEASE);
+	return error;
+}
+
+int
+umi_rpmh_bcm_vote(const char *res, uint32_t vote)
+{
+	if (!res) return EINVAL;
+	if (__atomic_exchange_n(&rh_lock, 1, __ATOMIC_ACQUIRE)) return EBUSY;
+	int error = EIO;
+	uint32_t addr = 0;
+	if (rh_poisoned) goto out;
+	error = rh_map();
+	if (!error) error = rh_lookup_typed(res, RH_BCM, &addr, NULL, NULL);
+	if (!error) {
+		printf("UMI RPMH: BCM %s addr=%#x vote=%#x\n", res, addr, vote);
+		error = rh_send_one(addr, vote);
 	}
 out:
 	__atomic_store_n(&rh_lock, 0, __ATOMIC_RELEASE);

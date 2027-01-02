@@ -270,16 +270,15 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 >   - `AFTER SWIPE`: `flip=546/0xa2000000/0/29`, `zc=534/3/0`, `fb_probe zc=537/0/0` (100% zero-copy, 0 fallbacks).
 >   - `AFTER 2S IDLE`: **`fl=0`**, `flip=683/0x9f000000/0/34` (`34/683 = 4.98%` normal in-flight TE latch, cleanly transitions back to 1:1 bypass `qs=0x3000/0`), `zc=669/3/0` (**99.55% SMMU cache hit rate, 0 errs**), `cb4(fsr=0x400)` (zero new faults), `sw=2/2/0/1227/0x80000003` (0 timeouts), `fi=1/678/0/0x1/1:1:64` (0 errs), **`backboardd` `9.0%`**, `SpringBoard` `4.6%`.
 >
-> **SM8250 Venus VPU IRIS2 Probe (`venus=6`, default `0`)**:
-> - Implemented owned APSS SMMU Stage-1 bank attach (`SID 0x2100`, mask `0x400`, IOVA `0x25800000`, `1 MB` queue/SFR buffer), held `GCC`/`VIDEO_CC` clocks + `MVS0C` GDSC active, `PAS_AUTH_AND_RESET(9)`, `QCOM_SCM_BOOT_SET_REMOTE_STATE(1,0)`/`(0,0)` (`0x01/0x0a`), `HFI_CMD_SYS_INIT` (`0x10001`), clean AXI halt (`MVP_NOC_LPI` + `DEBUG_BRIDGE_LPI`), `PAS_SHUTDOWN(9)`, and full SMMU/clock restore in `devices/thyme/drivers/input/hakios.thyme_keys.c` (plus `hakios_scm_lock` + `-12` retry in `thyme_scm_call()` and `kern.hakios.venus_state`).
+> **SM8250 Venus VPU IRIS2 Stage 1 (`venus=6`, default `0`)**:
+> - Implemented owned APSS SMMU Stage-1 bank attach (`SID 0x2100`, mask `0x400`, IOVA `0x25800000`, `1 MB` queue/SFR buffer), RPMh ARC (`mmcx.lvl`/`mx.lvl` >= 256) and BCM (`MM1`/`MC0`) votes (`umi_rpmh_arc_vote()`/`umi_rpmh_bcm_vote()` in `devices/thyme/drivers/input/hakios.thyme_rpmh.c`), `VIDEO_CC_PLL0` Lucid PLL lock at `720 MHz`, `MVS0`/`MVS0C` GDSCs + clocks, `PAS_AUTH_AND_RESET(9)`, `QCOM_SCM_BOOT_SET_REMOTE_STATE(1,0)`/`(0,0)` (`0x01/0x0a`), `HFI_CMD_SYS_INIT` (`0x10001`), clean AXI halt (`MVP_NOC_LPI` + `DEBUG_BRIDGE_LPI`), `PAS_SHUTDOWN(9)`, and full SMMU/clock/BCM restore in `devices/thyme/drivers/input/hakios.thyme_keys.c` (plus `hakios_scm_lock` + `-12` retry in `thyme_scm_call()` and `kern.hakios.venus_state`).
 > - **Live result (`boot_b`, `buttons=1 venus=6`)**:
 >   ```text
 >   kern.hakios.venus_fw_size: 8220
 >   kern.hakios.venus_segments: 14
->   kern.hakios.venus_state: mode=6 segs=14 pas=1 rs=0/0 hw=0x6010000a ctrl=0 init_ok=0 msg=0/0/0 intr=0 cb=8 smr=6 fsr=0 halt=1 sd=0
+>   kern.hakios.venus_state: mode=6 segs=14 pas=1 rs=0/0 hw=0x6010000a ctrl=0x40000001 init_ok=1 msg=0x20001/0/77 intr=0x4 cb=8 smr=6 fsr=0 far=0xad03c4153396 halt=1 sd=0 pll=1 rpmh=1/1
 >   ```
-> - **Verified PASS**: `modem_a/image/venus.mdt` + 14 ELF segments loaded under `ufs_native=1`, `PAS_AUTH_AND_RESET(9)` (`pas=1`), `SET_REMOTE_STATE(1,0)` (`rs=0/0`), IRIS2 `WRAPPER_HW_VERSION = 0x6010000a`, zero-fault SMMU `CB8`/`SMR6` (`fsr=0`), AXI halt (`halt=1`), `PAS_SHUTDOWN(9)` (`sd=0`), zero DPU impact (`fl=0`, `cb4 fsr=0x400`, `zc=419/3/0`).
-> - **Open blocker (stopped after 2 attempts)**: `CPU_CS_SCIACMDARG0` remains `0` (`init_ok=0`) after `VIDC_CTRL_INIT=1`; next diagnostic needs `200 MHz` `MVS0` PLL / `mmcx` / `video-mem` NOC interconnect vote and XTSS reset checks.
+> - **Verified PASS**: `modem_a/image/venus.mdt` + 14 ELF segments loaded under `ufs_native=1`, RPMh ARC/BCM (`rpmh=1/1`), `VIDEO_CC_PLL0` locked at `720 MHz` (`pll=1`), `PAS_AUTH_AND_RESET(9)` (`pas=1`), `SET_REMOTE_STATE(1,0)` (`rs=0/0`), IRIS2 `WRAPPER_HW_VERSION = 0x6010000a`, **`HFI_MSG_SYS_INIT` (`ctrl=0x40000001`, `init_ok=1`, `msg=0x20001/0/77`, `intr=0x4`)**, zero-fault SMMU `CB8`/`SMR6` (`fsr=0`), AXI halt (`halt=1`), `PAS_SHUTDOWN(9)` (`sd=0`), zero DPU impact (`fl=0`, `cb4 fsr=0x400`).
 >
 > **CPU Touch/Burst Boost (`cpu_boost=1|2`, default `0`)**:
 > - Raises touch-boost floor from 50% to 75% (`cpu_boost=1`, `800 ms` hold) or 100% (`cpu_boost=2`, `600 ms` hold) and escalates burst rows by `+2` at `max_busy >= 75%` instead of waiting 6 ticks (1.2 s) at `>= 90%`.
