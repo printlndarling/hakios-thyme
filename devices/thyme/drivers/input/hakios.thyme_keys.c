@@ -2124,7 +2124,10 @@ thyme_venus_power_probe(uint32_t mode)
 #define VENUS_SID               0x2100u
 #define VENUS_SID_MASK          0x0400u
 #define VENUS_IOVA_BASE         0x25800000u
-#define VENUS_IOVA_SIZE         0x00100000u
+#define VENUS_IOVA_SIZE         0x01000000u
+#define VENUS_L3_TABLES         8u
+#define VENUS_L3_BYTES          round_page(VENUS_L3_TABLES * 4096UL)
+#define VENUS_UC_REGION_BYTES   0x00100000u
 #define VENUS_SMMU_FSR_MASK     0x7eu
 
 #define VENUS_HFI_TBL_OFF       0x00000u
@@ -2138,6 +2141,43 @@ thyme_venus_power_probe(uint32_t mode)
 #define VENUS_HFI_CMD_SYS_INIT  0x10001u
 #define VENUS_HFI_MSG_SYS_INIT  0x20001u
 #define VENUS_HFI_ARCH_OX       1u
+
+#define VENUS_HFI_CMD_SYS_SET_PROP      0x10005u
+#define VENUS_HFI_CMD_SESSION_INIT      0x10007u
+#define VENUS_HFI_CMD_SESSION_END       0x10008u
+#define VENUS_HFI_CMD_SESSION_SET_PROP  0x11001u
+#define VENUS_HFI_CMD_SESSION_SET_BUFS  0x11002u
+#define VENUS_HFI_CMD_SESSION_LOAD_RES  0x211001u
+#define VENUS_HFI_CMD_SESSION_START     0x211002u
+#define VENUS_HFI_CMD_SESSION_STOP      0x211003u
+#define VENUS_HFI_CMD_SESSION_GET_PROP  0x211009u
+#define VENUS_HFI_CMD_SESSION_REL_RES   0x21100cu
+
+#define VENUS_HFI_MSG_SYS_DEBUG         0x20004u
+#define VENUS_HFI_MSG_SESSION_INIT      0x20006u
+#define VENUS_HFI_MSG_SESSION_END       0x20007u
+#define VENUS_HFI_MSG_EVENT_NOTIFY      0x21001u
+#define VENUS_HFI_MSG_SESSION_LOAD_RES  0x221001u
+#define VENUS_HFI_MSG_SESSION_START     0x221002u
+#define VENUS_HFI_MSG_SESSION_STOP      0x221003u
+#define VENUS_HFI_MSG_SESSION_PROP_INFO 0x221009u
+#define VENUS_HFI_MSG_SESSION_REL_RES   0x22100au
+
+#define VENUS_SESSION_TYPE_DEC          2u
+#define VENUS_CODEC_H264                0x00000002u
+#define VENUS_BUF_INPUT                 0x1u
+#define VENUS_BUF_OUTPUT                0x2u
+#define VENUS_BUF_OUTPUT2               0x3u
+#define VENUS_PROP_FRAME_SIZE           0x1001u
+#define VENUS_PROP_UNCOMP_FMT           0x1003u
+#define VENUS_PROP_WORK_MODE            0x1015u
+#define VENUS_PROP_WORK_ROUTE           0x1017u
+#define VENUS_PROP_BUF_COUNT_ACTUAL     0x201001u
+#define VENUS_PROP_BUF_ALLOC_MODE       0x201008u
+#define VENUS_PROP_MULTI_STREAM         0x1003001u
+#define VENUS_BUF_MODE_DYNAMIC          0x1000003u
+#define VENUS_COLOR_NV12                0x2u
+#define VENUS_COLOR_NV12_UBWC           0x8002u
 
 struct venus_hfi_q_tbl_hdr {
 	uint32_t version;
@@ -2180,6 +2220,77 @@ venus_flush_range(vm_offset_t va, vm_size_t len)
 	__asm__ volatile("dsb sy" : : : "memory");
 }
 
+static void
+venus_cmdq_push(vm_offset_t q_va, struct venus_hfi_q_hdr *qhdrs, vm_offset_t cpu_cs,
+    const uint32_t *words, uint32_t nwords)
+{
+	uint32_t *cmdq = (uint32_t *)(q_va + VENUS_HFI_CMDQ_OFF);
+	uint32_t q_words = qhdrs[0].q_size;
+	uint32_t widx = qhdrs[0].write_idx;
+	for (uint32_t i = 0; i < nwords; i++) {
+		cmdq[(widx + i) % q_words] = words[i];
+	}
+	venus_flush_range((vm_offset_t)cmdq, VENUS_HFI_Q_BYTES);
+	qhdrs[0].write_idx = (widx + nwords) % q_words;
+	venus_flush_range((vm_offset_t)&qhdrs[0], 64UL);
+	keys_write(cpu_cs, VENUS_IC_SOFTINT_V6, 1u);
+}
+
+static bool
+venus_msgq_pop(vm_offset_t q_va, struct venus_hfi_q_hdr *qhdrs,
+    uint32_t *out_words, uint32_t max_words, unsigned timeout_ms)
+{
+	uint32_t *msgq = (uint32_t *)(q_va + VENUS_HFI_MSGQ_OFF);
+	uint32_t q_words = qhdrs[1].q_size;
+	for (unsigned ms = 0; ms < timeout_ms; ms++) {
+		venus_flush_range((vm_offset_t)&qhdrs[1], 64UL);
+		uint32_t ridx = qhdrs[1].read_idx;
+		uint32_t widx = qhdrs[1].write_idx;
+		if (widx != ridx) {
+			venus_flush_range((vm_offset_t)msgq, VENUS_HFI_Q_BYTES);
+			uint32_t size_bytes = msgq[ridx % q_words];
+			uint32_t nwords = (size_bytes + 3u) / 4u;
+			if (nwords == 0 || nwords > q_words) {
+				return false;
+			}
+			uint32_t copy_n = nwords < max_words ? nwords : max_words;
+			for (uint32_t i = 0; i < copy_n; i++) {
+				out_words[i] = msgq[(ridx + i) % q_words];
+			}
+			qhdrs[1].read_idx = (ridx + nwords) % q_words;
+			venus_flush_range((vm_offset_t)&qhdrs[1], 64UL);
+			return true;
+		}
+		delay_for_interval(1, NSEC_PER_MSEC);
+	}
+	return false;
+}
+
+static bool
+venus_wait_msg(vm_offset_t q_va, struct venus_hfi_q_hdr *qhdrs,
+    uint32_t want_type, uint32_t *err_out)
+{
+	uint32_t pkt[32];
+	for (unsigned tries = 0; tries < 8u; tries++) {
+		memset(pkt, 0, sizeof(pkt));
+		if (!venus_msgq_pop(q_va, qhdrs, pkt, 32u, 500u)) {
+			*err_out = 999u;
+			return false;
+		}
+		if (pkt[1] == VENUS_HFI_MSG_EVENT_NOTIFY) {
+			continue;
+		}
+		if (pkt[1] == want_type) {
+			*err_out = pkt[3];
+			return pkt[3] == 0;
+		}
+		*err_out = pkt[1];
+		return false;
+	}
+	*err_out = 998u;
+	return false;
+}
+
 static bool
 venus_smmu_sync(vm_offset_t cb, uint32_t bank)
 {
@@ -2196,7 +2307,7 @@ venus_smmu_sync(vm_offset_t cb, uint32_t bank)
 }
 
 static void
-thyme_venus_hfi_probe(void)
+thyme_venus_hfi_probe(uint32_t mode)
 {
 	vm_offset_t smmu = 0, cb = 0, cbar_reg = 0, cba2r_reg = 0, smr_reg = 0, s2cr_reg = 0;
 	vm_offset_t l1_va = 0, l2_va = 0, l3_va = 0, q_va = 0;
@@ -2221,10 +2332,16 @@ thyme_venus_hfi_probe(void)
 	uint64_t far = 0, rs_ans = ~0ULL;
 	uint32_t msg_type = 0, msg_err = 0, msg_nprops = 0;
 	int init_ok = 0, halt_ok = 0, rs_ret = -999, sd_ret = -999;
+	int sinit_ok = 0, sprop_ok = 0, sload_ok = 0, sstart_ok = 0, send_ok = 0;
+	uint32_t sinit_err = 0, sprop_err = 0, sload_err = 0, sstart_err = 0, send_err = 0;
+	uint32_t q0r = 0, q0w = 0, q1r = 0, q1w = 0, q2w = 0, nbufs_reg = 0;
+	uint32_t ibuf_mask = 0, ibuf_max = 0;
+	char fw_dbg[65];
+	fw_dbg[0] = '\0';
 
 	if (kmem_alloc(kernel_map, &l1_va, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
 	    kmem_alloc(kernel_map, &l2_va, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
-	    kmem_alloc(kernel_map, &l3_va, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
+	    kmem_alloc(kernel_map, &l3_va, VENUS_L3_BYTES, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
 	    kmem_alloc(kernel_map, &q_va, VENUS_IOVA_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=alloc");
 		goto cleanup;
@@ -2240,9 +2357,16 @@ thyme_venus_hfi_probe(void)
 	uint64_t *l1 = (uint64_t *)l1_va;
 	uint64_t *l2 = (uint64_t *)l2_va;
 	uint64_t *l3 = (uint64_t *)l3_va;
-	/* Map IOVA 0x25800000..0x25900000 (L1[0], L2[0x12c], L3[0..255]) Normal Non-Cacheable. */
+	/* Map IOVA 0x25800000..0x26800000 (L1[0], L2[0x12c..0x133], 8x L3 tables) Normal Non-Cacheable. */
 	l1[0] = (l2_pa & 0x0000fffffffff000ULL) | 3ULL;
-	l2[0x12cu] = (l3_pa & 0x0000fffffffff000ULL) | 3ULL;
+	for (unsigned t = 0; t < VENUS_L3_TABLES; t++) {
+		uint64_t t_pa = kvtophys(l3_va + (vm_size_t)t * 4096UL);
+		if (t_pa == 0) {
+			snprintf(venus_state_str, sizeof(venus_state_str), "mode=6 err=l3_pa_%u", t);
+			goto cleanup;
+		}
+		l2[0x12cu + t] = (t_pa & 0x0000fffffffff000ULL) | 3ULL;
+	}
 	for (unsigned p = 0; p < (VENUS_IOVA_SIZE / 4096u); p++) {
 		uint64_t pa = kvtophys(q_va + (vm_size_t)p * 4096UL);
 		if (pa == 0) {
@@ -2254,7 +2378,7 @@ thyme_venus_hfi_probe(void)
 	}
 	venus_flush_range(l1_va, PAGE_SIZE);
 	venus_flush_range(l2_va, PAGE_SIZE);
-	venus_flush_range(l3_va, PAGE_SIZE);
+	venus_flush_range(l3_va, VENUS_L3_BYTES);
 	venus_flush_range(q_va, VENUS_IOVA_SIZE);
 
 	/* 1. Attach APSS SMMU Stage-1 context bank for Venus non_secure_cb (SID 0x2100 mask 0x400). */
@@ -2528,7 +2652,7 @@ thyme_venus_hfi_probe(void)
 	venus_flush_range(q_va, 0x40000UL);
 
 	keys_write(cpu_cs, VENUS_UC_REGION_ADDR, VENUS_IOVA_BASE);
-	keys_write(cpu_cs, VENUS_UC_REGION_SIZE, VENUS_IOVA_SIZE);
+	keys_write(cpu_cs, VENUS_UC_REGION_SIZE, VENUS_UC_REGION_BYTES);
 	keys_write(cpu_cs, VENUS_SCIACMDARG2, VENUS_IOVA_BASE);
 	keys_write(cpu_cs, VENUS_SCIACMDARG1, 1u);
 	keys_write(cpu_cs, VENUS_SFR_ADDR, VENUS_IOVA_BASE + VENUS_HFI_SFR_OFF);
@@ -2549,33 +2673,243 @@ thyme_venus_hfi_probe(void)
 	if ((ctrl_sts & 1u) != 0 && (ctrl_sts & 0xfeu) == 0) {
 		keys_write(cpu_cs, VENUS_H2XSOFTINTEN_V6, 1u);
 		keys_write(cpu_cs, VENUS_X2RPMH_V6, 0u);
-		uint32_t *cmdq = (uint32_t *)(q_va + VENUS_HFI_CMDQ_OFF);
-		cmdq[0] = 12u;
-		cmdq[1] = VENUS_HFI_CMD_SYS_INIT;
-		cmdq[2] = VENUS_HFI_ARCH_OX;
-		venus_flush_range((vm_offset_t)cmdq, 64UL);
-		qhdrs[0].write_idx = 3u;
-		venus_flush_range((vm_offset_t)&qhdrs[0], 64UL);
-		keys_write(cpu_cs, VENUS_IC_SOFTINT_V6, 1u);
+		uint32_t init_pkt[3] = { 12u, VENUS_HFI_CMD_SYS_INIT, VENUS_HFI_ARCH_OX };
+		venus_cmdq_push(q_va, qhdrs, cpu_cs, init_pkt, 3u);
 
-		for (unsigned ms = 0; ms < 200u; ms++) {
-			venus_flush_range((vm_offset_t)&qhdrs[1], 64UL);
-			if (qhdrs[1].write_idx != qhdrs[1].read_idx) {
-				uint32_t *msgq = (uint32_t *)(q_va + VENUS_HFI_MSGQ_OFF);
-				venus_flush_range((vm_offset_t)msgq, 256UL);
-				msg_type = msgq[1];
-				msg_err = msgq[2];
-				msg_nprops = msgq[3];
-				if (msg_type == VENUS_HFI_MSG_SYS_INIT && msg_err == 0) {
-					init_ok = 1;
-				}
-				break;
+		uint32_t sys_reply[64];
+		memset(sys_reply, 0, sizeof(sys_reply));
+		if (venus_msgq_pop(q_va, qhdrs, sys_reply, 64u, 200u)) {
+			msg_type = sys_reply[1];
+			msg_err = sys_reply[2];
+			msg_nprops = sys_reply[3];
+			if (msg_type == VENUS_HFI_MSG_SYS_INIT && msg_err == 0) {
+				init_ok = 1;
 			}
-			delay_for_interval(1, NSEC_PER_MSEC);
 		}
 		intr_sts = keys_reg(wrap, VENUS_WRAPPER_INTR_STS);
 		hakios_tl("UMI venus: HFI SYS_INIT ok=%d msg=%#x err=%u nprops=%u intr=%#x\n",
 		    init_ok, msg_type, msg_err, msg_nprops, intr_sts);
+
+		if (mode == 7u && init_ok) {
+			/* Enable Venus firmware debug queue (HFI_PROPERTY_SYS_DEBUG_CONFIG). */
+			uint32_t dbg_pkt[6] = { 24u, VENUS_HFI_CMD_SYS_SET_PROP, 1u, 0x1u, 0x7fu, 0x1u };
+			venus_cmdq_push(q_va, qhdrs, cpu_cs, dbg_pkt, 6u);
+
+			const uint32_t sid = 1u;
+			uint32_t sinit_pkt[5] = {
+				20u, VENUS_HFI_CMD_SESSION_INIT, sid,
+				VENUS_SESSION_TYPE_DEC, VENUS_CODEC_H264
+			};
+			venus_cmdq_push(q_va, qhdrs, cpu_cs, sinit_pkt, 5u);
+			sinit_ok = venus_wait_msg(q_va, qhdrs, VENUS_HFI_MSG_SESSION_INIT, &sinit_err) ? 1 : 0;
+
+			if (sinit_ok) {
+				uint32_t p_wmode[6] = {
+					24u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_WORK_MODE, 2u /* VIDC_WORK_MODE_2 */
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_wmode, 6u);
+
+				uint32_t p_wroute[6] = {
+					24u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_WORK_ROUTE, 4u /* SM8250 num_vpp_pipes */
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_wroute, 6u);
+
+				uint32_t p_fsize_in[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_FRAME_SIZE, VENUS_BUF_INPUT, 320u, 240u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_fsize_in, 8u);
+
+				uint32_t p_fsize_out[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_FRAME_SIZE, VENUS_BUF_OUTPUT, 320u, 240u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_fsize_out, 8u);
+
+				uint32_t p_fsize_out2[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_FRAME_SIZE, VENUS_BUF_OUTPUT2, 320u, 240u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_fsize_out2, 8u);
+
+				/* SM8250 V6 mandatory: OUTPUT=NV12_UBWC (DPB), OUTPUT2=linear NV12 (OPB). */
+				uint32_t p_fmt_dpb[7] = {
+					28u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_UNCOMP_FMT, VENUS_BUF_OUTPUT, VENUS_COLOR_NV12_UBWC
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_fmt_dpb, 7u);
+
+				uint32_t p_fmt_opb[7] = {
+					28u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_UNCOMP_FMT, VENUS_BUF_OUTPUT2, VENUS_COLOR_NV12
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_fmt_opb, 7u);
+
+				uint32_t p_ms_out2[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_MULTI_STREAM, VENUS_BUF_OUTPUT2, 1u, 0u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_ms_out2, 8u);
+
+				uint32_t p_ms_out[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_MULTI_STREAM, VENUS_BUF_OUTPUT, 0u, 0u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_ms_out, 8u);
+
+				uint32_t p_amode_out[7] = {
+					28u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_BUF_ALLOC_MODE, VENUS_BUF_OUTPUT, VENUS_BUF_MODE_DYNAMIC
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_amode_out, 7u);
+
+				uint32_t p_amode_out2[7] = {
+					28u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_BUF_ALLOC_MODE, VENUS_BUF_OUTPUT2, VENUS_BUF_MODE_DYNAMIC
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_amode_out2, 7u);
+
+				uint32_t p_nbuf_in[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_BUF_COUNT_ACTUAL, VENUS_BUF_INPUT, 4u, 4u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_nbuf_in, 8u);
+
+				uint32_t p_nbuf_out[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_BUF_COUNT_ACTUAL, VENUS_BUF_OUTPUT, 4u, 4u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_nbuf_out, 8u);
+
+				uint32_t p_nbuf_out2[8] = {
+					32u, VENUS_HFI_CMD_SESSION_SET_PROP, sid, 1u,
+					VENUS_PROP_BUF_COUNT_ACTUAL, VENUS_BUF_OUTPUT2, 4u, 4u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, p_nbuf_out2, 8u);
+
+				uint32_t getprop_pkt[5] = {
+					20u, VENUS_HFI_CMD_SESSION_GET_PROP, sid, 1u, 0x202001u
+				};
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, getprop_pkt, 5u);
+				uint32_t prop_pkt[128];
+				memset(prop_pkt, 0, sizeof(prop_pkt));
+				for (unsigned tries = 0; tries < 8u; tries++) {
+					memset(prop_pkt, 0, sizeof(prop_pkt));
+					if (!venus_msgq_pop(q_va, qhdrs, prop_pkt, 128u, 500u)) {
+						sprop_err = 999u;
+						break;
+					}
+					if (prop_pkt[1] == VENUS_HFI_MSG_EVENT_NOTIFY) {
+						continue;
+					}
+					if (prop_pkt[1] == VENUS_HFI_MSG_SESSION_PROP_INFO) {
+						sprop_err = prop_pkt[3];
+						sprop_ok = (prop_pkt[3] >= 1u) ? 1 : 0;
+						break;
+					}
+					sprop_err = prop_pkt[1];
+					break;
+				}
+				/* Register internal scratch/persist buffers carved from q_va[0x40000..0x100000). */
+				if (sprop_ok) {
+					uint32_t pkt_words = (prop_pkt[0] + 3u) / 4u;
+					if (pkt_words > 128u) pkt_words = 128u;
+					uint32_t next_off = VENUS_UC_REGION_BYTES;
+					for (uint32_t wi = 5u; wi + 8u <= pkt_words; wi += 8u) {
+						uint32_t btype = prop_pkt[wi];
+						uint32_t bsize = prop_pkt[wi + 1u];
+						uint32_t cnt = prop_pkt[wi + 5u];
+						if (cnt == 0) cnt = 1u;
+						if (bsize > 0 && btype < 32u) {
+							ibuf_mask |= (1u << btype);
+							if (bsize > ibuf_max) ibuf_max = bsize;
+						}
+						if (btype < 0x4u || btype > 0x8u || bsize == 0) {
+							continue;
+						}
+						for (uint32_t bi = 0; bi < cnt; bi++) {
+							uint32_t alloc_sz = (bsize + 0xfffu) & ~0xfffu;
+							if (next_off + alloc_sz > VENUS_IOVA_SIZE) {
+								hakios_tl("UMI venus: ibuf type=%#x size=%u exceeds pool\n", btype, bsize);
+								break;
+							}
+							uint32_t iova = VENUS_IOVA_BASE + next_off;
+							next_off += alloc_sz;
+							uint32_t sbuf_pkt[9] = {
+								36u, VENUS_HFI_CMD_SESSION_SET_BUFS, sid,
+								btype, bsize, 0u /* extradata_size */, bsize /* min_buffer_size */, 1u, iova
+							};
+							venus_cmdq_push(q_va, qhdrs, cpu_cs, sbuf_pkt, 9u);
+							nbufs_reg++;
+							hakios_tl("UMI venus: ibuf reg type=%#x size=%u iova=%#x\n", btype, bsize, iova);
+						}
+					}
+				}
+
+				uint32_t sload_pkt[3] = { 12u, VENUS_HFI_CMD_SESSION_LOAD_RES, sid };
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, sload_pkt, 3u);
+				sload_ok = venus_wait_msg(q_va, qhdrs, VENUS_HFI_MSG_SESSION_LOAD_RES, &sload_err) ? 1 : 0;
+				venus_flush_range((vm_offset_t)qhdrs, 3u * sizeof(*qhdrs));
+				q0r = qhdrs[0].read_idx;
+				q0w = qhdrs[0].write_idx;
+				q1r = qhdrs[1].read_idx;
+				q1w = qhdrs[1].write_idx;
+				q2w = qhdrs[2].write_idx;
+				/* Scan the raw last 48 words of DBGQ for the latest firmware log text. */
+				{
+					uint32_t *dbgq = (uint32_t *)(q_va + VENUS_HFI_DBGQ_OFF);
+					uint32_t dq_words = qhdrs[2].q_size;
+					uint32_t dw = qhdrs[2].write_idx;
+					venus_flush_range((vm_offset_t)dbgq, VENUS_HFI_Q_BYTES);
+					uint32_t span = (dw < 48u) ? dw : 48u;
+					uint32_t start = (dw + dq_words - span) % dq_words;
+					uint32_t outp = 0;
+					for (uint32_t wi = 0; wi < span && outp < 64u; wi++) {
+						uint32_t w = dbgq[(start + wi) % dq_words];
+						for (unsigned bi = 0; bi < 4u && outp < 64u; bi++) {
+							unsigned ch = (w >> (bi * 8u)) & 0xffu;
+							if (ch >= 0x20u && ch < 0x7fu) {
+								fw_dbg[outp++] = (char)ch;
+							} else if (outp > 0 && fw_dbg[outp - 1] != ' ') {
+								fw_dbg[outp++] = ' ';
+							}
+						}
+					}
+					fw_dbg[outp] = '\0';
+					qhdrs[2].read_idx = dw;
+					venus_flush_range((vm_offset_t)&qhdrs[2], 64UL);
+				}
+				if (!sload_ok) {
+					hakios_tl("UMI venus: sload diag q0=%u/%u q1=%u/%u q2=%u/%u\n",
+					    q0r, q0w, q1r, q1w, qhdrs[2].read_idx, q2w);
+				}
+
+				if (sload_ok) {
+					uint32_t sstart_pkt[3] = { 12u, VENUS_HFI_CMD_SESSION_START, sid };
+					venus_cmdq_push(q_va, qhdrs, cpu_cs, sstart_pkt, 3u);
+					sstart_ok = venus_wait_msg(q_va, qhdrs, VENUS_HFI_MSG_SESSION_START, &sstart_err) ? 1 : 0;
+				}
+				if (sstart_ok) {
+					uint32_t stop_err = 0;
+					uint32_t sstop_pkt[3] = { 12u, VENUS_HFI_CMD_SESSION_STOP, sid };
+					venus_cmdq_push(q_va, qhdrs, cpu_cs, sstop_pkt, 3u);
+					(void)venus_wait_msg(q_va, qhdrs, VENUS_HFI_MSG_SESSION_STOP, &stop_err);
+				}
+				if (sload_ok) {
+					uint32_t rel_err = 0;
+					uint32_t srel_pkt[3] = { 12u, VENUS_HFI_CMD_SESSION_REL_RES, sid };
+					venus_cmdq_push(q_va, qhdrs, cpu_cs, srel_pkt, 3u);
+					(void)venus_wait_msg(q_va, qhdrs, VENUS_HFI_MSG_SESSION_REL_RES, &rel_err);
+				}
+				uint32_t send_pkt[3] = { 12u, VENUS_HFI_CMD_SESSION_END, sid };
+				venus_cmdq_push(q_va, qhdrs, cpu_cs, send_pkt, 3u);
+				send_ok = venus_wait_msg(q_va, qhdrs, VENUS_HFI_MSG_SESSION_END, &send_err) ? 1 : 0;
+			}
+			hakios_tl("UMI venus: H264 session sinit=%d/%u sload=%d/%u sstart=%d/%u send=%d/%u\n",
+			    sinit_ok, sinit_err, sload_ok, sload_err, sstart_ok, sstart_err, send_ok, send_err);
+		}
 	}
 
 	/* 5. Clean suspend, AXI halt, PAS shutdown, and full SMMU/clock restore. */
@@ -2685,7 +3019,7 @@ cleanup:
 		kmem_free(kernel_map, q_va, VENUS_IOVA_SIZE);
 	}
 	if (l3_va != 0) {
-		kmem_free(kernel_map, l3_va, PAGE_SIZE);
+		kmem_free(kernel_map, l3_va, VENUS_L3_BYTES);
 	}
 	if (l2_va != 0) {
 		kmem_free(kernel_map, l2_va, PAGE_SIZE);
@@ -2694,12 +3028,20 @@ cleanup:
 		kmem_free(kernel_map, l1_va, PAGE_SIZE);
 	}
 	if (venus_state_str[0] == 'd' || strncmp(venus_state_str, "mode=6 err=", 11) != 0) {
-		snprintf(venus_state_str, sizeof(venus_state_str),
-		    "mode=6 segs=%d pas=%d rs=%d/%#llx hw=%#x ctrl=%#x init_ok=%d msg=%#x/%u/%u intr=%#x cb=%u smr=%u fsr=%#x far=%#llx halt=%d sd=%d pll=%d rpmh=%d/%d",
-		    venus_segments, (hw_ver != 0 || ctrl_sts != 0 || sd_ret != -999) ? 1 : 0,
-		    rs_ret, rs_ans,
-		    hw_ver, ctrl_sts, init_ok, msg_type, msg_err, msg_nprops, intr_sts,
-		    bank, slot, fsr, far, halt_ok, sd_ret, pll_ok, rpmh_arc, rpmh_bcm);
+		if (mode == 7u) {
+			snprintf(venus_state_str, sizeof(venus_state_str),
+			    "mode=7 init=%d sinit=%d/%u sprop=%d/%u ibuf=%u/%#x/%u sload=%d/%u sstart=%d/%u send=%d/%u q=%u/%u:%u/%u:%u fsr=%#x dbg=[%.64s]",
+			    init_ok, sinit_ok, sinit_err, sprop_ok, sprop_err, nbufs_reg, ibuf_mask, ibuf_max,
+			    sload_ok, sload_err, sstart_ok, sstart_err, send_ok, send_err,
+			    q0r, q0w, q1r, q1w, q2w, fsr, fw_dbg);
+		} else {
+			snprintf(venus_state_str, sizeof(venus_state_str),
+			    "mode=6 segs=%d pas=%d rs=%d/%#llx hw=%#x ctrl=%#x init_ok=%d msg=%#x/%u/%u intr=%#x cb=%u smr=%u fsr=%#x far=%#llx halt=%d sd=%d pll=%d rpmh=%d/%d",
+			    venus_segments, (hw_ver != 0 || ctrl_sts != 0 || sd_ret != -999) ? 1 : 0,
+			    rs_ret, rs_ans,
+			    hw_ver, ctrl_sts, init_ok, msg_type, msg_err, msg_nprops, intr_sts,
+			    bank, slot, fsr, far, halt_ok, sd_ret, pll_ok, rpmh_arc, rpmh_bcm);
+		}
 	}
 	hakios_tl("UMI venus: %s\n", venus_state_str);
 }
@@ -2709,10 +3051,10 @@ thyme_venus_pil_boot(void)
 {
 	uint32_t v_en = 0, c_en = 0;
 
-	/* venus=1..6: 1-5 probe/survey only, 6=IRIS2 PAS_AUTH_AND_RESET + SMMU CB + HFI SYS_INIT probe (default 0). */
-	if (PE_parse_boot_argn("venus", &v_en, sizeof(v_en)) && v_en >= 1 && v_en <= 6) {
-		if (v_en == 6) {
-			thyme_venus_hfi_probe();
+	/* venus=1..7: 1-5 probe/survey only, 6=IRIS2 HFI SYS_INIT, 7=H.264 decode session handshake (default 0). */
+	if (PE_parse_boot_argn("venus", &v_en, sizeof(v_en)) && v_en >= 1 && v_en <= 7) {
+		if (v_en == 6 || v_en == 7) {
+			thyme_venus_hfi_probe(v_en);
 		} else {
 			if (v_en == 5) {
 				/* The non_secure_cb stream and mask in thyme's Android DT. */

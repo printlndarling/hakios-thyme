@@ -279,6 +279,12 @@ Conditions: Xiaomi Mi 10S (`thyme`), standalone UFS `boot_b` (`941194a1`), `fb_h
 >   kern.hakios.venus_state: mode=6 segs=14 pas=1 rs=0/0 hw=0x6010000a ctrl=0x40000001 init_ok=1 msg=0x20001/0/77 intr=0x4 cb=8 smr=6 fsr=0 far=0xad03c4153396 halt=1 sd=0 pll=1 rpmh=1/1
 >   ```
 > - **Verified PASS**: `modem_a/image/venus.mdt` + 14 ELF segments loaded under `ufs_native=1`, RPMh ARC/BCM (`rpmh=1/1`), `VIDEO_CC_PLL0` locked at `720 MHz` (`pll=1`), `PAS_AUTH_AND_RESET(9)` (`pas=1`), `SET_REMOTE_STATE(1,0)` (`rs=0/0`), IRIS2 `WRAPPER_HW_VERSION = 0x6010000a`, **`HFI_MSG_SYS_INIT` (`ctrl=0x40000001`, `init_ok=1`, `msg=0x20001/0/77`, `intr=0x4`)**, zero-fault SMMU `CB8`/`SMR6` (`fsr=0`), AXI halt (`halt=1`), `PAS_SHUTDOWN(9)` (`sd=0`), zero DPU impact (`fl=0`, `cb4 fsr=0x400`).
+> - **Stage 2A H.264 decoder session lifecycle (`venus=7`, default `0`)**:
+>   - Expanded Venus `CB8` IOVA pool to `16 MB` (`0x25800000..0x26800000`, 8 × 4 KB L3 tables), enabled `DBGQ`, configured SM8250 V6 mandatory `OUTPUT=NV12_UBWC` (`0x8002`) + `OUTPUT2=NV12` (`MULTI_STREAM`) + `BUFFER_MODE_DYNAMIC`, parsed `BUFFER_REQUIREMENTS` (`0x202001`), registered all 3 internal scratch/persist buffers (`ibuf=3/0xee/5652480`), and executed `LOAD_RESOURCES` → `START` → `STOP` → `RELEASE_RESOURCES` → `SESSION_END`.
+>   - **Live result (`boot_b`, `buttons=1 venus=7`)**:
+>     ```text
+>     kern.hakios.venus_state: mode=7 init=1 sinit=1/0 sprop=1/1 ibuf=3/0xee/5652480 sload=1/0 sstart=1/0 send=1/0 q=153/153:882/882:4512 fsr=0
+>     ```
 >
 > **CPU Touch/Burst Boost (`cpu_boost=1|2`, default `0`)**:
 > - Raises touch-boost floor from 50% to 75% (`cpu_boost=1`, `800 ms` hold) or 100% (`cpu_boost=2`, `600 ms` hold) and escalates burst rows by `+2` at `max_busy >= 75%` instead of waiting 6 ticks (1.2 s) at `>= 90%`.
