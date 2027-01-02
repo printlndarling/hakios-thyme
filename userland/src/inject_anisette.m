@@ -3184,6 +3184,19 @@ is_icloud_setup_host(NSString *host)
 	    [lh hasSuffix:@"-setup.icloud.com.cn"];
 }
 
+static bool
+is_icloud_host(NSString *host)
+{
+	if (host == nil) {
+		return false;
+	}
+	NSString *lh = host.lowercaseString;
+	return [lh isEqualToString:@"icloud.com"] ||
+	    [lh hasSuffix:@".icloud.com"] ||
+	    [lh isEqualToString:@"icloud.com.cn"] ||
+	    [lh hasSuffix:@".icloud.com.cn"];
+}
+
 static NSURLRequest *
 rewrite_outbound_request(NSURLRequest *req)
 {
@@ -3348,10 +3361,7 @@ rewrite_outbound_request(NSURLRequest *req)
 		return mreq != nil ? mreq : req;
 	}
 
-	if ((g_is_accountsd || g_is_preferences) &&
-	    is_icloud_setup_host(host) &&
-	    ([path isEqualToString:@"/setup/iosbuddy/loginDelegates"] ||
-	     [path isEqualToString:@"/setup/signin/v2/login"])) {
+	if ((g_is_accountsd || g_is_preferences) && is_icloud_host(host)) {
 		NSDictionary *raw = fetch_anisette_dict();
 		NSDictionary *md = standard_md_headers(raw);
 		NSString *ci = gsa_client_info_from_raw(raw);
@@ -3370,7 +3380,11 @@ rewrite_outbound_request(NSURLRequest *req)
 			[mreq setValue:md[@"X-Apple-I-MD"] forHTTPHeaderField:@"X-Apple-I-MD"];
 			[mreq setValue:md[@"X-Apple-I-MD-M"] forHTTPHeaderField:@"X-Apple-I-MD-M"];
 			[mreq setValue:md[@"X-Apple-I-MD-RINFO"] forHTTPHeaderField:@"X-Apple-I-MD-RINFO"];
-			say("hakios: anisette[%s]: aligned %s%s\n", getprogname(), host.UTF8String, path.UTF8String);
+			static uint32_t g_icloud_align_cnt = 0;
+			if (is_icloud_setup_host(host) ||
+			    __atomic_fetch_add(&g_icloud_align_cnt, 1, __ATOMIC_RELAXED) < 12) {
+				say("hakios: anisette[%s]: aligned %s%s\n", getprogname(), host.UTF8String, path.UTF8String);
+			}
 			return mreq;
 		}
 		return req;
