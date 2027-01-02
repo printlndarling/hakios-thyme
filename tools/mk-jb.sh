@@ -223,6 +223,46 @@ exit 0
 PREP
 chmod 755 "$OUT/root/var/jb/prep.sh"
 rm -f "$OUT/root/var/jb/prep_bootstrap.sh"
+# Bundle TrollStore and TrollApps by default so fresh clones get IPA installation out of the box.
+# Set TROLLSTORE=0 or TROLLAPPS=0 to skip either.
+TROLLSTORE=${TROLLSTORE:-1}
+TROLLAPPS=${TROLLAPPS:-1}
+if [ "$TROLLSTORE" = 1 ]; then
+	TROLLSTORE_VER=${TROLLSTORE_VER:-2.1.1}
+	get "https://github.com/opa334/TrollStore/releases/download/$TROLLSTORE_VER/TrollStore.tar" TrollStore.tar
+	mkdir -p "$OUT/root/var/jb/Applications"
+	tar -C "$OUT/root/var/jb/Applications" -xf "$OUT/debs/TrollStore.tar"
+	if [ -d "$OUT/root/var/jb/Applications/TrollStore.app" ]; then
+		if [ -f "$ROOT/userland/trollstore/tsldid/ldid" ]; then
+			cp "$ROOT/userland/trollstore/tsldid/ldid" "$OUT/root/var/jb/Applications/TrollStore.app/ldid"
+		fi
+		chmod 755 "$OUT/root/var/jb/Applications/TrollStore.app/TrollStore" \
+			"$OUT/root/var/jb/Applications/TrollStore.app/PersistenceHelper" \
+			"$OUT/root/var/jb/Applications/TrollStore.app/trollstorehelper" \
+			"$OUT/root/var/jb/Applications/TrollStore.app/ldid" 2>/dev/null || true
+		echo "mk-jb.sh: bundled TrollStore.app ($TROLLSTORE_VER)"
+	fi
+fi
+if [ "$TROLLAPPS" = 1 ]; then
+	TROLLAPPS_URL=${TROLLAPPS_URL:-https://github.com/TheResonanceTeam/TrollApps/releases/download/2.3/org.resonance.store_2.3_082724.ipa}
+	get "$TROLLAPPS_URL" TrollApps.ipa
+	TATMP=$(mktemp -d)
+	trap 'rm -rf "$TMP" "$EKTMP" "$TATMP"' EXIT
+	python3 - "$OUT/debs/TrollApps.ipa" "$TATMP" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    for info in zf.infolist():
+        if info.filename.startswith("Payload/TrollApps.app/"):
+            zf.extract(info, sys.argv[2])
+PY
+	if [ -d "$TATMP/Payload/TrollApps.app" ]; then
+		rm -rf "$OUT/root/var/jb/Applications/TrollApps.app"
+		cp -a "$TATMP/Payload/TrollApps.app" "$OUT/root/var/jb/Applications/TrollApps.app"
+		chmod 755 "$OUT/root/var/jb/Applications/TrollApps.app/TrollApps" 2>/dev/null || true
+		echo "mk-jb.sh: bundled TrollApps.app"
+	fi
+fi
+
 python3 "$ROOT/tools/jb-check-prefix.py" "$OUT/root"
 echo "          $(grep -c '^Package:' "$OUT/root/var/jb/Library/dpkg/status") packages in dpkg database"
 echo "mk-jb.sh: $OUT/root/var/jb ($(du -sh "$OUT/root/var/jb" | cut -f1), $(find "$OUT/root/var/jb" | wc -l) entries)"
