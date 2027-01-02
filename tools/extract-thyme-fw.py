@@ -71,9 +71,8 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
             "soc0/platform_version",
             "soc0/soc_id",
             "soc0/revision",
-            "persist/registry/registry/sensors_registry",
         ),
-        "globs": ("config/*.json",),
+        "globs": ("config/*.json", "persist/registry/registry/*"),
         "sources": (
             "/vendor/dsp/sdsp",
             "/vendor/dsp",
@@ -319,11 +318,17 @@ def run_preflight(serial: str | None) -> tuple[bool, dict[str, Any]]:
         _, val = _adb_run(["shell", "getprop", prop], serial=serial, timeout=8)
         props[key] = val
     _, cmdline = _adb_run(["shell", "cat /proc/cmdline"], serial=serial, timeout=8)
+    if not PANEL_TOKEN_RE.search(cmdline or ""):
+        _, root_cmdline = _adb_run(["shell", "su -c 'cat /proc/cmdline' 2>/dev/null"], serial=serial, timeout=8)
+        if root_cmdline and PANEL_TOKEN_RE.search(root_cmdline):
+            cmdline = root_cmdline
     panel_info = ""
     if not PANEL_TOKEN_RE.search(cmdline or ""):
         for sysfs_path in (
             "/sys/class/mi_display/disp-DSI-0/panel_info",
             "/sys/devices/virtual/mi_display/disp_feature/disp-DSI-0/panel_info",
+            "/sys/class/drm/card0-DSI-1/panel_info",
+            "/sys/devices/platform/soc/ae00000.qcom,mdss_mdp/drm/card0/card0-DSI-1/panel_info",
         ):
             _, candidate = _adb_run(
                 ["shell", f"cat {sysfs_path} 2>/dev/null || su -c 'cat {sysfs_path}' 2>/dev/null"],
@@ -383,10 +388,6 @@ def run_pull(root: Path, serial: str | None) -> int:
         (("/vendor/firmware_mnt/image/adsp.mdt",), "fw-audio/adsp.mdt"),
         (("/vendor/firmware_mnt/image/slpi.mdt",), "fw-slpi/slpi.mdt"),
         (("/vendor/dsp/sdsp/fastrpc_shell_2", "/vendor/dsp/adsp/fastrpc_shell_2"), "fw-sensors/adsp/fastrpc_shell_2"),
-        ((
-            "/mnt/vendor/persist/sensors/registry/registry/sensors_registry",
-            "/persist/sensors/registry/registry/sensors_registry",
-        ), "fw-sensors/persist/registry/registry/sensors_registry"),
         (("/vendor/firmware/aw8697_haptic.bin",), "fw-haptic/aw8697_haptic.bin"),
         (("/vendor/firmware/aw8697_rtp_1.bin",), "fw-haptic/aw8697_rtp_1.bin"),
         (("/vendor/lib64/camera/com.qti.sensormodule.umi_semco_s5khmx.bin",), "fw-camera/com.qti.sensormodule.umi_semco_s5khmx.bin"),
@@ -436,6 +437,12 @@ def run_pull(root: Path, serial: str | None) -> int:
         if _pull_text_file(serial, remote, root / "fw-sensors" / "soc0" / soc_name):
             print(f"  OK  fw-sensors/soc0/{soc_name} <- {remote}")
     _pull_glob(serial, "/vendor/etc/sensors/config", "*.json", root / "fw-sensors/config")
+    for reg_dir in (
+        "/mnt/vendor/persist/sensors/registry/registry",
+        "/persist/sensors/registry/registry",
+    ):
+        if _pull_tree(serial, reg_dir, ".", root / "fw-sensors" / "persist" / "registry" / "registry"):
+            break
     # The modem's TFTP tree (mcfg/so) used by SDX55=1 / SYSTEM=1, and the haptic RTP set.
     _pull_tree(serial, "/vendor/firmware_mnt/image", "modem_pr", root / "fw-modem" / "image")
 

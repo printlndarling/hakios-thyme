@@ -248,13 +248,20 @@ def check_app_metal(root_image):
         raise ValueError("App Metal needs a thyme root image built with the current METAL_PLUGIN=ca")
 
 
-def build_payload(files, payload, metal_apps=False):
+def build_payload(files, payload, metal_apps=None):
     args = " ".join((ROOT / "devices/thyme/ram.args").read_text().split())
     cmdline = (f"loader_return_after=0 epoch={int(time.time())} sb_delay=8 debug=0x8 rd=md0 "
                f"{args} pcie2_test=1 pcie2_bhi=2 ufs=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=0")
-    if metal_apps:
+    if metal_apps is True:
         check_app_metal(files["root.apfs"])
         cmdline += " metal=1 metal_apps=2"
+    elif metal_apps is None:
+        try:
+            check_app_metal(files["root.apfs"])
+        except ValueError:
+            pass
+        else:
+            cmdline += " metal=1 metal_apps=2"
     mac_file = ROOT / "fw-wifi" / "mac"
     if mac_file.is_file():
         mac = mac_file.read_text().strip()
@@ -311,7 +318,10 @@ def main():
     mode.add_argument("--check-loader", type=Path, help="verify a thyme USB loader keeps its logs in RAM")
     mode.add_argument("--check-eight-core-loader", type=Path, help="verify support for eight-core RAM recovery")
     mode.add_argument("--check-metal-apps", type=Path, help="validate a root image supports the app-only Metal profile")
-    parser.add_argument("--metal-apps", action="store_true", help="enable application Metal while keeping the regular compositor")
+    parser.add_argument("--metal-apps", action="store_true", default=None,
+                        help="require application Metal (auto-enabled when root.apfs includes METAL_PLUGIN=ca)")
+    parser.add_argument("--no-metal-apps", action="store_false", dest="metal_apps",
+                        help="disable application Metal even when root.apfs supports it")
     args = parser.parse_args()
     url = args.bundle_url
     if url is None and args.bundle_dir is None:
