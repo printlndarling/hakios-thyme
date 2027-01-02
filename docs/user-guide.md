@@ -122,6 +122,11 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
    ```
 4. 构建用户态、Metal 插件与镜像：
    ```sh
+   # 源码构建前置依赖：Mesa（GL/Metal 编译器）、AMR（VoLTE volte_rtp）与 /var/jb（RAM 版 HDB SSH）
+   tools/mk-mesa.sh
+   tools/mk-amr.sh
+   tools/mk-jb.sh
+
    # 可选：启用第三方 App Metal（metal_apps=2）
    ninja -C kernel/xnu-deps/build/mesa/build-softpipe-freedreno src/compiler/air/libair.a
    source ./tools/scripts/xnu-env.sh && make -C userland/metal ios MESA=1

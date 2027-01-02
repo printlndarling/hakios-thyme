@@ -40,8 +40,11 @@ def test_check_firmware_tree() -> None:
         assert not ok and all(line.startswith("MISSING") for line in lines)
 
         for fw_dir, fw_spec in mod.FW_MANIFEST.items():
+            sizes = fw_spec.get("sizes", {})
             for rel in fw_spec["required"]:
-                _touch(root / fw_dir / rel)
+                _touch(root / fw_dir / rel, b"x" * sizes.get(rel, 1))
+            for rel in fw_spec.get("private", ()):
+                _touch(root / fw_dir / rel, b"ssid\npass\n")
             for pat in fw_spec["globs"]:
                 _touch(root / fw_dir / pat.replace("[0-9][0-9]", "00").replace("*", "test"))
         ok, lines = mod.check_firmware_tree(root)

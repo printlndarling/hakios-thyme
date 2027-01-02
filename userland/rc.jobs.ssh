@@ -3,7 +3,7 @@
 /var/jb/usr/bin/touch /var/db/hakios-voice/on
 /var/jb/usr/bin/touch /var/db/hakios-voice/ims-on
 /redwood/bin/weatherprefs
-/redwood/bin/net_test joinfile /redwood/fw/network dhcp en0 waitaddr en0 25
+/redwood/bin/net_test joinfile /redwood/fw/network wifi waitaddr en0 25
 /redwood/bin/hdb_ssh &
 /var/jb/usr/bin/touch /private/var/tmp/hakios-lockdown-autopair
 /redwood/bin/lockdown-usb &

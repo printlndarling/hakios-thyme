@@ -549,7 +549,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 				METAL_GPU="-DHAKIOS_METAL_GPU -I$HM/include $HM_OUT/libhakios-metal.a -lc++ -framework IOKit -framework IOSurface"
 				# built with its compiler (make ios MESA=1): Mesa's archives of our iOS build too, as hakios-metal's
 				# tools/compiler.mk lists them (HAKIOS_METAL_IOS_MESA_LIBS)
-				if nm -g $HM_OUT/libhakios-metal.a 2>/dev/null | grep -q " U _air_"; then
+				NM_MACHO=$(command -v llvm-nm || command -v "$THEOS/toolchain/linux/iphone/bin/nm" || command -v nm)
+				if "$NM_MACHO" -g "$HM_OUT/libhakios-metal.a" 2>/dev/null | grep -q " U _air_"; then
 					MB=../kernel/xnu-deps/build/mesa/build-softpipe-freedreno
 					for a in src/compiler/air/libair.a src/freedreno/ir3/libfreedreno_ir3.a src/freedreno/isa/libir3encode.a \
 					    src/freedreno/isa/libir3decode.a src/compiler/isaspec/libisaspec.a src/compiler/nir/libnir.a \
@@ -976,7 +977,14 @@ fi
 # recipe stages the image in Boot.
 if [ -n "$ADSP" ] && [ -f ../fw-audio/adsp.mdt ]; then
 	if [ -z "$flashboot_available" ]; then
-		install -m 0644 ../fw-audio/adsp.mdt ../fw-audio/adsp.b[0-9][0-9] root/fw/
+		if [ "${ADSP_ROOT_SLIM:-}" = 1 ]; then
+			install -m 0644 ../fw-audio/adsp.mdt root/fw/
+			for f in ../fw-audio/adsp.b00 ../fw-audio/adsp.b18; do
+				[ -f "$f" ] && install -m 0644 "$f" root/fw/
+			done
+		else
+			install -m 0644 ../fw-audio/adsp.mdt ../fw-audio/adsp.b[0-9][0-9] root/fw/
+		fi
 	fi
 	# The DSP's calibration and the speaker amplifiers' protection firmware: the
 	# audio stack reads them beside the DSP image in fw/.
@@ -1203,7 +1211,7 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	# it once the root is mounted (drivers/audio/hakios.adsp.c, adsp=1): 20 MB that do not fit beside GL=1 in the small image
 	if [ -f ../fw-audio/adsp.mdt ]; then
 		mkdir -p sysroot/fw
-		cp ../fw-audio/adsp.mdt ../fw-audio/adsp.b0[2-9] ../fw-audio/adsp.b[1-9][0-9] sysroot/fw/
+		cp ../fw-audio/adsp.mdt ../fw-audio/adsp.b[0-9][0-9] sysroot/fw/
 	fi
 	# the sensor DSP's firmware (~7.8 MB): lives in /fw of system.apfs so daily-driver boots
 	# can run slpi=1 alongside adsp=1 without overflowing the 64 MiB small-image payload budget

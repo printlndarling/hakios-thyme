@@ -1,7 +1,15 @@
-# source this (from bash) before building XNU on Linux
+# source this (from bash or zsh) before building XNU on Linux
 # Everything is found relative to this file. THEOS (default ~/theos) provides the cctools and the
 # Darwin SDK; XNU_SRC is the kernel tree (xnu/apply.sh creates it).
-DARWIN_REDWOOD=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+if [ -n "${BASH_VERSION:-}" ]; then
+	_XNU_ENV_SELF="${BASH_SOURCE[0]}"
+elif [ -n "${ZSH_VERSION:-}" ]; then
+	eval '_XNU_ENV_SELF=${(%):-%x}'
+else
+	_XNU_ENV_SELF="$0"
+fi
+DARWIN_REDWOOD=$(cd "$(dirname "$_XNU_ENV_SELF")/../.." && pwd)
+unset _XNU_ENV_SELF
 export DARWIN_REDWOOD
 export XNU_HOST_OS=$(uname)
 # On macOS there is no theos: kernel/xnu-deps/setup.sh lays out kernel/xnu-deps/theos-mac like one (links to the

@@ -50,6 +50,12 @@ if have cc || have clang; then ok "C compiler ($(have cc && echo cc || echo clan
 have git && ok "git" || bad "git not found" "install git"
 if have lld-link; then ok "lld-link: the boot loader can be built (xnuloader/build.sh)"; else warn "lld-link not found" "needed to build the boot loader with the iPhone identity from your own IPSW (make loader), which the Darwin run needs (apt: lld; brew: lld); the open kernel (make qemu-open) runs with prebuilt/loader.efi, which has no Apple data"; fi
 have lz4 && ok "lz4" || warn "lz4 not found" "needed by some image steps (apt: lz4)"
+have autoconf && ok "autoconf" || warn "autoconf not found" "optional: needed for source builds (kernel/xnu-deps/setup.sh) (apt: autoconf)"
+have automake && ok "automake" || warn "automake not found" "optional: needed for source builds (kernel/xnu-deps/setup.sh) (apt: automake)"
+if have libtool || have libtoolize; then ok "libtool"; else warn "libtool not found" "optional: needed for source builds (kernel/xnu-deps/setup.sh) (apt: libtool)"; fi
+have gawk && ok "gawk" || warn "gawk not found" "optional: XNU code generation needs GNU awk rather than mawk (apt: gawk)"
+have llvm-nm && ok "llvm-nm" || warn "llvm-nm not found" "optional: Mach-O archive inspection for Mesa / hakios-metal builds (apt: llvm)"
+have aarch64-linux-gnu-objcopy && ok "aarch64-linux-gnu-objcopy" || warn "aarch64-linux-gnu-objcopy not found" "optional: needed to build xnu-usb.img / xnu-standalone.img shim (apt: binutils-aarch64-linux-gnu)"
 
 if have flock; then
 	ok "flock (xl needs it)"

@@ -54,7 +54,7 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
             "cs35l41/cs35l41-dsp1-spk-prot.bin",
         ),
         "globs": ("adsp.b[0-9][0-9]", "cs35l41/cs35l41-dsp1-spk-prot*", "cs35l41/cs35l41_cal*.bin"),
-        "sources": ("/vendor/firmware_mnt/image", "/vendor/etc/acdbdata", "/vendor/firmware/cs35l41"),
+        "sources": ("/vendor/firmware_mnt/image", "/vendor/etc/acdbdata", "/vendor/firmware/cs35l41", "/vendor/firmware", "/mnt/vendor/persist/audio"),
     },
     "fw-slpi": {
         "required": ("slpi.mdt",),
@@ -62,9 +62,26 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
         "sources": ("/vendor/firmware_mnt/image",),
     },
     "fw-sensors": {
-        "required": ("adsp/fastrpc_shell_2",),
+        "required": (
+            "adsp/fastrpc_shell_2",
+            "sns_reg_config",
+            "soc0/hw_platform",
+            "soc0/platform_subtype",
+            "soc0/platform_subtype_id",
+            "soc0/platform_version",
+            "soc0/soc_id",
+            "soc0/revision",
+            "persist/registry/registry/sensors_registry",
+        ),
         "globs": ("config/*.json",),
-        "sources": ("/vendor/dsp", "/vendor/etc/sensors/config", "/mnt/vendor/persist/sensors"),
+        "sources": (
+            "/vendor/dsp/sdsp",
+            "/vendor/dsp",
+            "/vendor/etc/sensors",
+            "/vendor/etc/sensors/config",
+            "/sys/devices/soc0",
+            "/mnt/vendor/persist/sensors/registry/registry",
+        ),
     },
     "fw-haptic": {
         "required": ("aw8697_haptic.bin", "aw8697_rtp_1.bin"),
@@ -88,7 +105,7 @@ FW_MANIFEST: dict[str, dict[str, Any]] = {
             "apdp.mbn", "devcfg.mbn", "efs1.bin", "efs2.bin", "efs3.bin", "sec.elf",
         ),
         "globs": (),
-        "sources": ("/vendor/firmware_mnt/image",),
+        "sources": ("/vendor/firmware_mnt/image/sdx55m", "/vendor/firmware_mnt/image"),
     },
     "fw-modem": {
         # Carrier configuration and modem registry read over TFTP from system.apfs /fw/image.
@@ -202,20 +219,49 @@ def _pull_file(serial: str | None, remote: str, local: Path) -> bool:
     rc, _ = _adb_run(["pull", remote, str(local)], serial=serial, timeout=60)
     if rc == 0 and local.is_file() and local.stat().st_size > 0:
         return True
+    # Query exact remote file size first so shell error text can never masquerade as firmware.
+    sz_rc, sz_out = _adb_run(
+        ["shell", f"su -c 'test -f \"{remote}\" && stat -c %s \"{remote}\" 2>/dev/null'"],
+        serial=serial,
+        timeout=15,
+    )
+    if sz_rc != 0 or not sz_out.isdigit():
+        if local.exists():
+            local.unlink()
+        return False
+    expected_size = int(sz_out)
+    if expected_size <= 0:
+        if local.exists():
+            local.unlink()
+        return False
     env = os.environ.copy()
     if serial:
         env.pop("ANDROID_SERIAL", None)
-    cmd = ["adb"] + (["-s", serial] if serial else []) + ["exec-out", f"su -c 'cat {remote}'"]
+    cmd = ["adb"] + (["-s", serial] if serial else []) + ["exec-out", f"su -c 'cat \"{remote}\" 2>/dev/null'"]
     try:
         with local.open("wb") as fh:
             res = subprocess.run(cmd, env=env, stdout=fh, stderr=subprocess.DEVNULL, timeout=60, check=False)
-        if res.returncode == 0 and local.is_file() and local.stat().st_size > 0:
+        if res.returncode == 0 and local.is_file() and local.stat().st_size == expected_size:
             return True
     except (OSError, subprocess.SubprocessError):
         pass
-    if local.exists() and local.stat().st_size == 0:
+    if local.exists():
         local.unlink()
     return False
+
+
+def _pull_text_file(serial: str | None, remote: str, local: Path) -> bool:
+    """Pull a small text config/sysfs file, stripping CR line endings."""
+    rc, out = _adb_run(
+        ["shell", f"cat '{remote}' 2>/dev/null || su -c 'cat \"{remote}\"' 2>/dev/null"],
+        serial=serial,
+        timeout=15,
+    )
+    if rc != 0 or not out or "No such file" in out or "Permission denied" in out:
+        return False
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(out.replace("\r", "") + "\n", encoding="utf-8")
+    return True
 
 
 def _pull_glob(serial: str | None, remote_dir: str, pattern: str, local_dir: Path) -> int:
@@ -321,7 +367,7 @@ def run_pull(root: Path, serial: str | None) -> int:
     single_map: list[tuple[tuple[str, ...], str]] = [
         (("/vendor/firmware/a650_gmu.bin",), "fw-gpu/a650_gmu.bin"),
         (("/vendor/firmware/a650_sqe.fw",), "fw-gpu/a650_sqe.fw"),
-        (("/vendor/firmware_mnt/image/a650_zap.mdt", "/vendor/firmware/a650_zap.mdt"), "fw-gpu/a650_zap.mdt"),
+        (("/vendor/firmware/a650_zap.mdt", "/vendor/firmware_mnt/image/a650_zap.mdt"), "fw-gpu/a650_zap.mdt"),
         (wifi_candidates("amss20.bin"), "fw-wifi/qca6390/amss20.bin"),
         (wifi_candidates("m3.bin"), "fw-wifi/qca6390/m3.bin"),
         (wifi_candidates("bd_j2s.elf"), "fw-wifi/qca6390/bd_j2s.elf"),
@@ -336,7 +382,11 @@ def run_pull(root: Path, serial: str | None) -> int:
         (("/vendor/bt_firmware/image/htnv20.bin", "/vendor/firmware/htnv20.bin"), "fw-bluetooth/htnv20.bin"),
         (("/vendor/firmware_mnt/image/adsp.mdt",), "fw-audio/adsp.mdt"),
         (("/vendor/firmware_mnt/image/slpi.mdt",), "fw-slpi/slpi.mdt"),
-        (("/vendor/dsp/adsp/fastrpc_shell_2",), "fw-sensors/adsp/fastrpc_shell_2"),
+        (("/vendor/dsp/sdsp/fastrpc_shell_2", "/vendor/dsp/adsp/fastrpc_shell_2"), "fw-sensors/adsp/fastrpc_shell_2"),
+        ((
+            "/mnt/vendor/persist/sensors/registry/registry/sensors_registry",
+            "/persist/sensors/registry/registry/sensors_registry",
+        ), "fw-sensors/persist/registry/registry/sensors_registry"),
         (("/vendor/firmware/aw8697_haptic.bin",), "fw-haptic/aw8697_haptic.bin"),
         (("/vendor/firmware/aw8697_rtp_1.bin",), "fw-haptic/aw8697_rtp_1.bin"),
         (("/vendor/lib64/camera/com.qti.sensormodule.umi_semco_s5khmx.bin",), "fw-camera/com.qti.sensormodule.umi_semco_s5khmx.bin"),
@@ -347,20 +397,44 @@ def run_pull(root: Path, serial: str | None) -> int:
         "hyp.mbn", "mdmddr.mbn", "multi_image.mbn", "multi_image_qti.mbn",
         "apdp.mbn", "devcfg.mbn", "efs1.bin", "efs2.bin", "efs3.bin", "sec.elf",
     ):
-        single_map.append((("/vendor/firmware_mnt/image/" + name,), "fw-modem-sdx55m/" + name))
+        single_map.append((
+            ("/vendor/firmware_mnt/image/sdx55m/" + name, "/vendor/firmware_mnt/image/" + name),
+            "fw-modem-sdx55m/" + name,
+        ))
     for remotes, rel in single_map:
         for remote in remotes:
             if _pull_file(serial, remote, root / rel):
                 print(f"  OK  {rel} <- {remote}")
                 break
     # Multi-file glob/tree sets.
-    _pull_glob(serial, "/vendor/firmware_mnt/image", "a650_zap.b*", root / "fw-gpu")
+    if _pull_glob(serial, "/vendor/firmware", "a650_zap.b*", root / "fw-gpu") == 0:
+        _pull_glob(serial, "/vendor/firmware_mnt/image", "a650_zap.b*", root / "fw-gpu")
+    for zap_elf in ("/vendor/firmware/a650_zap.elf", "/vendor/firmware_mnt/image/a650_zap.elf"):
+        if _pull_file(serial, zap_elf, root / "fw-gpu" / "a650_zap.elf"):
+            break
     _pull_glob(serial, "/vendor/firmware_mnt/image", "adsp.b*", root / "fw-audio")
     _pull_tree(serial, "/vendor/etc/acdbdata", ".", root / "fw-audio" / "acdbdata")
-    for cs_dir in ("/vendor/firmware/cs35l41", "/vendor/etc/cs35l41", "/vendor/firmware_mnt/image/cs35l41"):
-        if _pull_glob(serial, cs_dir, "*", root / "fw-audio" / "cs35l41"):
+    cs_pulled = 0
+    for cs_dir, cs_pat in (
+        ("/vendor/firmware/cs35l41", "*"),
+        ("/vendor/etc/cs35l41", "*"),
+        ("/vendor/firmware_mnt/image/cs35l41", "*"),
+        ("/vendor/firmware", "cs35l41-*"),
+    ):
+        cs_pulled = _pull_glob(serial, cs_dir, cs_pat, root / "fw-audio" / "cs35l41")
+        if cs_pulled:
             break
+    _pull_glob(serial, "/mnt/vendor/persist/audio", "cs35l41_cal*.bin", root / "fw-audio" / "cs35l41")
     _pull_glob(serial, "/vendor/firmware_mnt/image", "slpi.b*", root / "fw-slpi")
+    if _pull_text_file(serial, "/vendor/etc/sensors/sns_reg_config", root / "fw-sensors" / "sns_reg_config"):
+        print("  OK  fw-sensors/sns_reg_config <- /vendor/etc/sensors/sns_reg_config")
+    for soc_name in (
+        "hw_platform", "platform_subtype", "platform_subtype_id",
+        "platform_version", "soc_id", "revision",
+    ):
+        remote = f"/sys/devices/soc0/{soc_name}"
+        if _pull_text_file(serial, remote, root / "fw-sensors" / "soc0" / soc_name):
+            print(f"  OK  fw-sensors/soc0/{soc_name} <- {remote}")
     _pull_glob(serial, "/vendor/etc/sensors/config", "*.json", root / "fw-sensors/config")
     # The modem's TFTP tree (mcfg/so) used by SDX55=1 / SYSTEM=1, and the haptic RTP set.
     _pull_tree(serial, "/vendor/firmware_mnt/image", "modem_pr", root / "fw-modem" / "image")
