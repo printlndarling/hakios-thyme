@@ -50,6 +50,7 @@ static bool g_is_appstore;
 static bool g_is_appstored;
 static bool g_is_store_auth;
 static bool g_is_preferences;
+static bool g_is_icloud_daemon;
 
 static bool
 is_auth_ui_proc(void)
@@ -120,7 +121,12 @@ is_target_prog(const char *prog)
 	    strcmp(prog, "AppStore") == 0 ||
 	    strcmp(prog, "appstored") == 0 ||
 	    strcmp(prog, "Preferences") == 0 ||
-	    strcmp(prog, "itunesstored") == 0;
+	    strcmp(prog, "itunesstored") == 0 ||
+	    strcmp(prog, "cloudd") == 0 ||
+	    strcmp(prog, "ind") == 0 ||
+	    strcmp(prog, "familycircled") == 0 ||
+	    strcmp(prog, "findmydeviced") == 0 ||
+	    strcmp(prog, "remindd") == 0;
 }
 
 static bool
@@ -3361,7 +3367,7 @@ rewrite_outbound_request(NSURLRequest *req)
 		return mreq != nil ? mreq : req;
 	}
 
-	if ((g_is_accountsd || g_is_preferences) && is_icloud_host(host)) {
+	if ((g_is_accountsd || g_is_preferences || g_is_icloud_daemon) && is_icloud_host(host)) {
 		NSDictionary *raw = fetch_anisette_dict();
 		NSDictionary *md = standard_md_headers(raw);
 		NSString *ci = gsa_client_info_from_raw(raw);
@@ -3676,7 +3682,7 @@ static void (*g_orig_aa_absinthe)(id, SEL, NSData *, void (^)(NSData *, NSError 
 static void
 hook_aa_absinthe_sig(id self, SEL _cmd, NSData *data, void (^completion)(NSData *, NSError *))
 {
-	if ((g_is_preferences || g_is_accountsd) && completion != nil &&
+	if ((g_is_preferences || g_is_accountsd || g_is_icloud_daemon) && completion != nil &&
 	    [data isKindOfClass:[NSData class]] && data.length > 0 && data.length <= (1024u * 1024u)) {
 		void (^cb)(NSData *, NSError *) = [completion copy];
 		NSData *bodyCopy = [data copy];
@@ -3833,7 +3839,7 @@ try_install_hooks(void)
 		    false, (IMP)hook_ak_add_udid, (IMP *)&g_orig_ak_add_udid, "NSMutableURLRequest ak_addDeviceUDIDHeader");
 	}
 
-	if (g_is_akd || g_is_store_auth || g_is_preferences) {
+	if (g_is_akd || g_is_store_auth || g_is_preferences || g_is_icloud_daemon) {
 		Class sess = objc_getClass("NSURLSession");
 		swizzle_once(&g_hook_nsurl_cb, sess, "dataTaskWithRequest:completionHandler:",
 		    false, (IMP)hook_dt_cb, (IMP *)&g_orig_dt_cb, "NSURLSession dataTaskWithRequest:cb:");
@@ -3841,7 +3847,7 @@ try_install_hooks(void)
 		    false, (IMP)hook_dt, (IMP *)&g_orig_dt, "NSURLSession dataTaskWithRequest:");
 	}
 
-	if (g_is_preferences || g_is_accountsd) {
+	if (g_is_preferences || g_is_accountsd || g_is_icloud_daemon) {
 		Class absCls = objc_getClass("AAAbsintheSigner");
 		swizzle_once(&g_hook_aa_absinthe, absCls, "signatureForData:completion:",
 		    false, (IMP)hook_aa_absinthe_sig, (IMP *)&g_orig_aa_absinthe, "AAAbsintheSigner.signatureForData:");
@@ -4018,6 +4024,11 @@ hakios_anisette_init(void)
 	    strcmp(prog, "appstored") == 0 ||
 	    strcmp(prog, "itunesstored") == 0;
 	g_is_preferences = (strcmp(prog, "Preferences") == 0);
+	g_is_icloud_daemon = (strcmp(prog, "cloudd") == 0 ||
+	    strcmp(prog, "ind") == 0 ||
+	    strcmp(prog, "familycircled") == 0 ||
+	    strcmp(prog, "findmydeviced") == 0 ||
+	    strcmp(prog, "remindd") == 0);
 	try_install_hooks();
 	_dyld_register_func_for_add_image(on_image_added);
 }

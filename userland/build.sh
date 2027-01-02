@@ -253,7 +253,7 @@ $store_lib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackasset
 	if [ -s "${ANI_DEPS:-$HOME/hakios-build/anisette-deps}/arm64/libapple_auth_adi_arm64.a" ] && \
 	   [ -s "${ANI_DEPS:-$HOME/hakios-build/anisette-deps}/arm64/libmbedcrypto_arm64.a" ]; then
 		INJECT="$INJECT
-/redwood/lib/libhakios.anisette.dylib akd accountsd amsaccountsd AppStore appstored Preferences itunesstored"
+/redwood/lib/libhakios.anisette.dylib akd accountsd amsaccountsd AppStore appstored Preferences itunesstored cloudd ind familycircled findmydeviced remindd"
 	else
 		echo "build.sh: note: ANI_DEPS not found (${ANI_DEPS:-$HOME/hakios-build/anisette-deps}); skipping on-device redwood_anisetted / libhakios.anisette.dylib"
 	fi
