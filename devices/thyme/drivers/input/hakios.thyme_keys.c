@@ -123,6 +123,7 @@ static int wdt_ctl, wdt_sts, wdt_armed, wdt_pets;
 static bool wdt_from_loader;
 static uint64_t wdt_pet_deadline;
 static int venus_fw_size, cdsp_fw_size, venus_ready, venus_segments, cdsp_ready, cdsp_segments;
+static int venus_output_order = 2;
 static char venus_state_str[320] = "disabled";
 static int cdsp_smp2p_state = -1, cdsp_smp2p_fresh_ready;
 static unsigned cdsp_probe_ticks, cdsp_glink_ticks;
@@ -178,6 +179,9 @@ SYSCTL_INT(_kern_hakios, OID_AUTO, venus_segments,
 SYSCTL_STRING(_kern_hakios, OID_AUTO, venus_state,
     CTLFLAG_RD | CTLFLAG_ANYBODY, venus_state_str, sizeof(venus_state_str),
     "SM8250 Venus VPU IRIS2 PAS/SMMU/HFI SYS_INIT probe state");
+SYSCTL_INT(_kern_hakios, OID_AUTO, venus_order,
+    CTLFLAG_RW | CTLFLAG_ANYBODY, &venus_output_order, 0,
+    "SM8250 Venus VPU output order (1=display, 2=decode)");
 SYSCTL_INT(_kern_hakios, OID_AUTO, cdsp_ready,
     CTLFLAG_RD | CTLFLAG_ANYBODY, &cdsp_ready, 0,
     "CDSP TrustZone PAS authentication and reset returned success");
@@ -2179,6 +2183,9 @@ thyme_venus_power_probe(uint32_t mode)
 #define VENUS_PROP_BUF_ALLOC_MODE       0x201008u
 #define VENUS_PROP_BUF_SIZE_ACTUAL      0x20100cu
 #define VENUS_PROP_MULTI_STREAM         0x1003001u
+#define VENUS_PROP_OUTPUT_ORDER         0x1203005u
+#define VENUS_OUTPUT_ORDER_DISPLAY      0x1000001u
+#define VENUS_OUTPUT_ORDER_DECODE       0x1000002u
 #define VENUS_BUF_MODE_DYNAMIC          0x1000003u
 #define VENUS_COLOR_NV12                0x2u
 #define VENUS_COLOR_NV12_UBWC           0x8002u
@@ -3683,6 +3690,10 @@ vdev_open_session_locked(struct venus_dev_open_req *req, struct proc *p)
 	uint32_t p_ndpb[8] = { 32u, VENUS_HFI_CMD_SESSION_SET_PROP, g_vdev.sid, 1u, VENUS_PROP_BUF_COUNT_ACTUAL, VENUS_BUF_OUTPUT, 32u, 32u };
 	uint32_t p_nopb[8] = { 32u, VENUS_HFI_CMD_SESSION_SET_PROP, g_vdev.sid, 1u, VENUS_PROP_BUF_COUNT_ACTUAL, VENUS_BUF_OUTPUT2, 32u, 32u };
 	venus_cmdq_push(g_vdev.q_va, g_vdev.qhdrs, g_vdev.cpu_cs, p_seq_en, 6u);
+	if (venus_output_order == 2) {
+		uint32_t p_order[6] = { 24u, VENUS_HFI_CMD_SESSION_SET_PROP, g_vdev.sid, 1u, VENUS_PROP_OUTPUT_ORDER, VENUS_OUTPUT_ORDER_DECODE };
+		venus_cmdq_push(g_vdev.q_va, g_vdev.qhdrs, g_vdev.cpu_cs, p_order, 6u);
+	}
 	venus_cmdq_push(g_vdev.q_va, g_vdev.qhdrs, g_vdev.cpu_cs, p_wmode, 6u);
 	venus_cmdq_push(g_vdev.q_va, g_vdev.qhdrs, g_vdev.cpu_cs, p_wroute, 6u);
 	venus_cmdq_push(g_vdev.q_va, g_vdev.qhdrs, g_vdev.cpu_cs, p_fin, 8u);
@@ -3829,8 +3840,8 @@ vdev_open_session_locked(struct venus_dev_open_req *req, struct proc *p)
 	req->dpb_size = g_vdev.dpb_sz;
 	req->status = 0;
 	snprintf(venus_state_str, sizeof(venus_state_str),
-	    "mode=8 open=%ux%u dpb=%ux%u opb=%ux%u sess=%u",
-	    w, h, g_vdev.dpb_cnt, g_vdev.dpb_sz, g_vdev.opb_cnt, g_vdev.opb_sz, g_vdev.sessions_opened);
+	    "mode=8 open=%ux%u dpb=%ux%u opb=%ux%u sess=%u ord=%d",
+	    w, h, g_vdev.dpb_cnt, g_vdev.dpb_sz, g_vdev.opb_cnt, g_vdev.opb_sz, g_vdev.sessions_opened, venus_output_order);
 	hakios_tl("UMI venus: /dev/hakios-venus session OPEN %ux%u dpb=%u opb=%u\n", w, h, g_vdev.dpb_sz, g_vdev.opb_sz);
 	return 0;
 }

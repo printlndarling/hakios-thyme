@@ -589,6 +589,7 @@ static OSStatus
 vt_decode_common(
 	struct hakios_vt_session *s,
 	CMSampleBufferRef sampleBuffer,
+	VTDecodeFrameFlags decodeFlags,
 	void *sourceFrameRefCon,
 	VTDecodeInfoFlags *infoFlagsOut,
 	VTDecompressionOutputHandler outputHandler)
@@ -679,6 +680,9 @@ vt_decode_common(
 			CVPixelBufferRelease(pb);
 		}
 		pthread_mutex_lock(&s->dec_lock);
+		if (decodeFlags == 0) {
+			break;
+		}
 	}
 	pthread_mutex_unlock(&s->dec_lock);
 	return noErr;
@@ -696,7 +700,7 @@ static OSStatus hakios_VTDecompressionSessionDecodeFrame(
 		return VTDecompressionSessionDecodeFrame(session, sampleBuffer,
 		    decodeFlags, sourceFrameRefCon, infoFlagsOut);
 	}
-	return vt_decode_common(s, sampleBuffer, sourceFrameRefCon, infoFlagsOut, NULL);
+	return vt_decode_common(s, sampleBuffer, decodeFlags, sourceFrameRefCon, infoFlagsOut, NULL);
 }
 DYLD_INTERPOSE(hakios_VTDecompressionSessionDecodeFrame, VTDecompressionSessionDecodeFrame)
 
@@ -712,7 +716,7 @@ static OSStatus hakios_VTDecompressionSessionDecodeFrameWithOutputHandler(
 		return VTDecompressionSessionDecodeFrameWithOutputHandler(session, sampleBuffer,
 		    decodeFlags, infoFlagsOut, outputHandler);
 	}
-	return vt_decode_common(s, sampleBuffer, NULL, infoFlagsOut, outputHandler);
+	return vt_decode_common(s, sampleBuffer, decodeFlags, NULL, infoFlagsOut, outputHandler);
 }
 DYLD_INTERPOSE(hakios_VTDecompressionSessionDecodeFrameWithOutputHandler,
     VTDecompressionSessionDecodeFrameWithOutputHandler)

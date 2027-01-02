@@ -2126,7 +2126,7 @@ umi_speaker_healthy(void)
 				    a, error);
 				continue;
 			}
-			if (error2 & 0xff000000u) {
+			if ((error2 & 0xff000000u) || error2 == 0x00ffffffu) {
 				snprintf(umi_audio_last_err, sizeof(umi_audio_last_err),
 				    "dsp_i2c_ff amp=%#x err=%#x irq=%#x", a, error2, status);
 				say("umi-audio: amp %#x impossible 24-bit HALO DSP word (%#x, irq=%#x); soft-stopping output for retry\n",
