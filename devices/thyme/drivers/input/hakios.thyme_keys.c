@@ -3114,7 +3114,9 @@ struct venus_dev_decode_req {
 #define VENUS_HFI_MSG_SESSION_FBD       0x221008u
 #define VENUS_CODEC_HEVC                0x00002000u
 #define VENUS_EVENT_SEQ_CHANGED         0x1000003u
+#define VENUS_EVENT_RELEASE_BUF_REF     0x1000006u
 #define VENUS_BUF_FLAG_EOS              0x1u
+#define VENUS_BUF_FLAG_READONLY         0x00000200u
 
 #define VENUS_DEV_POOL_SIZE             0x04000000u /* 64 MB */
 #define VENUS_DEV_L3_TABLES             32u
@@ -3925,23 +3927,11 @@ vdev_decode_locked(struct venus_dev_decode_req *req)
 		venus_cmdq_push(g_vdev.q_va, g_vdev.qhdrs, g_vdev.cpu_cs, etb, 15u);
 	}
 
-	uint32_t timeout_ms = (req->flags & VENUS_DEV_DEC_FLAG_POLL) ? 20u : 500u;
+	uint32_t timeout_ms = (req->flags & VENUS_DEV_DEC_FLAG_POLL) ? 2u : 60u;
 	uint32_t pkt[32];
 	for (unsigned iter = 0; iter < 64u; iter++) {
 		memset(pkt, 0, sizeof(pkt));
 		if (!venus_msgq_pop(g_vdev.q_va, g_vdev.qhdrs, pkt, 32u, timeout_ms)) {
-			if (g_vdev_tmo_logs < 3u) {
-				if (g_vdev_tmo_logs == 0u) vdev_dump_dbgq();
-				char sfr[384];
-				vdev_read_sfr(sfr, sizeof(sfr));
-				venus_flush_range((vm_offset_t)&g_vdev.qhdrs[0], 128UL);
-				uint32_t fsr = g_vdev.cb ? (keys_reg(g_vdev.cb, 0x58u) & VENUS_SMMU_FSR_MASK) : 0u;
-				printf("venus: timeout cmdq=%u/%u msgq=%u/%u fsr=%#x sfr='%s'\n",
-				    g_vdev.qhdrs[0].read_idx, g_vdev.qhdrs[0].write_idx,
-				    g_vdev.qhdrs[1].read_idx, g_vdev.qhdrs[1].write_idx,
-				    fsr, sfr);
-				g_vdev_tmo_logs++;
-			}
 			req->out_flags |= VENUS_DEV_OUT_NEED_MORE;
 			return 0;
 		}
@@ -3953,6 +3943,9 @@ vdev_decode_locked(struct venus_dev_decode_req *req)
 				g_vdev_ebd_logs++;
 			}
 			if (tag < VENUS_DEV_IN_SLOTS) g_vdev.in_busy &= ~(1u << tag);
+			if ((req->flags & VENUS_DEV_DEC_FLAG_DRAIN) == 0u) {
+				timeout_ms = 12u;
+			}
 			continue;
 		}
 		if (pt == VENUS_HFI_MSG_EVENT_NOTIFY) {
@@ -3960,6 +3953,25 @@ vdev_decode_locked(struct venus_dev_decode_req *req)
 			uint32_t d1 = pkt[4], d2 = pkt[5];
 			hakios_tl("venus: event %#x d1=%#x d2=%#x p6=%#x p7=%#x p8=%#x\n",
 			    evid, d1, d2, pkt[6], pkt[7], pkt[8]);
+			if (evid == VENUS_EVENT_RELEASE_BUF_REF) {
+				uint32_t rel_iova = pkt[6];
+				uint32_t rel_tag = pkt[8];
+				uint32_t idx = g_vdev.dpb_cnt;
+				if (rel_tag >= 0x100u && rel_tag < 0x100u + g_vdev.dpb_cnt) {
+					idx = rel_tag - 0x100u;
+				} else {
+					for (uint32_t i = 0; i < g_vdev.dpb_cnt; i++) {
+						if (g_vdev.dpb_iova[i] == rel_iova) {
+							idx = i;
+							break;
+						}
+					}
+				}
+				if (idx < g_vdev.dpb_cnt) {
+					vdev_queue_ftb(0u, 0x100u + idx, g_vdev.dpb_iova[idx], g_vdev.dpb_sz);
+				}
+				continue;
+			}
 			if (evid != VENUS_EVENT_SEQ_CHANGED) {
 				vdev_dump_dbgq();
 				char sfr[384];
@@ -4087,7 +4099,8 @@ vdev_decode_locked(struct venus_dev_decode_req *req)
 				    stream_id, fbd_err, flags, filled, fw, fh, g_vdev.frames_decoded);
 			}
 			if (stream_id == 0u) {
-				if (tag >= 0x100u && tag < 0x100u + g_vdev.dpb_cnt) {
+				if ((flags & VENUS_BUF_FLAG_READONLY) == 0u &&
+				    tag >= 0x100u && tag < 0x100u + g_vdev.dpb_cnt) {
 					uint32_t idx = tag - 0x100u;
 					vdev_queue_ftb(0u, tag, g_vdev.dpb_iova[idx], g_vdev.dpb_sz);
 				}
@@ -4108,6 +4121,7 @@ vdev_decode_locked(struct venus_dev_decode_req *req)
 						vdev_queue_ftb(1u, 0x200u + idx, g_vdev.opb_iova[idx], g_vdev.opb_sz);
 						return cerr;
 					}
+					req->pts_us = ((uint64_t)pkt[6] << 32) | (uint64_t)pkt[7];
 					req->out_len = cp;
 					req->out_width = fw;
 					req->out_height = fh;

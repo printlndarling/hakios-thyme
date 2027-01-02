@@ -33,6 +33,14 @@
 #define VT_VENUS_MAX_H        1088u
 #define VT_VENUS_DEV_PATH     "/dev/hakios-venus"
 
+struct vt_frame_meta {
+	uint64_t tag;
+	void *src_refcon;
+	CMTime pts;
+	CMTime dur;
+	int used;
+};
+
 struct hakios_vt_session {
 	VTDecompressionSessionRef handle; /* CFMutableDataRef for safe CFRetain/CFRelease */
 	int fd;
@@ -54,6 +62,8 @@ struct hakios_vt_session {
 	VTDecompressionOutputCallbackRecord cb;
 	pthread_mutex_t dec_lock;
 	uint32_t frames_decoded;
+	uint64_t next_tag;
+	struct vt_frame_meta meta[64];
 };
 
 static pthread_mutex_t g_vt_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -557,6 +567,22 @@ static OSStatus hakios_VTDecompressionSessionCreate(
 }
 DYLD_INTERPOSE(hakios_VTDecompressionSessionCreate, VTDecompressionSessionCreate)
 
+static void
+vt_meta_take_locked(struct hakios_vt_session *s, uint64_t tag,
+    void **out_refcon, CMTime *out_pts, CMTime *out_dur)
+{
+	*out_refcon = NULL;
+	*out_pts = kCMTimeInvalid;
+	*out_dur = kCMTimeInvalid;
+	struct vt_frame_meta *m = &s->meta[tag & 63u];
+	if (m->used && m->tag == tag) {
+		*out_refcon = m->src_refcon;
+		*out_pts = m->pts;
+		*out_dur = m->dur;
+		m->used = 0;
+	}
+}
+
 static OSStatus
 vt_decode_common(
 	struct hakios_vt_session *s,
@@ -596,7 +622,6 @@ vt_decode_common(
 
 	CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
 	CMTime dur = CMSampleBufferGetDuration(sampleBuffer);
-	uint64_t pts_us = CMTIME_IS_VALID(pts) ? (uint64_t)(CMTimeGetSeconds(pts) * 1000000.0) : 0ULL;
 
 	pthread_mutex_lock(&s->dec_lock);
 	if (s->invalidated || s->fd < 0) {
@@ -611,29 +636,47 @@ vt_decode_common(
 		return noErr;
 	}
 
-	struct venus_decode_req dreq;
-	memset(&dreq, 0, sizeof(dreq));
-	dreq.in_ptr = (uint64_t)(uintptr_t)s->in_buf;
-	dreq.in_len = (uint32_t)annexb_len;
-	dreq.pts_us = pts_us;
-	dreq.out_ptr = (uint64_t)(uintptr_t)s->out_buf;
-	dreq.out_cap = s->out_size;
-	int rc = ioctl(s->fd, VENUS_IOC_DECODE, &dreq);
-	if (rc == 0 && (dreq.out_flags & VENUS_OUT_DECODED) && dreq.out_len > 0) {
+	uint64_t tag = ++s->next_tag;
+	struct vt_frame_meta *slot = &s->meta[tag & 63u];
+	slot->tag = tag;
+	slot->src_refcon = sourceFrameRefCon;
+	slot->pts = pts;
+	slot->dur = dur;
+	slot->used = 1;
+
+	for (int pass = 0; pass < 5 && !s->invalidated && s->fd >= 0; pass++) {
+		struct venus_decode_req dreq;
+		memset(&dreq, 0, sizeof(dreq));
+		if (pass == 0) {
+			dreq.in_ptr = (uint64_t)(uintptr_t)s->in_buf;
+			dreq.in_len = (uint32_t)annexb_len;
+			dreq.pts_us = tag;
+		} else {
+			dreq.flags = VENUS_DEC_FLAG_POLL;
+		}
+		dreq.out_ptr = (uint64_t)(uintptr_t)s->out_buf;
+		dreq.out_cap = s->out_size;
+		int rc = ioctl(s->fd, VENUS_IOC_DECODE, &dreq);
+		if (rc != 0 || !(dreq.out_flags & VENUS_OUT_DECODED) || dreq.out_len == 0) {
+			break;
+		}
 		s->frames_decoded++;
+		void *out_refcon = NULL;
+		CMTime out_pts = kCMTimeInvalid, out_dur = kCMTimeInvalid;
+		vt_meta_take_locked(s, dreq.pts_us, &out_refcon, &out_pts, &out_dur);
 		CVPixelBufferRef pb = nv12_to_pixel_buffer(s, s->out_buf, dreq.out_width, dreq.out_height);
 		pthread_mutex_unlock(&s->dec_lock);
 		if (pb != NULL) {
 			if (outputHandler != NULL) {
-				outputHandler(noErr, 0, pb, pts, dur);
+				outputHandler(noErr, 0, pb, out_pts, out_dur);
 			} else if (s->cb.decompressionOutputCallback != NULL) {
 				s->cb.decompressionOutputCallback(
 				    s->cb.decompressionOutputRefCon,
-				    sourceFrameRefCon, noErr, 0, pb, pts, dur);
+				    out_refcon, noErr, 0, pb, out_pts, out_dur);
 			}
 			CVPixelBufferRelease(pb);
 		}
-		return noErr;
+		pthread_mutex_lock(&s->dec_lock);
 	}
 	pthread_mutex_unlock(&s->dec_lock);
 	return noErr;
@@ -702,12 +745,15 @@ static OSStatus hakios_VTDecompressionSessionFinishDelayedFrames(
 		}
 		if ((dreq.out_flags & VENUS_OUT_DECODED) && dreq.out_len > 0) {
 			s->frames_decoded++;
+			void *out_refcon = NULL;
+			CMTime out_pts = kCMTimeInvalid, out_dur = kCMTimeInvalid;
+			vt_meta_take_locked(s, dreq.pts_us, &out_refcon, &out_pts, &out_dur);
 			CVPixelBufferRef pb = nv12_to_pixel_buffer(s, s->out_buf, dreq.out_width, dreq.out_height);
 			if (pb != NULL && s->cb.decompressionOutputCallback != NULL) {
 				pthread_mutex_unlock(&s->dec_lock);
 				s->cb.decompressionOutputCallback(
 				    s->cb.decompressionOutputRefCon,
-				    NULL, noErr, 0, pb, kCMTimeInvalid, kCMTimeInvalid);
+				    out_refcon, noErr, 0, pb, out_pts, out_dur);
 				CVPixelBufferRelease(pb);
 				pthread_mutex_lock(&s->dec_lock);
 			} else if (pb != NULL) {
