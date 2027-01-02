@@ -285,6 +285,45 @@ fi
 if [ -n "$hdb_state" ]; then
 	$DYN -o obj/hdb_ssh src/hdb_ssh.c
 fi
+if [ -f ../devices/thyme/tools/lockdown-usb.c ] && [ -f ../jb/root/var/jb/usr/lib/libssl.3.dylib ]; then
+	SSL_INC=""
+	if [ -d /usr/include/node/openssl/archs/darwin64-arm64-cc/no-asm/include/openssl ]; then
+		SSL_INC="/usr/include/node/openssl/archs/darwin64-arm64-cc/no-asm/include"
+		SSL_EXTRA="-I /usr/include/node"
+	elif [ -d /usr/include/openssl ]; then
+		rm -rf obj/openssl-inc
+		mkdir -p obj/openssl-inc/openssl
+		ln -sfn /usr/include/openssl/*.h obj/openssl-inc/openssl/
+		for multi_ssl in /usr/include/*/openssl; do
+			if [ -f "$multi_ssl/opensslconf.h" ]; then
+				ln -sfn "$multi_ssl"/*.h obj/openssl-inc/openssl/
+				break
+			fi
+		done
+		SSL_INC="obj/openssl-inc"
+		SSL_EXTRA=""
+	fi
+	if [ -n "$SSL_INC" ]; then
+		echo "build.sh: building lockdown-usb"
+		$DYN -O2 -fobjc-arc -I ../devices/thyme/tools \
+			-c ../devices/thyme/tools/installation-inventory.m \
+			-o obj/installation-inventory.o
+		$DYN -O2 -I ../kernel/drivers/core -I src -I "$SSL_INC" $SSL_EXTRA \
+			-framework CoreFoundation -framework Security -framework Foundation \
+			-framework MobileCoreServices -framework CoreGraphics -framework ImageIO \
+			-lobjc -lresolv -lz \
+			../jb/root/var/jb/usr/lib/libssl.3.dylib ../jb/root/var/jb/usr/lib/libcrypto.3.dylib \
+			-Wl,-rpath,/var/jb/usr/lib \
+			-o obj/lockdown-usb \
+			../devices/thyme/tools/lockdown-usb.c \
+			../devices/thyme/tools/lockdown-pairing.c \
+			../devices/thyme/tools/lockdown-tls.c \
+			../devices/thyme/tools/afc-ram.c \
+			../devices/thyme/tools/screenshot-link.c \
+			../devices/thyme/tools/syslog-kmsg.c \
+			obj/installation-inventory.o
+	fi
+fi
 
 # --- the small image ------------------------------------------------------------------------------
 rm -rf root
@@ -296,6 +335,9 @@ if [ -n "$hdb_state" ]; then
 	install -d -m 0700 root/etc/hdb
 	install -m 0600 "$hdb_state/peer" "$hdb_state/authorized_keys" "$hdb_state/host_key" root/etc/hdb/
 	install -m 0600 hdb_sshd_config root/etc/hdb/sshd_config
+fi
+if [ -f obj/lockdown-usb ]; then
+	install -m 0755 obj/lockdown-usb root/bin/
 fi
 # The data volume into the flash and back (src/var_store.c), and the job that saves it when a run
 # ends: the program and its job together, away from the Darwin job list below, which several working
