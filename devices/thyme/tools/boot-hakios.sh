@@ -8,9 +8,25 @@ if [ "$(id -u)" != "0" ]; then
 	exit 1
 fi
 
-BOOTCTL=/data/adb/ksu/bin/bootctl
-if [ ! -x "$BOOTCTL" ]; then
-	echo "boot-hakios: missing $BOOTCTL" >&2
+if [ -z "${BOOTCTL:-}" ]; then
+	for candidate in \
+		/data/adb/ksu/bin/bootctl \
+		/data/adb/magisk/bootctl \
+		/data/adb/ap/bin/bootctl \
+		/vendor/bin/bootctl \
+		/system/bin/bootctl \
+		/system/xbin/bootctl; do
+		if [ -x "$candidate" ]; then
+			BOOTCTL="$candidate"
+			break
+		fi
+	done
+fi
+if [ -z "${BOOTCTL:-}" ]; then
+	BOOTCTL=$(command -v bootctl 2>/dev/null || true)
+fi
+if [ -z "${BOOTCTL:-}" ] || [ ! -x "$BOOTCTL" ]; then
+	echo "boot-hakios: missing bootctl (checked KernelSU, Magisk, APatch, and PATH)" >&2
 	exit 1
 fi
 
