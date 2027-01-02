@@ -250,10 +250,12 @@ $store_lib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackasset
 /redwood/lib/libhakios.fairplay.dylib fairplayd.H2
 /redwood/lib/libhakios.mad.dylib mobileactivationd
 /redwood/lib/libhakios.installd.dylib installd com.apple.MobileInstallationHelperService installcoordinationd"
-	if [ -s "${ANI_DEPS:-/home/darling/hakios-build/anisette-deps}/arm64/libapple_auth_adi_arm64.a" ] && \
-	   [ -s "${ANI_DEPS:-/home/darling/hakios-build/anisette-deps}/arm64/libmbedcrypto_arm64.a" ]; then
+	if [ -s "${ANI_DEPS:-$HOME/hakios-build/anisette-deps}/arm64/libapple_auth_adi_arm64.a" ] && \
+	   [ -s "${ANI_DEPS:-$HOME/hakios-build/anisette-deps}/arm64/libmbedcrypto_arm64.a" ]; then
 		INJECT="$INJECT
 /redwood/lib/libhakios.anisette.dylib akd accountsd amsaccountsd AppStore appstored Preferences itunesstored"
+	else
+		echo "build.sh: note: ANI_DEPS not found (${ANI_DEPS:-$HOME/hakios-build/anisette-deps}); skipping on-device redwood_anisetted / libhakios.anisette.dylib"
 	fi
 fi
 mkdir -p obj
@@ -494,7 +496,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			if [ -n "${LDID:-}" ]; then "$LDID" -S obj/redwood_fpdec; fi
 			$DYN -dynamiclib -install_name /redwood/lib/libhakios.installd.dylib -framework CoreFoundation -lobjc -Wall -Wextra \
 				-o obj/libhakios.installd.dylib src/inject_installd.c
-			ANI_DEPS=${ANI_DEPS:-/home/darling/hakios-build/anisette-deps}
+			ANI_DEPS=${ANI_DEPS:-$HOME/hakios-build/anisette-deps}
 			if [ -s "$ANI_DEPS/arm64/libapple_auth_adi_arm64.a" ] && [ -s "$ANI_DEPS/arm64/libmbedcrypto_arm64.a" ]; then
 				${DYN/xnu-clang/xnu-clang++} -miphoneos-version-min=16.5 -std=c++20 -fobjc-arc -Wall -Wextra \
 					-I"$ANI_DEPS/apple-auth/include" -I"$ANI_DEPS/arm64/aa_inc" -I"$ANI_DEPS/mbedtls/include" \
@@ -1172,7 +1174,7 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	# in the image either (so it was once with the audio plug-ins and the system's sounds: Darwin found no
 	# speaker and played nothing, though our device was there and the kernel's side worked)
 	if [ -f $DARWIN/.done-rootfs ] && [ $DARWIN/select-system.py -nt $DARWIN/.done-rootfs ]; then
-		echo "build.sh: sysimage/select-system.py has changed since sysimage/rootfs was extracted: run KEEP=1 sysimage/unpack.sh" >&2
+		echo "build.sh: tools/sysimage/select-system.py has changed since tools/sysimage/rootfs was extracted: run KEEP=1 tools/sysimage/unpack.sh" >&2
 		exit 1
 	fi
 	rm -rf sysroot

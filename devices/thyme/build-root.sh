@@ -17,6 +17,7 @@ cd "$ROOT/userland"
 export REST=1
 export BLUETOOTH=1
 export ADSP=1
+export SLPI=1
 export GL=1
 export RC_JOBS
 # When building system.apfs, keep SDX55M modem Sahara/TFTP firmware staged if present locally.

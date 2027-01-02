@@ -15,7 +15,7 @@ reached on either.** Neither is on by default: without `metal=1` the window serv
 |---|---|---|
 | Route | Metal, `HakiosMetalCA`, hakios-metal (the Adreno's own PM4 packets), HakiosGPU | Metal, AdrenoMetal's frontend, metal2vulkan, Turnip, `hakios-drm`, HakiosGPU |
 | Shaders | AIR to NIR to ir3, by Mesa's compiler inside the process | AIR through metal2vulkan into Vulkan pipelines, which Turnip compiles |
-| Where the code is | `userland/src/HakiosMetalCA.m` and `hakios-metal/` here | `tools/mk-turnip.sh`, `tools/mk-m2v.sh`, `tools/m2v/`, `tools/mesa/`; the rest fetched by those scripts |
+| Where the code is | `userland/src/HakiosMetalCA.m` and `userland/metal/` here | `tools/mk-turnip.sh`, `tools/mk-m2v.sh`, `tools/m2v/`, `tools/mesa/`; the rest fetched by those scripts |
 | Whose | ours; the plug-in began as vcvkk's (origin **to verify**, [third-party licenses](../legal/THIRD_PARTY_LICENSES.md)) | [UniXNU](https://github.com/UniXNU/UniXNU)'s stack, ported from the Adreno 740 and a later system |
 | Build | `METAL_PLUGIN=ca` | `METAL_PLUGIN=ca TURNIP=1 M2V=1` |
 | Boot arguments | `gpu=1 metal=1 ca_metallib=...` | the same and `metal_m2v=1` |
@@ -74,7 +74,7 @@ The library the window server asks for, for either path:
 CA_QC_METALLIB=/path/to/default.metallib tools/ca-metallib.py ~/ca-share    # off a Mac; on a Mac it reads the Mac's own
 ```
 
-**hakios-metal.** It is in this tree, in `hakios-metal/`; `HAKIOS_METAL=` names another copy:
+**hakios-metal.** It is in this tree, in `userland/metal/`; `HAKIOS_METAL=` names another copy:
 
 ```sh
 (cd hakios-metal && make ios MESA=1)         # needs tools/mk-mesa.sh's tree

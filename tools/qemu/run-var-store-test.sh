@@ -6,7 +6,7 @@ W=qemu/var-store-test
 kernel="${KERNEL:-hakios-kernel}"
 # An existing APFS directory rejects setxattr before the fresh RAMFS is mounted.
 mkdir -p "$W/root/dev" "$W/root/private/var/dir" "$W/root/archive" "$W/root/sbin"
-. ./scripts/xnu-env.sh
+. ./tools/scripts/xnu-env.sh
 cc=(xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin)
 link=(-Wl,-e,_start -Wl,-pagezero_size,0x100000000)
 "${cc[@]}" -Iuserland/libmini -c userland/libmini/mini.c -o "$W/mini.o"
@@ -16,7 +16,7 @@ link=(-Wl,-e,_start -Wl,-pagezero_size,0x100000000)
 "${cc[@]}" -Iuserland/libmini "${link[@]}" -o "$W/root/sbin/launchd" \
 	userland/src/var_store_test.c "$W/mini.o" "$W/start.o"
 python3 tools/apfs/mkapfs.py -o "$W/root.apfs" Root="$W/root" >/dev/null
-python3 xnuloader/mkpayload.py -o qemu/payload.bin "kernel=$kernel" "ramdisk=$W/root.apfs" \
+python3 kernel/xnuloader/mkpayload.py -o qemu/payload.bin "kernel=$kernel" "ramdisk=$W/root.apfs" \
 	--cmdline "cpus=1 debug=0x8 rd=md0" >/dev/null
 marker="var_store_test: xattr round trip and failure reporting passed"
 status=0

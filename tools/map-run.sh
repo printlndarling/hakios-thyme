@@ -25,7 +25,7 @@ cd "$(dirname "$0")/.."
 ipa=${1:?usage: tools/map-run.sh APP.ipa [source note]}
 source_note=${2:-operator-provided}
 [ -f "$ipa" ] || { echo "map-run: no such file: $ipa" >&2; exit 1; }
-lan=${LAN_DIR:-/home/darling/ipas-lan}
+lan=${LAN_DIR:-$HOME/ipas-lan}
 mkdir -p "$lan"
 
 python3 - "$ipa" "$lan" "$source_note" <<'PY'
@@ -111,5 +111,5 @@ if [ -z "${SKIP_BUILD:-}" ]; then
 fi
 [ -f out/thyme-boot/root-mapdiag.apfs ] || { echo "map-run: no root-mapdiag.apfs" >&2; exit 1; }
 log=logs/mapdiag-run.out
-nohup bash /home/darling/run-applog.sh mapdiag >"$log" 2>&1 &
+nohup bash "${APPLOG_SH:-$HOME/run-applog.sh}" mapdiag >"$log" 2>&1 &
 echo "map-run: phone run started (pid $!); follow $log and logs/*-run.log.live"

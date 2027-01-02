@@ -6,10 +6,10 @@
 set -e
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-B=$ROOT/xnu-deps/build/wpa-test
+B=$ROOT/kernel/xnu-deps/build/wpa-test
 rm -rf "$B"
 mkdir -p "$B"
 "$HERE/reference.py" "${1:-1}" > "$B/cases.inc"
 ${CC:-cc} -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-	-I"$B" -I"$ROOT/wifi/lx/src" -o "$B/test" "$HERE/test_wpa.c"
+	-I"$B" -I"$ROOT/kernel/wifi/lx/src" -o "$B/test" "$HERE/test_wpa.c"
 "$B/test"

@@ -7,8 +7,8 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 MU=${MU:-$ROOT/Mu-Silicium}
 COMMON=$ROOT/uefi
-DTB=${THYME_DTB:-/home/darling/thyme-assets/thyme.dtb}
-XBL=${THYME_XBL:-/home/darling/thyme-assets/staged/boot/xbl_a.img}
+DTB=${THYME_DTB:-$ROOT/devices/thyme/prebuilt/device-tree.dtb}
+XBL=${THYME_XBL:-$HOME/thyme-assets/staged/boot/xbl_a.img}
 PYTHON=${UEFI_PYTHON:-$ROOT/venv-uefi/bin/python}
 
 [ -d "$COMMON/.git" ] || "$ROOT/tools/hakios-device.py" sync hakios-uefi

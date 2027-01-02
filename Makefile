@@ -31,12 +31,12 @@
 #   make phone               with a .config, its arguments are the kernel's; without, the phone line below
 #   FRAGMENTS="open trace"   fragments for a NAME_defconfig: make redwood_defconfig FRAGMENTS=open
 #
-#   DEVICE=redwood   the device directory under devices/ (default redwood)
+#   DEVICE=thyme     the device directory under devices/ (default thyme)
 #   ARGS="..."           kernel arguments for make phone (default: the .config's, else everything the phone has)
 #   SECS=600             the session's length for make phone / make qemu
 #   JOBS=8               parallel jobs for the kernel build
 
-DEVICE ?= redwood
+DEVICE ?= thyme
 JOBS ?= 8
 SECS ?= 600
 # qemu-open runs the open configuration: kernel/configs/defconfig (nothing of a phone's own, one core)

@@ -66,17 +66,17 @@ if [ -n "$kb" ] && [ "$kb" -ge 12582912 ]; then ok "disk: $((kb / 1048576)) GB f
 # the trap: unpack.sh makes files named NAME:com.apple.decmpfs, and ':' is not a legal NTFS name character
 case "$host:$PWD" in
 wsl:/mnt/*) warn "this checkout is on a Windows drive (/mnt/...)" "build in WSL's own filesystem: git clone it to ~/hakios and copy fw-* there (docs/windows.md)" ;;
-gitbash:*) warn "Git Bash cannot run sysimage/unpack.sh (NTFS forbids ':' in file names)" "build the images in WSL, copy them back; run xl from here (docs/windows.md)" ;;
+gitbash:*) warn "Git Bash cannot run tools/sysimage/unpack.sh (NTFS forbids ':' in file names)" "build the images in WSL, copy them back; run xl from here (docs/windows.md)" ;;
 esac
 
-# rebuilding the kernel or userland needs theos's SDK and its Linux toolchain's cctools linker (xnu-deps/setup.sh)
+# rebuilding the kernel or userland needs theos's SDK and its Linux toolchain's cctools linker (kernel/xnu-deps/setup.sh)
 theos=${THEOS:-$HOME/theos}
 if [ -d "$theos/sdks/iPhoneOS16.5.sdk" ] && [ -x "$theos/toolchain/linux/iphone/bin/ld" ]; then
 	ok "theos with the iPhoneOS 16.5 SDK and the cctools linker: the kernel and userland can be rebuilt"
 elif [ -d "$theos/sdks/iPhoneOS16.5.sdk" ]; then
-	warn "theos has the SDK but not its Linux toolchain (no cctools linker: $theos/toolchain/linux/iphone/bin/ld)" "optional, only to rebuild the kernel or userland: install theos's Linux toolchain, then xnu-deps/setup.sh; PREBUILT=1 and prebuilt/ work without"
+	warn "theos has the SDK but not its Linux toolchain (no cctools linker: $theos/toolchain/linux/iphone/bin/ld)" "optional, only to rebuild the kernel or userland: install theos's Linux toolchain, then kernel/xnu-deps/setup.sh; PREBUILT=1 and prebuilt/ work without"
 else
-	warn "no theos SDK ($theos/sdks/iPhoneOS16.5.sdk)" "optional, only to rebuild the kernel or userland (theos + xnu-deps/setup.sh); PREBUILT=1 and prebuilt/ work without"
+	warn "no theos SDK ($theos/sdks/iPhoneOS16.5.sdk)" "optional, only to rebuild the kernel or userland (theos + kernel/xnu-deps/setup.sh); PREBUILT=1 and prebuilt/ work without"
 fi
 if have qemu-system-aarch64; then
 	ok "qemu-system-aarch64: make qemu-open works"

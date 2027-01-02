@@ -51,12 +51,12 @@ if [ ! -f "$IMG" ]; then
 	"${MKFS:-mkfs.hfsplus}" -s -J -U 0 -G 0 -M 755 -v Data "$IMG" || exit 1
 fi
 IMG=$(realpath "$IMG") || exit 1
-. ./scripts/xnu-env.sh
+. ./tools/scripts/xnu-env.sh
 xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS${XNU_SDK_VERSION}.sdk" \
 	-Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin "${defines[@]}" \
 	-Wl,-e,__start -Wl,-pagezero_size,0x100000000 -o $W/root/sbin/launchd userland/src/hfs_test.c || exit 1
 python3 tools/apfs/mkapfs.py -o $W/root.apfs Root=$W/root >/dev/null || exit 1
-xnuloader/mkpayload.py -o qemu/payload.bin kernel=hakios-kernel ramdisk=$W/root.apfs \
+kernel/xnuloader/mkpayload.py -o qemu/payload.bin kernel=hakios-kernel ramdisk=$W/root.apfs \
 	--cmdline "$args" >/dev/null || exit 1
 seconds=60
 [ "$persist" != 1 ] || seconds=30

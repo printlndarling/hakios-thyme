@@ -70,7 +70,7 @@ Nothing is flashed: everything is booted from RAM, and a reboot brings Android b
 The window server drawing through Metal (`METAL_PLUGIN=ca`) and the frame-rate bench, with one command in Git Bash. What the two paths
 are and what the arguments do: [Metal on the Adreno](reference/metal.md).
 
-The plug-in is compiled, so the build needs the cross toolchain (`xnu-deps/setup.sh`) and `hakios-metal/` of this tree
+The plug-in is compiled, so the build needs the cross toolchain (`kernel/xnu-deps/setup.sh`) and `userland/metal/` of this tree
 beside the checkout; `PREBUILT=1` compiles nothing, and `prebuilt/userland` has no plug-in.
 
 ```sh

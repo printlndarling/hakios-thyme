@@ -23,7 +23,7 @@ fi
 
 for checkpoint in "$@"; do
     [[ $checkpoint =~ ^[1-9][0-9]{0,2}$ ]] || { echo "Invalid checkpoint: $checkpoint" >&2; exit 2; }
-    python3 xnuloader/mkpayload.py -o "$work/qemu/payload.bin" "kernel=$kernel" \
+    python3 kernel/xnuloader/mkpayload.py -o "$work/qemu/payload.bin" "kernel=$kernel" \
         --cmdline "$args" --checkpoint "$checkpoint" >/dev/null
     marker="STOPPED AT CHECKPOINT $checkpoint"
     log="$work/checkpoint-$checkpoint.log"

@@ -44,7 +44,7 @@ PY
 make_payload() {
     local file=$1 args=$2
     shift 2
-    python3 xnuloader/mkpayload.py -o "$work/qemu/payload.bin" "kernel=$file" --cmdline "$args" "$@" >/dev/null
+    python3 kernel/xnuloader/mkpayload.py -o "$work/qemu/payload.bin" "kernel=$file" --cmdline "$args" "$@" >/dev/null
 }
 
 make_payload "$kernel" "cpus=2 debug=0x8 cpu0_reset_after=6" --checkpoint 10

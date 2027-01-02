@@ -49,9 +49,9 @@ FLASHY = re.compile(r"fastboot\s+(flash|erase|format|flashing|oem\s+unlock|oem\s
 # ... and in C: the loader's write to a block device, and the kernel's UFS driver's. Both are limited in code to
 # the partitions named in the `flash` lines of tools/provenance.allow, and both are declared there.
 FLASHY_C = re.compile(r"\bwrite_blocks\s*\(|\bBLOCK_OP_WRITE\b")
-C_WRITERS = re.compile(r"^(xnuloader/[^/]+|drivers/storage/hakios\.ufs[^/]*)\.c$")
-SCRIPT_DIRS = ("tools/", "devices/", "qemu/", "sysimage/", "xnuloader/", "userland/build.sh")
-SCRIPT_FILES = ("scripts/xl", "Makefile", "scripts/xnu-build.sh")
+C_WRITERS = re.compile(r"^(?:kernel/)?(xnuloader/[^/]+|drivers/storage/hakios\.ufs[^/]*)\.c$")
+SCRIPT_DIRS = ("tools/", "devices/", "qemu/", "sysimage/", "xnuloader/", "kernel/xnuloader/", "userland/build.sh")
+SCRIPT_FILES = ("xl", "scripts/xl", "Makefile", "scripts/xnu-build.sh", "tools/scripts/xnu-build.sh")
 # this file, its test and the doctor mention these commands in order to look for them (the test has them as data)
 SKIP_SCAN = {"tools/provenance-check.py", "tools/provenance-test.py", "tools/doctor.sh"}
 
