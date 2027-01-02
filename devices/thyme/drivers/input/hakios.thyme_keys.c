@@ -3125,17 +3125,17 @@ struct venus_dev_decode_req {
 #define VENUS_BUF_FLAG_EOS              0x1u
 #define VENUS_BUF_FLAG_READONLY         0x00000200u
 
-#define VENUS_DEV_POOL_SIZE             0x04000000u /* 64 MB */
-#define VENUS_DEV_L3_TABLES             32u
+#define VENUS_DEV_POOL_SIZE             0x08000000u /* 128 MB */
+#define VENUS_DEV_L3_TABLES             64u
 #define VENUS_DEV_L3_BYTES              round_page(VENUS_DEV_L3_TABLES * 4096UL)
-#define VENUS_DEV_IN_OFF                0x01800000u /* 23 MB internal [1..24 MB) */
+#define VENUS_DEV_IN_OFF                0x02800000u /* 39 MB internal [1..40 MB) */
 #define VENUS_DEV_IN_SLOT_SZ            0x00100000u /* 1 MB */
 #define VENUS_DEV_IN_SLOTS              2u
-#define VENUS_DEV_DPB_OFF               0x01a00000u
-#define VENUS_DEV_DPB_MAX_BYTES         0x01600000u /* 22 MB */
-#define VENUS_DEV_DPB_SLOTS             12u
-#define VENUS_DEV_OPB_OFF               0x03000000u
-#define VENUS_DEV_OPB_MAX_BYTES         0x01000000u /* 16 MB */
+#define VENUS_DEV_DPB_OFF               0x02a00000u
+#define VENUS_DEV_DPB_MAX_BYTES         0x03600000u /* 54 MB (16 x 1080p UBWC DPBs) */
+#define VENUS_DEV_DPB_SLOTS             16u
+#define VENUS_DEV_OPB_OFF               0x06000000u
+#define VENUS_DEV_OPB_MAX_BYTES         0x02000000u /* 32 MB (8 x 1080p NV12 OPBs) */
 #define VENUS_DEV_OPB_SLOTS             8u
 
 struct venus_dev_ctx {

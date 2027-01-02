@@ -64,6 +64,9 @@ struct hakios_vt_session {
 	uint32_t frames_decoded;
 	uint64_t next_tag;
 	struct vt_frame_meta meta[64];
+	CVPixelBufferPoolRef pb_pool;
+	uint32_t pb_pool_w;
+	uint32_t pb_pool_h;
 };
 
 static pthread_mutex_t g_vt_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -398,16 +401,54 @@ nv12_to_pixel_buffer(struct hakios_vt_session *s, const uint8_t *nv12, uint32_t 
 {
 	uint32_t w = (fw > 0 && fw <= s->width) ? fw : s->width;
 	uint32_t h = (fh > 0 && fh <= s->height) ? fh : s->height;
-	CFDictionaryRef empty = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0,
-	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	const void *keys[1] = { kCVPixelBufferIOSurfacePropertiesKey };
-	const void *vals[1] = { empty };
-	CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 1,
-	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	CVPixelBufferRef pb = NULL;
-	CVReturn cvr = CVPixelBufferCreate(kCFAllocatorDefault, w, h, s->pix_fmt, attrs, &pb);
-	if (attrs != NULL) CFRelease(attrs);
-	if (empty != NULL) CFRelease(empty);
+	CVReturn cvr = kCVReturnError;
+	if (s->pb_pool == NULL || s->pb_pool_w != w || s->pb_pool_h != h) {
+		if (s->pb_pool != NULL) {
+			CVPixelBufferPoolRelease(s->pb_pool);
+			s->pb_pool = NULL;
+		}
+		CFDictionaryRef empty = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		CFNumberRef w_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &w);
+		CFNumberRef h_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &h);
+		CFNumberRef pf_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &s->pix_fmt);
+		const void *keys[4] = {
+			kCVPixelBufferWidthKey,
+			kCVPixelBufferHeightKey,
+			kCVPixelBufferPixelFormatTypeKey,
+			kCVPixelBufferIOSurfacePropertiesKey
+		};
+		const void *vals[4] = { w_num, h_num, pf_num, empty };
+		CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 4,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		CVReturn pr = CVPixelBufferPoolCreate(kCFAllocatorDefault, NULL, attrs, &s->pb_pool);
+		if (attrs != NULL) CFRelease(attrs);
+		if (pf_num != NULL) CFRelease(pf_num);
+		if (h_num != NULL) CFRelease(h_num);
+		if (w_num != NULL) CFRelease(w_num);
+		if (empty != NULL) CFRelease(empty);
+		if (pr == kCVReturnSuccess && s->pb_pool != NULL) {
+			s->pb_pool_w = w;
+			s->pb_pool_h = h;
+		} else {
+			s->pb_pool = NULL;
+		}
+	}
+	if (s->pb_pool != NULL) {
+		cvr = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, s->pb_pool, &pb);
+	}
+	if (cvr != kCVReturnSuccess || pb == NULL) {
+		CFDictionaryRef empty = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		const void *keys[1] = { kCVPixelBufferIOSurfacePropertiesKey };
+		const void *vals[1] = { empty };
+		CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 1,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		cvr = CVPixelBufferCreate(kCFAllocatorDefault, w, h, s->pix_fmt, attrs, &pb);
+		if (attrs != NULL) CFRelease(attrs);
+		if (empty != NULL) CFRelease(empty);
+	}
 	if (cvr != kCVReturnSuccess || pb == NULL) {
 		return NULL;
 	}
@@ -793,6 +834,10 @@ static void hakios_VTDecompressionSessionInvalidate(VTDecompressionSessionRef se
 	free(s->param_buf);
 	free(s->in_buf);
 	free(s->out_buf);
+	if (s->pb_pool != NULL) {
+		CVPixelBufferPoolRelease(s->pb_pool);
+		s->pb_pool = NULL;
+	}
 	pthread_mutex_unlock(&s->dec_lock);
 	pthread_mutex_destroy(&s->dec_lock);
 	free(s);

@@ -106,6 +106,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "hakios-metal/hakios_metal.h"
 
@@ -552,6 +555,8 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	int _ycbcr;                         /* a two-plane surface read as RGBA8 converted from it: 0 not, 1 BT.601, 2 BT.709 */
 	BOOL _ycbcrFull;                    /* ... '420f' (full range) rather than '420v' (video range) */
 	MTLPixelFormat _ycbcrFormat;        /* ... and the private format it was asked as (500, 540), which it answers */
+	uint8_t *_ycbcrRows;                /* reusable RGBA8 staging buffer for YCbCr conversion */
+	size_t _ycbcrRowsSize;
 	void *_deallocBytes;
 	NSUInteger _deallocLength;
 }
@@ -5709,6 +5714,7 @@ HM_REFUSES_OUT_LOUD
 		CFRelease(_iosurface);
 	}
 	free(_shadowBase);
+	free(_ycbcrRows);
 	if (_turnedSurface != NULL) {
 		hakios_metal_texture_free(_turnedSurface);
 	}
@@ -5879,6 +5885,7 @@ HM_REFUSES_OUT_LOUD
 	}
 	IOSurfaceUnlock(_iosurface, 0, NULL);
 	free(_shadowBase);
+	free(_ycbcrRows);
 	_shadowBase = now;
 	_shadowSeed = IOSurfaceGetSeed(_iosurface);
 	hm_fps_shadow(NO, hm_now() - began);
@@ -5931,41 +5938,90 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 	/* Kr, Kb of the matrix; G from Y = Kr R + Kg G + Kb B */
 	const float kr = _ycbcr == 2 ? 0.2126f : 0.299f, kb = _ycbcr == 2 ? 0.0722f : 0.114f, kg = 1.0f - kr - kb;
 	const float ys = _ycbcrFull ? 1.0f : 255.0f / 219.0f, yo = _ycbcrFull ? 0.0f : 16.0f, cs = _ycbcrFull ? 1.0f : 255.0f / 224.0f;
-	uint8_t *rows = malloc(w * h * 4);
-
-	if (rows == NULL || luma == NULL || chroma == NULL || cw == 0 || ch == 0) {
-		free(rows);
+	const size_t need = w * h * 4;
+	if (luma == NULL || chroma == NULL || cw == 0 || ch == 0 || need == 0) {
 		return;
 	}
-	for (size_t j = 0; j < h; j++) {
-		const uint8_t *yl = luma + j * lumaRow, *cl = chroma + MIN(j / 2, ch - 1) * chromaRow;
-		uint8_t *out = rows + j * w * 4;
-
-		for (size_t i = 0; i < w; i++) {
-			const size_t c = MIN(i / 2, cw - 1) * 2;
-
-			/* RGB8_420_2P (540) is the planes as they are, the chroma at each pixel: R Cr, G Y, B Cb. VideoToolbox's
-			 * converter samples it, takes (G, B, R) as (Y, Cb, Cr) and applies the matrix itself; converted here
-			 * too, the live wallpaper came out in colours it never had. */
-			if (_ycbcrFormat == (MTLPixelFormat)540) {
+	if (need > _ycbcrRowsSize) {
+		uint8_t *grown = realloc(_ycbcrRows, need);
+		if (grown == NULL) {
+			return;
+		}
+		_ycbcrRows = grown;
+		_ycbcrRowsSize = need;
+	}
+	uint8_t *rows = _ycbcrRows;
+	if (_ycbcrFormat == (MTLPixelFormat)540) {
+		/* RGB8_420_2P (540) is the planes as they are, the chroma at each pixel: R Cr, G Y, B Cb. VideoToolbox's
+		 * converter samples it, takes (G, B, R) as (Y, Cb, Cr) and applies the matrix itself; converted here
+		 * too, the live wallpaper came out in colours it never had. */
+		for (size_t j = 0; j < h; j++) {
+			const uint8_t *yl = luma + j * lumaRow, *cl = chroma + MIN(j / 2, ch - 1) * chromaRow;
+			uint8_t *out = rows + j * w * 4;
+			for (size_t i = 0; i < w; i++) {
+				const size_t c = MIN(i / 2, cw - 1) * 2;
 				out[4 * i] = cl[c + 1];
 				out[4 * i + 1] = yl[i];
 				out[4 * i + 2] = cl[c];
 				out[4 * i + 3] = 255;
-				continue;
 			}
-			const float y = (yl[i] - yo) * ys, cb = (cl[c] - 128.0f) * cs, cr = (cl[c + 1] - 128.0f) * cs;
-			const float r = y + 2.0f * (1.0f - kr) * cr, b = y + 2.0f * (1.0f - kb) * cb;
-			const float g = (y - kr * r - kb * b) / kg;
+		}
+	} else {
+#if defined(__aarch64__)
+		const int16_t yo_i = _ycbcrFull ? 0 : 16;
+		const int16_t cy = (int16_t)lroundf(ys * 32.0f);
+		const int16_t crv = (int16_t)lroundf(2.0f * (1.0f - kr) * cs * 32.0f);
+		const int16_t cgu = (int16_t)lroundf(-2.0f * kb * (1.0f - kb) / kg * cs * 32.0f);
+		const int16_t cgv = (int16_t)lroundf(-2.0f * kr * (1.0f - kr) / kg * cs * 32.0f);
+		const int16_t cbu = (int16_t)lroundf(2.0f * (1.0f - kb) * cs * 32.0f);
+		const int16x8_t v_yo = vdupq_n_s16(yo_i);
+		const int16x8_t v_128 = vdupq_n_s16(128);
+		const uint8x16_t v_255 = vdupq_n_u8(255);
+		const size_t max_cw_px = cw * 2u < w ? cw * 2u : w;
+		const size_t vec_w = max_cw_px & ~15u;
+#endif
+		for (size_t j = 0; j < h; j++) {
+			const uint8_t *yl = luma + j * lumaRow, *cl = chroma + MIN(j / 2, ch - 1) * chromaRow;
+			uint8_t *out = rows + j * w * 4;
+			size_t i = 0;
+#if defined(__aarch64__)
+			for (; i < vec_w; i += 16) {
+				uint8x16_t y8 = vld1q_u8(yl + i);
+				uint8x8x2_t uv = vld2_u8(cl + i);
+				int16x8_t y_lo = vmulq_n_s16(vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(y8))), v_yo), cy);
+				int16x8_t y_hi = vmulq_n_s16(vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vget_high_u8(y8))), v_yo), cy);
+				int16x8_t cb_lo = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vzip1_u8(uv.val[0], uv.val[0]))), v_128);
+				int16x8_t cb_hi = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vzip2_u8(uv.val[0], uv.val[0]))), v_128);
+				int16x8_t cr_lo = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vzip1_u8(uv.val[1], uv.val[1]))), v_128);
+				int16x8_t cr_hi = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vzip2_u8(uv.val[1], uv.val[1]))), v_128);
+				int16x8_t r_lo = vmlaq_n_s16(y_lo, cr_lo, crv);
+				int16x8_t r_hi = vmlaq_n_s16(y_hi, cr_hi, crv);
+				int16x8_t g_lo = vmlaq_n_s16(vmlaq_n_s16(y_lo, cb_lo, cgu), cr_lo, cgv);
+				int16x8_t g_hi = vmlaq_n_s16(vmlaq_n_s16(y_hi, cb_hi, cgu), cr_hi, cgv);
+				int16x8_t b_lo = vmlaq_n_s16(y_lo, cb_lo, cbu);
+				int16x8_t b_hi = vmlaq_n_s16(y_hi, cb_hi, cbu);
+				uint8x16x4_t rgba;
+				rgba.val[0] = vcombine_u8(vqrshrun_n_s16(r_lo, 5), vqrshrun_n_s16(r_hi, 5));
+				rgba.val[1] = vcombine_u8(vqrshrun_n_s16(g_lo, 5), vqrshrun_n_s16(g_hi, 5));
+				rgba.val[2] = vcombine_u8(vqrshrun_n_s16(b_lo, 5), vqrshrun_n_s16(b_hi, 5));
+				rgba.val[3] = v_255;
+				vst4q_u8(out + 4 * i, rgba);
+			}
+#endif
+			for (; i < w; i++) {
+				const size_t c = MIN(i / 2, cw - 1) * 2;
+				const float y = (yl[i] - yo) * ys, cb = (cl[c] - 128.0f) * cs, cr = (cl[c + 1] - 128.0f) * cs;
+				const float r = y + 2.0f * (1.0f - kr) * cr, b = y + 2.0f * (1.0f - kb) * cb;
+				const float g = (y - kr * r - kb * b) / kg;
 
-			out[4 * i] = hm_clamp8(r);
-			out[4 * i + 1] = hm_clamp8(g);
-			out[4 * i + 2] = hm_clamp8(b);
-			out[4 * i + 3] = 255;
+				out[4 * i] = hm_clamp8(r);
+				out[4 * i + 1] = hm_clamp8(g);
+				out[4 * i + 2] = hm_clamp8(b);
+				out[4 * i + 3] = 255;
+			}
 		}
 	}
 	(void)hakios_metal_texture_replace(_texture, 0, 0, (unsigned)w, (unsigned)h, rows, (uint64_t)w * 4);
-	free(rows);
 }
 
 - (void)hakiosRefreshShadow
