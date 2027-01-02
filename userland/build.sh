@@ -1013,7 +1013,7 @@ if [ -n "$ADSP" ] && [ -f ../fw-audio/adsp.mdt ]; then
 fi
 # ... and with SLPI=1 the image of the sensor DSP, from the same place into ../fw-slpi
 # (drivers/sensor/hakios.thyme_slpi.c): slpi.mdt and slpi.b00 to slpi.b20, about 7.8 MB.
-if [ -n "$SLPI" ] && [ -f ../fw-slpi/slpi.mdt ]; then
+if [ -n "$SLPI" ] && [ -f ../fw-slpi/slpi.mdt ] && [ "${SLIM_VAR_LIBS:-}" != 1 ]; then
 	mkdir -p root/fw
 	install -m 0644 ../fw-slpi/slpi.mdt ../fw-slpi/slpi.b[0-9][0-9] root/fw/
 fi
@@ -1138,8 +1138,8 @@ if [ -n "$flashboot_available" ]; then
 	# the audio DSP's firmware and the speaker amplifiers' configuration, as in the system image's /fw: the kernel
 	# reads the firmware as soon as there is a root (this image, adsp=1), the configuration maybe later -- by then
 	# from the Darwin volume's /fw, which src/init.c (flash_root) binds to this
-	if [ -f ../fw-audio/adsp.mdt ]; then
-		mkdir -p flashboot/fw
+	mkdir -p flashboot/fw
+	if [ -f ../fw-audio/adsp.mdt ] && [ "${SLIM_VAR_LIBS:-}" != 1 ]; then
 		install -m 0644 ../fw-audio/adsp.mdt ../fw-audio/adsp.b[0-9][0-9] flashboot/fw/
 	fi
 	if [ -f ../fw-audio/aw882xx_acf.bin ]; then

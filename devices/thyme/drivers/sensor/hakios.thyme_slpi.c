@@ -11644,6 +11644,20 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
 		sleep_ms(200);
 	}
+	{
+		uint64_t fw_sz = 0;
+		if (rootvnode != NULLVP && hakios_image_file("fw", "slpi.mdt", &fw_sz, NULL) == NULL) {
+			vfs_context_t ctx = vfs_context_kernel();
+			for (unsigned waited = 0; waited < 300; waited++) {
+				vnode_t vn = NULLVP;
+				if (vnode_lookup("/fw/slpi.mdt", 0, &vn, ctx) == 0) {
+					vnode_put(vn);
+					break;
+				}
+				sleep_ms(200);
+			}
+		}
+	}
 	for (unsigned attempt = 0; attempt < 2; attempt++) {
 		run_steps();
 		if (attempt == 0 && step == STEPS && dsp_started) {

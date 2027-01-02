@@ -21,6 +21,7 @@ Stream persistent UFS /private/var/hakios/ runtime assets over HDB SSH:
   - SAPD_DIR/sap-cache/...  -> /private/var/hakios/usr_local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2/
   - jb/root/var/jb/         -> /private/var/hakios/jb/ (optional overlay if present)
   - libOSMesa/HakiosMetal/ldid -> /private/var/hakios/lib/ (used by SLIM_VAR_LIBS=1)
+  - fw-audio/adsp.* & fw-slpi/slpi.* -> /private/var/hakios/fw/ (used by SLIM_VAR_LIBS=1)
 
 Options:
   --host <IP>       Phone IP address reachable over HDB SSH (required)
@@ -119,6 +120,35 @@ stream_dir "$ROOT/jb/root/var/jb" "/private/var/hakios/jb" "jb/root/var/jb"
 stream_file "$ROOT/userland/obj/libOSMesa.8.dylib" "/private/var/hakios/lib/libOSMesa.8.dylib" "0755" "libOSMesa.8.dylib"
 stream_file "$ROOT/userland/obj/HakiosMetal" "/private/var/hakios/lib/HakiosMetal" "0755" "HakiosMetal"
 stream_file "$ROOT/userland/trollstore/tsldid/ldid" "/private/var/hakios/lib/ldid" "0755" "ldid"
+stream_glob() {
+	local src_dir="$1"
+	local pattern="$2"
+	local dst_dir="$3"
+	local label="$4"
+	if [ ! -d "$src_dir" ]; then
+		echo "  SKIP $label (missing $src_dir)"
+		return 0
+	fi
+	local -a files=()
+	shopt -s nullglob
+	files=("$src_dir"/$pattern)
+	shopt -u nullglob
+	if [ ${#files[@]} -eq 0 ]; then
+		echo "  SKIP $label (no matches for $src_dir/$pattern)"
+		return 0
+	fi
+	if [ "$DRY_RUN" = 1 ]; then
+		echo "  PLAN $label: ${#files[@]} files from $src_dir/$pattern -> $dst_dir"
+		return 0
+	fi
+	echo "  SEND $label: ${#files[@]} files from $src_dir/$pattern -> $dst_dir"
+	tar -C "$src_dir" -cf - "${files[@]##*/}" | ssh "${SSH_OPTS[@]}" "$REMOTE" \
+		"/var/jb/bin/sh -c 'mkdir -p \"$dst_dir\" && tar -xf - -C \"$dst_dir\"'"
+}
+stream_glob "$ROOT/fw-audio" "adsp.mdt" "/private/var/hakios/fw" "fw-audio/adsp.mdt"
+stream_glob "$ROOT/fw-audio" "adsp.b[0-9][0-9]" "/private/var/hakios/fw" "fw-audio/adsp.b*"
+stream_glob "$ROOT/fw-slpi" "slpi.mdt" "/private/var/hakios/fw" "fw-slpi/slpi.mdt"
+stream_glob "$ROOT/fw-slpi" "slpi.b[0-9][0-9]" "/private/var/hakios/fw" "fw-slpi/slpi.b*"
 
 if [ "$DRY_RUN" = 1 ]; then
 	echo "ufs-seed-var: dry-run complete"

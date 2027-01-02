@@ -3486,6 +3486,20 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
 		sleep_ms(200);
 	}
+	{
+		uint64_t fw_sz = 0;
+		if (rootvnode != NULLVP && hakios_image_file("fw", "adsp.mdt", &fw_sz, NULL) == NULL) {
+			vfs_context_t ctx = vfs_context_kernel();
+			for (unsigned waited = 0; waited < 300; waited++) {
+				vnode_t vn = NULLVP;
+				if (vnode_lookup("/fw/adsp.mdt", 0, &vn, ctx) == 0) {
+					vnode_put(vn);
+					break;
+				}
+				sleep_ms(200);
+			}
+		}
+	}
 	run_steps();
 	for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
 		services += qrtr_servers[i].there;
