@@ -2411,6 +2411,8 @@ pcie2_modem_images_present(void)
 static void
 pcie2_wait_for_modem_images(void)
 {
+	static int pcie2_fw_wait_channel;
+	struct timespec pause = { .tv_sec = 0, .tv_nsec = 200 * NSEC_PER_MSEC };
 	unsigned waited_ms = 0;
 
 	if (pcie2_modem_images_present()) {
@@ -2419,7 +2421,7 @@ pcie2_wait_for_modem_images(void)
 	hakios_tl("pcie2: the SDX55M images are not on the root yet; waiting for /fw on the data volume\n");
 	printf("pcie2: waiting for /fw/modem/qdsp6sw.mbn (was not present at boot)\n");
 	while (waited_ms < 120000 && !pcie2_modem_images_present()) {
-		delay(200000);
+		(void)msleep(&pcie2_fw_wait_channel, NULL, PZERO, "pcie2-fw", &pause);
 		waited_ms += 200;
 	}
 	if (pcie2_modem_images_present()) {

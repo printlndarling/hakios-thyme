@@ -165,11 +165,12 @@ UFS 持久化版将 iOS 系统与 `/private/var`（`24 GiB` HFSX）存放在独�
      kernel=./hakios-kernel \
      ramdisk=out/thyme-darwin/root-flash-nojb.apfs \
      resident=out/thyme-darwin/flashboot-nojb.apfs \
-     --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 usb_gadget=3"
+     --cmdline "$ARGS ufs=2 ufs_native=1 ufs_write=1 ufs_native_write=1 root_apfs=ufs_darwin var_hfs=ufs_darwin_data pcie2_test=1 pcie2_bhi=2 pcie2_msi=1 pcie2_sid=5 pcie2_mhi=2 pcie2_nr=1 pcie2_no_sms=1 metal=1 metal_apps=2"
    python3 tools/scripts/mkxnuimg.py -d thyme --fd-base 0x9fc00000 --fd-size 0x300000 --payload-base 0xf0000000 \
      --shim out/thyme-boot/shim.bin -p out/thyme-darwin/standalone-payload.bin \
      -o out/thyme-darwin/xnu-standalone.img
    ```
+   > 说明：`devices/thyme/daily.args` 已内置 `usb_gadget=3`（无需重复追加）。`metal=1 metal_apps=2` 用于启用第三方 App Metal 渲染（已实机验证百度地图 / 王者荣耀）；如需保守排错可先移除。
 
 > **已知问题、面板批次与构建混搭警示**：
 > - **屏幕批次与异常闪烁**：小米 10S 存在原厂 `42_02_0a` / `42_02_0b` 与售后替换屏；未知/第三方屏强开 `fb_hz=90` 可能引发闪烁或色偏，请先跑预检确认并保底使用 `fb_hz=60`。`fb_direct=2` 已内置 DPU 6.0 硬件指纹自检守卫，若底包 `abl` 初始状态不符会自动回退到标准兼容路径。
