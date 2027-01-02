@@ -21,6 +21,13 @@ changes to it; the scripts named fetch the release and put the changes on.
 
 ## [Unreleased] — Xiaomi Mi 10S (`thyme`)
 
+### v0.2.3-alpha (2027-01-02)
+
+- **Metal (`userland/metal`)**: emitted `CACHE_INVALIDATE` after 2D `encodeBlit`/`encodeBytes`, added `RG32Uint` 2D clear/blit support, and split submissions exceeding Adreno A6xx's 20-bit `CP_INDIRECT_BUFFER` `IB_SIZE` limit (`0x80000`-dword chunks on PM4 packet boundaries), fixing missing Chinese glyphs and blank buttons in Honor of Kings (`com.tencent.smoba`)
+- **UFS Persistent Boot & App Store**: added `msleep`-based wait for `/fw/modem/qdsp6sw.mbn` in `hakios.thyme_pcie2.c` before starting the modem, broke `ams_localiTunesAccount` recursion in `inject_store.c` (preventing `appstored` thread stack overflow), upgraded `redwood_anisetted` to `apple-auth v0.1.7`, and shipped `redwood_anisetted` + `anisette_url.txt` via `var.skel`
+- **Display, Input, Wi-Fi, Camera, Audio & USB**: unified `ram.args` and `daily.args` on 90 Hz smooth tuning (`fb_hz=90`, `fb_direct=2`, `fb_frameinfo=1`, `fb_swapwait=2`, `dl_scroll_max=1`, `gpu_boost=1`, `touch_i2c_us=2`, `sensor_dyn=1`, `disp_blank=2`, `cpufreq_startup=30`); enabled `usb_gadget=3` by default in `daily.args` and removed obsolete `usb_gadget=1` bulk-echo profile; reported Wi-Fi RSSI/noise in dBm with post-boot `EVENT_LINK_CHANGED` repost so status bar shows full signal bars without toggling Wi-Fi; added camera S-curve/shadow toe/warm AWB bias, applied zoom factor hook, and `0x6f12` CCI burst writes; guarded CS35L41 I2C reads/uploads; dropped `gpu_slumber=1` from `daily.args` to avoid wake freeze and raised `thermal_battery_stop` to 45 °C / lowered `battery_stop` to 15%
+- **Fresh-Clone Build & Docs Audit**: fixed stale moved paths across build/test/docs scripts (`kernel/xnu-deps`, `tools/scripts`, `tools/sysimage`, `userland/metal`, `kernel/xnuloader`, `kernel/wifi/lx`), defaulted `Makefile` `DEVICE ?= thyme`, added `SLPI=1` to `devices/thyme/build-root.sh`, removed hardcoded user paths, expanded `extract-thyme-fw.py` (`qca6390`, `sdx55m`, `modem_pr`, `cs35l41`, `aw8697_rtp_1.bin`), and documented UFS `/private/var` provisioning and boot prerequisites in `docs/user-guide.md`
+
 ### v0.2.2-alpha (2026-12-30)
 
 - **`devices/thyme/daily.args` & `userland/build.sh`**: restored `touchscreen=1` in `daily.args` and preserved `+x` permissions (`umask 022` + `chmod 0755`) in `PREBUILT=1` builds, fixing Windows unpack `launchd errno 13`
