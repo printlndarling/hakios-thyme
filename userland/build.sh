@@ -884,6 +884,15 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			chmod 755 root/var/hakios/bin/redwood_nacd
 			printf 'f\t755\t0\t0\t/private/var/hakios/bin/redwood_nacd\t/var/hakios/bin/redwood_nacd\n' >> root/etc/var.skel
 		fi
+		if [ -f obj/redwood_fpdec ]; then
+			mkdir -p root/var/hakios/bin
+			cp obj/redwood_fpdec root/var/hakios/bin/redwood_fpdec
+			chmod 755 root/var/hakios/bin/redwood_fpdec
+			if [ ! -f obj/redwood_anisetted ]; then
+				printf 'd\t755\t0\t0\t/private/var/hakios/bin\n' >> root/etc/var.skel
+			fi
+			printf 'f\t755\t0\t0\t/private/var/hakios/bin/redwood_fpdec\t/var/hakios/bin/redwood_fpdec\n' >> root/etc/var.skel
+		fi
 	fi
 	# the third-party install helper (rc.jobs.apptest5): a list line cannot carry ">> FILE 2>&1",
 	# and the /var/jb graft's links have to be replaced by real files before an app can exec
