@@ -38,7 +38,7 @@ static void
 on_frame(void *refcon, void *src_refcon, OSStatus status, VTDecodeInfoFlags flags,
     CVImageBufferRef imageBuffer, CMTime pts, CMTime dur)
 {
-	(void)refcon; (void)src_refcon; (void)flags; (void)pts; (void)dur;
+	(void)refcon; (void)flags; (void)dur;
 	if (status != noErr || imageBuffer == NULL) {
 		fprintf(stderr, "callback err=%d buf=%p\n", (int)status, (void *)imageBuffer);
 		return;
@@ -47,6 +47,7 @@ on_frame(void *refcon, void *src_refcon, OSStatus status, VTDecodeInfoFlags flag
 	size_t w = CVPixelBufferGetWidth(imageBuffer);
 	size_t h = CVPixelBufferGetHeight(imageBuffer);
 	OSType fmt = CVPixelBufferGetPixelFormatType(imageBuffer);
+	double pts_s = CMTIME_IS_VALID(pts) ? CMTimeGetSeconds(pts) : -1.0;
 	double y_avg = 0.0, uv_avg = 0.0;
 	if (CVPixelBufferLockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
 		const uint8_t *y = CVPixelBufferGetBaseAddressOfPlane(imageBuffer, 0);
@@ -64,8 +65,8 @@ on_frame(void *refcon, void *src_refcon, OSStatus status, VTDecodeInfoFlags flag
 		uv_avg = (double)uvs / (double)(w * (h / 2));
 		CVPixelBufferUnlockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
 	}
-	printf("vt frame #%d: %zux%zu fmt=%.4s y_avg=%.1f uv_avg=%.1f\n",
-	    g_frames, w, h, (const char *)&fmt, y_avg, uv_avg);
+	printf("vt frame #%d: %zux%zu fmt=%.4s pts=%.3f ref=%p y_avg=%.1f uv_avg=%.1f\n",
+	    g_frames, w, h, (const char *)&fmt, pts_s, src_refcon, y_avg, uv_avg);
 }
 
 int
@@ -166,7 +167,8 @@ main(int argc, char **argv)
 			CMSampleBufferRef sb = NULL;
 			CMSampleBufferCreateReady(kCFAllocatorDefault, bb, fmt_desc, 1, 1, &ti, 1, &avcc_sz, &sb);
 			VTDecodeInfoFlags iflags = 0;
-			st = VTDecompressionSessionDecodeFrame(sess, sb, 0, NULL, &iflags);
+			void *src_ref = (void *)(uintptr_t)(0x1000 + pts_idx);
+			st = VTDecompressionSessionDecodeFrame(sess, sb, 0, src_ref, &iflags);
 			if (st != noErr) {
 				fprintf(stderr, "DecodeFrame err=%d\n", (int)st);
 			}

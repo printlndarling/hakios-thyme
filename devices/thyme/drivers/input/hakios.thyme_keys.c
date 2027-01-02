@@ -3140,6 +3140,7 @@ struct venus_dev_ctx {
 	int session_loaded;
 	int session_inited;
 	int ftb_queued;
+	int owner_pid;
 	uint32_t sid;
 	uint32_t codec;
 	uint32_t width;
@@ -3361,15 +3362,16 @@ vdev_session_close_locked(void)
 	g_vdev.active = 0;
 	g_vdev.ftb_queued = 0;
 	g_vdev.in_busy = 0;
+	g_vdev.owner_pid = 0;
 	memset(g_vdev.int_bsize, 0, sizeof(g_vdev.int_bsize));
 	memset(g_vdev.int_iova, 0, sizeof(g_vdev.int_iova));
 }
 
 static int
-vdev_open_session_locked(struct venus_dev_open_req *req)
+vdev_open_session_locked(struct venus_dev_open_req *req, struct proc *p)
 {
 	if (g_vdev.active) {
-		vdev_session_close_locked();
+		return EBUSY;
 	}
 	uint32_t hfi_codec = (req->codec == VENUS_DEV_CODEC_HEVC) ? VENUS_CODEC_HEVC : VENUS_CODEC_H264;
 	uint32_t w = req->width ? req->width : 320u;
@@ -3816,6 +3818,7 @@ vdev_open_session_locked(struct venus_dev_open_req *req)
 	}
 	g_vdev.ftb_queued = 0;
 	g_vdev.active = 1;
+	g_vdev.owner_pid = (p != NULL) ? proc_pid(p) : 0;
 	g_vdev.in_busy = 0;
 	g_vdev_ebd_logs = 0;
 	g_vdev_tmo_logs = 0;
@@ -3888,10 +3891,13 @@ vdev_dump_dbgq(void)
 }
 
 static int
-vdev_decode_locked(struct venus_dev_decode_req *req)
+vdev_decode_locked(struct venus_dev_decode_req *req, struct proc *p)
 {
 	if (!g_vdev.active) {
 		return ENXIO;
+	}
+	if (g_vdev.owner_pid != 0 && p != NULL && proc_pid(p) != g_vdev.owner_pid) {
+		return EBUSY;
 	}
 	req->out_len = 0;
 	req->out_width = 0;
@@ -4160,7 +4166,7 @@ venus_dev_close(dev_t dev __unused, int flags __unused, int devtype __unused, st
 }
 
 static int
-venus_dev_ioctl(dev_t dev __unused, u_long cmd, caddr_t data, int fflag __unused, struct proc *p __unused)
+venus_dev_ioctl(dev_t dev __unused, u_long cmd, caddr_t data, int fflag __unused, struct proc *p)
 {
 	int err = 0;
 	vdev_lock();
@@ -4178,13 +4184,15 @@ venus_dev_ioctl(dev_t dev __unused, u_long cmd, caddr_t data, int fflag __unused
 		break;
 	}
 	case VENUS_DEV_IOC_OPEN:
-		err = vdev_open_session_locked((struct venus_dev_open_req *)data);
+		err = vdev_open_session_locked((struct venus_dev_open_req *)data, p);
 		break;
 	case VENUS_DEV_IOC_DECODE:
-		err = vdev_decode_locked((struct venus_dev_decode_req *)data);
+		err = vdev_decode_locked((struct venus_dev_decode_req *)data, p);
 		break;
 	case VENUS_DEV_IOC_CLOSE:
-		if (g_vdev.active) vdev_session_close_locked();
+		if (g_vdev.active && (g_vdev.owner_pid == 0 || p == NULL || proc_pid(p) == g_vdev.owner_pid)) {
+			vdev_session_close_locked();
+		}
 		break;
 	default:
 		err = ENOTTY;

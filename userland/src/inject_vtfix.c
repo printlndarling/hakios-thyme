@@ -568,12 +568,14 @@ static OSStatus hakios_VTDecompressionSessionCreate(
 DYLD_INTERPOSE(hakios_VTDecompressionSessionCreate, VTDecompressionSessionCreate)
 
 static void
-vt_meta_take_locked(struct hakios_vt_session *s, uint64_t tag,
+vt_meta_take_locked(struct hakios_vt_session *s, uint64_t raw_pts_us,
     void **out_refcon, CMTime *out_pts, CMTime *out_dur)
 {
 	*out_refcon = NULL;
 	*out_pts = kCMTimeInvalid;
 	*out_dur = kCMTimeInvalid;
+	uint64_t tag = (raw_pts_us >= 40000ULL && (raw_pts_us % 40000ULL) == 0ULL)
+	    ? (raw_pts_us / 40000ULL) : raw_pts_us;
 	struct vt_frame_meta *m = &s->meta[tag & 63u];
 	if (m->used && m->tag == tag) {
 		*out_refcon = m->src_refcon;
@@ -650,7 +652,7 @@ vt_decode_common(
 		if (pass == 0) {
 			dreq.in_ptr = (uint64_t)(uintptr_t)s->in_buf;
 			dreq.in_len = (uint32_t)annexb_len;
-			dreq.pts_us = tag;
+			dreq.pts_us = tag * 40000ULL;
 		} else {
 			dreq.flags = VENUS_DEC_FLAG_POLL;
 		}

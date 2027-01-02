@@ -148,7 +148,8 @@ main(int argc, char **argv)
 			memset(&dreq, 0, sizeof(dreq));
 			dreq.in_ptr = (uint64_t)(uintptr_t)(stream + au_start);
 			dreq.in_len = (uint32_t)(next - au_start);
-			dreq.pts_us = pts;
+			uint64_t pts_in = pts;
+			dreq.pts_us = pts_in;
 			pts += 40000ULL;
 			dreq.out_ptr = (uint64_t)(uintptr_t)out_buf;
 			dreq.out_cap = out_cap;
@@ -169,13 +170,28 @@ main(int argc, char **argv)
 				for (uint32_t i = y_bytes; i < dreq.out_len; i++) {
 					uv_sum += out_buf[i];
 				}
-				printf("decoded frame #%d: %ux%u len=%u y_avg=%.1f uv_avg=%.1f csum=0x%08llx flags=%#x\n",
-				    decoded, dreq.out_width, dreq.out_height, dreq.out_len,
+				printf("decoded #%d: in=%llu out=%llu %ux%u len=%u y_avg=%.1f uv_avg=%.1f flags=%#x\n",
+				    decoded, (unsigned long long)pts_in, (unsigned long long)dreq.pts_us,
+				    dreq.out_width, dreq.out_height, dreq.out_len,
 				    y_bytes ? (double)y_sum / y_bytes : 0.0,
 				    (dreq.out_len > y_bytes) ? (double)uv_sum / (dreq.out_len - y_bytes) : 0.0,
-				    (unsigned long long)(csum & 0xffffffffULL), dreq.out_flags);
+				    dreq.out_flags);
+				for (int p = 0; p < 4; p++) {
+					struct venus_decode_req preq;
+					memset(&preq, 0, sizeof(preq));
+					preq.flags = VENUS_DEC_FLAG_POLL;
+					preq.out_ptr = (uint64_t)(uintptr_t)out_buf;
+					preq.out_cap = out_cap;
+					if (ioctl(fd, VENUS_IOC_DECODE, &preq) != 0 || !(preq.out_flags & VENUS_OUT_DECODED)) {
+						break;
+					}
+					decoded++;
+					printf("polled  #%d: in=%llu out=%llu %ux%u len=%u flags=%#x\n",
+					    decoded, (unsigned long long)pts_in, (unsigned long long)preq.pts_us,
+					    preq.out_width, preq.out_height, preq.out_len, preq.out_flags);
+				}
 			} else {
-				printf("fed AU len=%u flags=%#x\n", dreq.in_len, dreq.out_flags);
+				printf("fed AU in=%llu len=%u flags=%#x\n", (unsigned long long)pts_in, dreq.in_len, dreq.out_flags);
 			}
 			au_start = next;
 			au_has_vcl = 0;
@@ -205,11 +221,10 @@ main(int argc, char **argv)
 			for (uint32_t i = y_bytes; i < dreq.out_len; i++) {
 				uv_sum += out_buf[i];
 			}
-			printf("drained frame #%d: %ux%u len=%u y_avg=%.1f uv_avg=%.1f csum=0x%08llx flags=%#x\n",
-			    decoded, dreq.out_width, dreq.out_height, dreq.out_len,
-			    y_bytes ? (double)y_sum / y_bytes : 0.0,
-			    (dreq.out_len > y_bytes) ? (double)uv_sum / (dreq.out_len - y_bytes) : 0.0,
-			    (unsigned long long)(csum & 0xffffffffULL), dreq.out_flags);
+			printf("drained #%d: out=%llu %ux%u len=%u flags=%#x\n",
+			    decoded, (unsigned long long)dreq.pts_us,
+			    dreq.out_width, dreq.out_height, dreq.out_len, dreq.out_flags);
+			(void)y_sum; (void)uv_sum; (void)csum;
 		}
 		if (dreq.out_flags & VENUS_OUT_EOS) {
 			printf("EOS reached\n");
