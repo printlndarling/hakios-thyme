@@ -119,12 +119,6 @@ static int pending_configuration = -1;
 static int bulk_out_packets, bulk_in_packets, bulk_out_bytes, bulk_in_bytes;
 static int reconnect_requested, reconnect_count;
 static int profile, mux_versions, mux_refused, mux_invalid, mux_connections, mux_replies;
-
-static inline bool
-is_usbmux_profile(void)
-{
-	return profile == 2 || profile == 3;
-}
 static LCK_GRP_DECLARE(mux_locks, "thyme-usbmux");
 static LCK_MTX_DECLARE(mux_lock, &mux_locks);
 static bool lockdown_open, lockdown_registered;
@@ -294,7 +288,7 @@ USB_STAT(bulk_in_packets, bulk_in_packets, "completed bulk IN transfers");
 USB_STAT(bulk_out_bytes, bulk_out_bytes, "bytes received on bulk OUT");
 USB_STAT(bulk_in_bytes, bulk_in_bytes, "bytes completed on bulk IN");
 USB_STAT(reconnects, reconnect_count, "completed software reattachments");
-USB_STAT(profile, profile, "1 bulk echo, 2 usbmux, 3 apple usbmux");
+USB_STAT(profile, profile, "2 usbmux, 3 apple usbmux");
 USB_STAT(mux_versions, mux_versions, "usbmux version replies queued");
 USB_STAT(mux_refused, mux_refused, "usbmux closed port resets queued");
 USB_STAT(mux_invalid, mux_invalid, "invalid or unsupported usbmux frames");
@@ -442,9 +436,7 @@ stop_bulk(void)
 static bool
 configure_bulk(unsigned config)
 {
-	if (is_usbmux_profile()) {
-		reset_mux();
-	}
+	reset_mux();
 	if (!stop_bulk()) {
 		return false;
 	}
@@ -461,7 +453,7 @@ configure_bulk(unsigned config)
 		}
 	}
 	wr(DALEPENA, rd(DALEPENA) | BULK_ENDPOINTS);
-	return queue_bulk(BULK_OUT, is_usbmux_profile() ? bulk_out_length() : bulk_packet);
+	return queue_bulk(BULK_OUT, bulk_out_length());
 }
 
 static bool
@@ -542,14 +534,14 @@ complete_bulk(unsigned ep)
 		echo_length = bulk_queued_length - residual;
 		bulk_out_packets++;
 		bulk_out_bytes += (int)echo_length;
-		return is_usbmux_profile() ? pump_usbmux(buf, echo_length) : queue_bulk(BULK_IN, echo_length);
+		return pump_usbmux(buf, echo_length);
 	}
 	if (residual != 0) {
 		return false;
 	}
 	bulk_in_packets++;
 	bulk_in_bytes += (int)echo_length;
-	return is_usbmux_profile() ? pump_usbmux(dma.echo, 0) : queue_bulk(BULK_OUT, bulk_packet);
+	return pump_usbmux(dma.echo, 0);
 }
 
 static bool
@@ -610,10 +602,8 @@ descriptor(uint16_t value, uint16_t language)
 			packet = packet == HIGH_SPEED_PACKET ? FULL_SPEED_PACKET : HIGH_SPEED_PACKET;
 		}
 		dma.reply[1] = (uint8_t)(value >> 8);
-		if (is_usbmux_profile()) {
-			dma.reply[15] = 0xfe;
-			dma.reply[16] = 2;
-		}
+		dma.reply[15] = 0xfe;
+		dma.reply[16] = 2;
 		dma.reply[22] = dma.reply[29] = (uint8_t)packet;
 		dma.reply[23] = dma.reply[30] = (uint8_t)(packet >> 8);
 		return sizeof(config);
@@ -645,8 +635,7 @@ descriptor(uint16_t value, uint16_t language)
 			string = index == 1 ? "Apple Inc." :
 			    index == 2 ? "iPhone" : "0000801500112233445566778899aabbccddeeff";
 		} else {
-			const char *product = profile == 2 ? "HakiOS thyme usbmux test" : "HakiOS thyme USB test";
-			string = index == 1 ? "HakiOS" : product;
+			string = index == 1 ? "HakiOS" : "HakiOS thyme usbmux test";
 		}
 		unsigned length = (unsigned)strlen(string);
 		dma.reply[0] = (uint8_t)(length * 2 + 2);
@@ -788,9 +777,7 @@ end_transfer(void)
 static bool
 reset_link(void)
 {
-	if (is_usbmux_profile()) {
-		reset_mux();
-	}
+	reset_mux();
 	pending_configuration = -1;
 	configuration = 0;
 	configured = 0;
@@ -938,7 +925,7 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 	if (stage != USB_RUNNING) {
 		return;
 	}
-	if (is_usbmux_profile() && !lockdown_registered) {
+	if (!lockdown_registered) {
 		vnode_t root = vfs_rootvnode();
 		if (root != NULL) {
 			vnode_put(root);
@@ -957,7 +944,7 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 	if (os_atomic_xchg(&reconnect_requested, 0, acquire)) {
 		/* Readers keep their daemon open through a software reattach. */
 		quiesce_controller(USB_RECONNECTING);
-		if (is_usbmux_profile()) reset_mux();
+		reset_mux();
 		if (!(hw_status & DSTS_HALTED)) {
 			os_atomic_store(&stage, USB_FAILED, relaxed);
 			return;
@@ -990,7 +977,7 @@ poll_events(__unused thread_call_param_t first, __unused thread_call_param_t sec
 				return;
 			}
 		}
-		if (is_usbmux_profile() && !poll_mux_reply()) {
+		if (!poll_mux_reply()) {
 			hakios_thyme_usb_quiesce();
 			os_atomic_store(&stage, USB_FAILED, relaxed);
 			return;
@@ -1074,7 +1061,7 @@ thyme_usb_start(void)
 	unsigned size;
 	uint32_t enable = 0;
 	if (!PE_parse_boot_argn("usb_gadget", &enable, sizeof(enable)) ||
-	    (enable != 1 && enable != 2 && enable != 3) ||
+	    (enable != 2 && enable != 3) ||
 	    SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
 	    SecureDTGetProperty(chosen, "hakios-usb-handoff", &handoff, &size) != kSuccess ||
 	    size != sizeof(uint32_t) || *(const uint32_t *)handoff != 1) {

@@ -165,8 +165,8 @@ case "$1" in
             *":1") exit 26 ;;
         esac
         case " $XL_CMDLINE :$TEST_USB_GADGET" in
-            *" usb_gadget=1 "*:1) ;;
             *" usb_gadget=2 "*:2) ;;
+            *" usb_gadget=3 "*:3) ;;
             *" usb_gadget="*) exit 1 ;;
             *:0) ;;
             *) exit 1 ;;
@@ -613,12 +613,15 @@ esac
         self.assertIn("USB handoff run failed", failed.stderr)
 
     def test_usb_gadget_requires_handoff(self):
-        refused = self.soak(SOAK_USB_GADGET="1")
+        removed = self.soak(SOAK_USB_HANDOFF="1", TEST_USB_HANDOFF="1", SOAK_USB_GADGET="1")
+        self.assertNotEqual(removed.returncode, 0)
+        self.assertIn("must be 0, 2 or 3", removed.stderr)
+        refused = self.soak(SOAK_USB_GADGET="3")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("requires SOAK_USB_HANDOFF=1", refused.stderr)
         self.assertFalse((self.root / "uploaded").exists())
         result = self.soak(SOAK_USB_HANDOFF="1", TEST_USB_HANDOFF="1",
-                           SOAK_USB_GADGET="1", TEST_USB_GADGET="1")
+                           SOAK_USB_GADGET="3", TEST_USB_GADGET="3")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_usbmux_profile_requires_handoff(self):
