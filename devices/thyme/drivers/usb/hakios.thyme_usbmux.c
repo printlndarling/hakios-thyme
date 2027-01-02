@@ -160,7 +160,7 @@ thyme_usbmux_submit(const struct thyme_lockdown_message *message, unsigned lengt
 	const uint32_t service_offers = THYME_LOCKDOWN_OFFER_DIAGNOSTICS | THYME_LOCKDOWN_OFFER_AFC |
 	    THYME_LOCKDOWN_OFFER_INSTALLATION | THYME_LOCKDOWN_OFFER_SCREENSHOT |
 	    THYME_LOCKDOWN_OFFER_SYSLOG | THYME_LOCKDOWN_OFFER_NP |
-	    THYME_LOCKDOWN_OFFER_SBS;
+	    THYME_LOCKDOWN_OFFER_SBS | THYME_LOCKDOWN_OFFER_HOUSE_ARREST;
 	const uint32_t controls = THYME_LOCKDOWN_START_TLS | service_offers | THYME_LOCKDOWN_ABORT | THYME_LOCKDOWN_MORE;
 	uint32_t action = message->transaction & controls;
 	if (!connection || !request_read || response_ready || length > sizeof(connection->response) ||
@@ -350,6 +350,7 @@ offer_for_port(uint16_t port)
 	case THYME_SYSLOG_PORT: return THYME_LOCKDOWN_OFFER_SYSLOG;
 	case THYME_NP_PORT: return THYME_LOCKDOWN_OFFER_NP;
 	case THYME_SBS_PORT: return THYME_LOCKDOWN_OFFER_SBS;
+	case THYME_HOUSE_ARREST_PORT: return THYME_LOCKDOWN_OFFER_HOUSE_ARREST;
 	default: return 0;
 	}
 }
@@ -365,6 +366,7 @@ type_for_port(uint16_t port)
 	case THYME_SYSLOG_PORT: return THYME_LOCKDOWN_SYSLOG;
 	case THYME_NP_PORT: return THYME_LOCKDOWN_NP;
 	case THYME_SBS_PORT: return THYME_LOCKDOWN_SBS;
+	case THYME_HOUSE_ARREST_PORT: return THYME_LOCKDOWN_HOUSE_ARREST;
 	default: return 0;
 	}
 }
@@ -397,7 +399,7 @@ open_stream(uint16_t source, uint16_t dest, uint32_t seq, uint8_t *reply)
 static void
 request_daemon(struct mux_connection *connection, uint32_t flags)
 {
-	next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_OFFER_SBS - 1);
+	next_transaction = (next_transaction + 1) & (THYME_LOCKDOWN_OFFER_HOUSE_ARREST - 1);
 	connection->transaction = next_transaction | flags | type_for_port(connection->local_port) |
 	    (connection->tls_stream ? THYME_LOCKDOWN_TLS_RECORD : 0);
 	pending = connection;

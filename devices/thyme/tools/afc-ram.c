@@ -90,9 +90,33 @@ afc_ram_close(struct afc_ram *afc)
 }
 
 bool
+afc_ram_open_dir(struct afc_ram *afc, const char *path)
+{
+	afc_ram_close(afc);
+	if (!path || !path[0]) return false;
+	int root = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (root < 0) return false;
+	if (!on_ramfs(root)) {
+		close(root);
+		return false;
+	}
+	afc->root = root;
+	return true;
+}
+
+bool
 afc_ram_open(struct afc_ram *afc)
 {
 	afc_ram_close(afc);
+	/* On persistent UFS (HFSX /private/var), expose /private/var/mobile/Media like stock iOS. */
+	int media = open("/private/var/mobile/Media", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (media >= 0) {
+		if (is_hfs(media)) {
+			afc->root = media;
+			return true;
+		}
+		close(media);
+	}
 	int parent = open("/private/var/tmp", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	if (parent < 0) return false;
 	int root = -1;

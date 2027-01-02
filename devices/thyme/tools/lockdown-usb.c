@@ -343,7 +343,7 @@ struct service_offer {
 	time_t deadline;
 };
 
-enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SCREENSHOT_OFFER, SYSLOG_OFFER, NP_OFFER, SBS_OFFER, SERVICE_OFFERS };
+enum { DIAGNOSTICS_OFFER, AFC_OFFER, INSTALLATION_OFFER, SCREENSHOT_OFFER, SYSLOG_OFFER, NP_OFFER, SBS_OFFER, HOUSE_ARREST_OFFER, SERVICE_OFFERS };
 
 static unsigned
 service_index(int port)
@@ -355,6 +355,7 @@ service_index(int port)
 	case THYME_SYSLOG_PORT: return SYSLOG_OFFER;
 	case THYME_NP_PORT: return NP_OFFER;
 	case THYME_SBS_PORT: return SBS_OFFER;
+	case THYME_HOUSE_ARREST_PORT: return HOUSE_ARREST_OFFER;
 	default: return DIAGNOSTICS_OFFER;
 	}
 }
@@ -667,7 +668,8 @@ dispatch(CFDictionaryRef request, CFMutableDictionaryRef reply, CFDictionaryRef 
 		    service && CFEqual(service, CFSTR("com.apple.mobile.screenshotr")) ? THYME_SCREENSHOT_PORT :
 		    service && CFEqual(service, CFSTR("com.apple.syslog_relay")) ? THYME_SYSLOG_PORT :
 		    service && CFEqual(service, CFSTR("com.apple.mobile.notification_proxy")) ? THYME_NP_PORT :
-		    service && CFEqual(service, CFSTR("com.apple.springboardservices")) ? THYME_SBS_PORT : 0;
+		    service && CFEqual(service, CFSTR("com.apple.springboardservices")) ? THYME_SBS_PORT :
+		    service && CFEqual(service, CFSTR("com.apple.mobile.house_arrest")) ? THYME_HOUSE_ARREST_PORT : 0;
 		if (!encrypted) {
 			CFDictionarySetValue(reply, CFSTR("Error"), CFSTR("SessionInactive"));
 		} else if (!port || (port == THYME_SCREENSHOT_PORT && !screenshot_enabled()) ||
@@ -807,7 +809,8 @@ frame_reply(const uint8_t *payload, size_t length, uint8_t *output, size_t capac
 			    port == THYME_SCREENSHOT_PORT ? THYME_LOCKDOWN_OFFER_SCREENSHOT :
 			    port == THYME_SYSLOG_PORT ? THYME_LOCKDOWN_OFFER_SYSLOG :
 			    port == THYME_NP_PORT ? THYME_LOCKDOWN_OFFER_NP :
-			    port == THYME_SBS_PORT ? THYME_LOCKDOWN_OFFER_SBS : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
+			    port == THYME_SBS_PORT ? THYME_LOCKDOWN_OFFER_SBS :
+			    port == THYME_HOUSE_ARREST_PORT ? THYME_LOCKDOWN_OFFER_HOUSE_ARREST : THYME_LOCKDOWN_OFFER_DIAGNOSTICS;
 		}
 	}
 	if (list) CFRelease(list);
@@ -852,9 +855,12 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 	struct lockdown_tls *tls = &stream->tls;
 	struct afc_ram *afc = &stream->afc;
 	bool file_service = (message->transaction & THYME_LOCKDOWN_AFC) != 0;
+	bool house_arrest = (message->transaction & THYME_LOCKDOWN_HOUSE_ARREST) != 0;
 	bool screen_service = (message->transaction & THYME_LOCKDOWN_SCREENSHOT) != 0;
 	bool log_service = (message->transaction & THYME_LOCKDOWN_SYSLOG) != 0;
-	int port = file_service ? THYME_AFC_PORT : screen_service ? THYME_SCREENSHOT_PORT :
+	int port = file_service ? THYME_AFC_PORT :
+	    house_arrest ? THYME_HOUSE_ARREST_PORT :
+	    screen_service ? THYME_SCREENSHOT_PORT :
 	    log_service ? THYME_SYSLOG_PORT : message->transaction & THYME_LOCKDOWN_DIAGNOSTICS ? THYME_DIAGNOSTICS_PORT :
 	    message->transaction & THYME_LOCKDOWN_INSTALLATION ? THYME_INSTALLATION_PORT :
 	    message->transaction & THYME_LOCKDOWN_NP ? THYME_NP_PORT :
@@ -896,10 +902,12 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 		}
 		if (!keep) SSL_shutdown(tls->connection);
 	}
-	size_t header = file_service ? AFC_HEADER_SIZE : sizeof(uint32_t);
-	while (keep && !log_service && tls->plaintext_length >= header) {
+	for (;;) {
+		bool afc_active = file_service || (house_arrest && afc->root >= 0);
+		size_t header = afc_active ? AFC_HEADER_SIZE : sizeof(uint32_t);
+		if (!(keep && !log_service && tls->plaintext_length >= header)) break;
 		size_t frame_size = 0;
-		if (file_service) {
+		if (afc_active) {
 			frame_size = afc_request_size(tls->plaintext);
 		} else {
 			size_t size;
@@ -911,7 +919,7 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 			break;
 		}
 		if (tls->plaintext_length < frame_size) break;
-		if ((file_service || screen_service) && lockdown_tls_pending(tls) >= sizeof(message->data)) {
+		if ((afc_active || screen_service) && lockdown_tls_pending(tls) >= sizeof(message->data)) {
 			deferred = true;
 			break;
 		}
@@ -921,15 +929,55 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 			CFDataRef reply = screenshot_reply(&stream->screenshot, tls->plaintext + header,
 			    frame_size - header, &stop);
 			keep = stop || write_tls_plist(tls, reply);
+		} else if (house_arrest && !afc_active) {
+			CFDataRef xml = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, tls->plaintext + header,
+			    (CFIndex)(frame_size - header), kCFAllocatorNull);
+			CFPropertyListRef parsed = xml ? CFPropertyListCreateWithData(kCFAllocatorDefault, xml, 0, NULL, NULL) : NULL;
+			if (xml) CFRelease(xml);
+			CFMutableDictionaryRef reply_dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 2,
+			    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+			bool ok = false;
+			if (parsed && CFGetTypeID(parsed) == CFDictionaryGetTypeID() && reply_dict) {
+				CFDictionaryRef req = (CFDictionaryRef)parsed;
+				CFTypeRef cmd = CFDictionaryGetValue(req, CFSTR("Command"));
+				CFTypeRef ident = CFDictionaryGetValue(req, CFSTR("Identifier"));
+				char bid[256] = "", cpath[1024] = "";
+				if (cmd && CFGetTypeID(cmd) == CFStringGetTypeID() &&
+				    ident && CFGetTypeID(ident) == CFStringGetTypeID() &&
+				    CFStringGetCString((CFStringRef)ident, bid, sizeof(bid), kCFStringEncodingUTF8)) {
+					bool docs_only = CFEqual(cmd, CFSTR("VendDocuments"));
+					bool container = CFEqual(cmd, CFSTR("VendContainer"));
+					if ((docs_only || container) &&
+					    installation_app_container(bid, docs_only, cpath, sizeof(cpath)) &&
+					    afc_ram_open_dir(afc, cpath)) {
+						ok = true;
+					}
+				}
+			}
+			if (parsed) CFRelease(parsed);
+			if (reply_dict) {
+				if (ok) {
+					CFDictionarySetValue(reply_dict, CFSTR("Status"), CFSTR("Complete"));
+				} else {
+					CFDictionarySetValue(reply_dict, CFSTR("Error"), CFSTR("ApplicationLookupFailed"));
+					stop = true;
+				}
+				CFDataRef out_xml = CFPropertyListCreateData(kCFAllocatorDefault, reply_dict,
+				    kCFPropertyListXMLFormat_v1_0, 0, NULL);
+				CFRelease(reply_dict);
+				keep = out_xml && write_tls_plist(tls, out_xml);
+			} else {
+				keep = false;
+			}
 		} else {
-			size_t reply_capacity = file_service ? afc_reply_capacity(tls->plaintext, frame_size) : sizeof(message->data);
+			size_t reply_capacity = afc_active ? afc_reply_capacity(tls->plaintext, frame_size) : sizeof(message->data);
 			uint8_t *output = reply_capacity > sizeof(message->data) ? malloc(reply_capacity) : message->data;
 			if (!output) {
 				keep = false;
 				break;
 			}
 			size_t reply;
-			if (file_service) {
+			if (afc_active) {
 				reply = afc_ram_reply(afc, tls->plaintext, frame_size, output, reply_capacity);
 			} else {
 				reply = frame_reply(tls->plaintext + header, frame_size - header, output,

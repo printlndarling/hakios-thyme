@@ -34,6 +34,7 @@ extern char **environ;
 @property(readonly) NSString *applicationIdentifier;
 @property(readonly) NSString *applicationType;
 @property(readonly) NSURL *bundleURL;
+@property(readonly) NSURL *dataContainerURL;
 - (NSString *)localizedNameForContext:(id)context;
 @end
 
@@ -77,6 +78,9 @@ app_record(LSApplicationProxy *app, NSString *identifier, NSString *type, NSArra
 		if (name) record[@"CFBundleDisplayName"] = name;
 	}
 	if (type) record[@"ApplicationType"] = type;
+	if ([info[@"UIFileSharingEnabled"] isKindOfClass:NSNumber.class]) {
+		record[@"UIFileSharingEnabled"] = info[@"UIFileSharingEnabled"];
+	}
 	record[@"Path"] = path;
 	if (!attributes) return record;
 
@@ -583,6 +587,13 @@ install_reply(NSDictionary *request, uint8_t *output, size_t capacity)
 	const char *cstaged = staged.fileSystemRepresentation;
 
 	struct stat st;
+	if (lstat(cstaged, &st) != 0) {
+		NSString *media_staged = [NSString stringWithFormat:@"/private/var/mobile/Media/%@", rel];
+		if (lstat(media_staged.fileSystemRepresentation, &st) == 0) {
+			staged = media_staged;
+			cstaged = staged.fileSystemRepresentation;
+		}
+	}
 	NSString *app_path = nil;
 	if (lstat(cstaged, &st) == 0 && S_ISDIR(st.st_mode)) {
 		app_path = stage_app_directory(staged);
@@ -710,4 +721,36 @@ installation_inventory_reply(CFDictionaryRef request, uint8_t *output, size_t ca
 			return reply_error(@"LookupFailed", output, capacity);
 		}
 	}
+}
+
+bool
+installation_app_container(const char *bundle_id, bool documents_only, char *out_path, size_t out_size)
+{
+	if (!bundle_id || !bundle_id[0] || !out_path || out_size < 2) return false;
+	@autoreleasepool {
+		@try {
+			NSString *target = [NSString stringWithUTF8String:bundle_id];
+			if (!target) return false;
+			for (LSApplicationProxy *app in installed_applications()) {
+				if (![app respondsToSelector:@selector(applicationIdentifier)]) continue;
+				NSString *identifier = app.applicationIdentifier;
+				if (!identifier || ![identifier isEqualToString:target]) continue;
+				if (![app respondsToSelector:@selector(dataContainerURL)]) return false;
+				NSURL *url = app.dataContainerURL;
+				if (!url || !url.isFileURL) return false;
+				NSString *path = url.path;
+				if (documents_only) {
+					path = [path stringByAppendingPathComponent:@"Documents"];
+					mkdir(path.fileSystemRepresentation, 0755);
+				}
+				const char *cpath = path.fileSystemRepresentation;
+				if (!cpath || strlen(cpath) >= out_size) return false;
+				strlcpy(out_path, cpath, out_size);
+				return true;
+			}
+		} @catch (NSException *exception) {
+			(void)exception;
+		}
+	}
+	return false;
 }
