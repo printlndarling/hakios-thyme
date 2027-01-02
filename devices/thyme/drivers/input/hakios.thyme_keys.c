@@ -3116,17 +3116,17 @@ struct venus_dev_decode_req {
 #define VENUS_EVENT_SEQ_CHANGED         0x1000003u
 #define VENUS_BUF_FLAG_EOS              0x1u
 
-#define VENUS_DEV_POOL_SIZE             0x02000000u /* 32 MB */
-#define VENUS_DEV_L3_TABLES             16u
+#define VENUS_DEV_POOL_SIZE             0x04000000u /* 64 MB */
+#define VENUS_DEV_L3_TABLES             32u
 #define VENUS_DEV_L3_BYTES              round_page(VENUS_DEV_L3_TABLES * 4096UL)
-#define VENUS_DEV_IN_OFF                0x00c00000u
+#define VENUS_DEV_IN_OFF                0x01800000u /* 23 MB internal [1..24 MB) */
 #define VENUS_DEV_IN_SLOT_SZ            0x00100000u /* 1 MB */
 #define VENUS_DEV_IN_SLOTS              2u
-#define VENUS_DEV_DPB_OFF               0x00e00000u
-#define VENUS_DEV_DPB_MAX_BYTES         0x00a00000u /* 10 MB */
+#define VENUS_DEV_DPB_OFF               0x01a00000u
+#define VENUS_DEV_DPB_MAX_BYTES         0x01600000u /* 22 MB */
 #define VENUS_DEV_DPB_SLOTS             12u
-#define VENUS_DEV_OPB_OFF               0x01800000u
-#define VENUS_DEV_OPB_MAX_BYTES         0x00800000u /* 8 MB */
+#define VENUS_DEV_OPB_OFF               0x03000000u
+#define VENUS_DEV_OPB_MAX_BYTES         0x01000000u /* 16 MB */
 #define VENUS_DEV_OPB_SLOTS             8u
 
 struct venus_dev_ctx {
@@ -3736,7 +3736,7 @@ vdev_open_session_locked(struct venus_dev_open_req *req)
 			for (uint32_t bi = 0; bi < cnt; bi++) {
 				uint32_t alloc_sz = (bsize + 0xfffu) & ~0xfffu;
 				if (next_off + alloc_sz > VENUS_DEV_IN_OFF) {
-					vdev_teardown_locked(); return ENOMEM;
+					vdev_session_close_locked(); return ENOMEM;
 				}
 				uint32_t iova = VENUS_IOVA_BASE + next_off;
 				next_off += alloc_sz;
@@ -3759,7 +3759,7 @@ vdev_open_session_locked(struct venus_dev_open_req *req)
 			for (uint32_t bi = 0; bi < cnt; bi++) {
 				uint32_t alloc_sz = (bsize + 0xfffu) & ~0xfffu;
 				if (next_off + alloc_sz > VENUS_DEV_IN_OFF) {
-					vdev_teardown_locked(); return ENOMEM;
+					vdev_session_close_locked(); return ENOMEM;
 				}
 				uint32_t iova = VENUS_IOVA_BASE + next_off;
 				next_off += alloc_sz;
