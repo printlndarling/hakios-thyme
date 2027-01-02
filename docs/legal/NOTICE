@@ -46,3 +46,7 @@ Fetched at build time, never committed:
   runtime has obligations, which are "to verify" before any distribution (THIRD_PARTY_LICENSES.md, COMPLIANCE.md).
 - QuartzCore's default.metallib for the window server's Metal (tools/ca-metallib.py): Apple's; what you supply from your own Mac or IPSW,
   on your machine, never committed.
+- redwood_nacd (userland/src/redwood_nacd.mm, userland/src/rw_apns_crypto.h): ported from GIT-LINCC/nx789j-hakios-ios26
+  (GPL-3.0-or-later), inspired by tiann/iauth (GPL-3.0-or-later). Its build-time static dependencies are fetched by
+  tools/mk-nacd-deps.sh at pinned revisions and never committed: Unicorn Engine 2.1.1 (GPL-2.0-or-later) and
+  WindySha/iOSStore (MIT).

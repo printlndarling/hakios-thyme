@@ -551,6 +551,16 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 				$DYN -dynamiclib -install_name /redwood/lib/libhakios.anisette.dylib -framework Foundation -framework Security -lobjc -fobjc-arc -Wall -Wextra \
 					-o obj/libhakios.anisette.dylib src/inject_anisette.m
 			fi
+			NAC_DEPS=${NAC_DEPS:-$HOME/hakios-build/nacd-deps}
+			if [ -s "$NAC_DEPS/lib/libunicorn_arm64.a" ] && [ -s "$NAC_DEPS/lib/libipa_nac_ios.a" ]; then
+				${DYN/xnu-clang/xnu-clang++} -miphoneos-version-min=16.5 -std=c++20 -O2 -fobjc-arc \
+					-I"$NAC_DEPS/iOSStore/app/src/main/cpp" -isystem "$NAC_DEPS/include" -Isrc \
+					src/redwood_nacd.mm \
+					"$NAC_DEPS/lib/libipa_nac_ios.a" "$NAC_DEPS/lib/libunicorn_arm64.a" \
+					-framework Foundation -framework Security -lz -lcompression -lpthread \
+					-o obj/redwood_nacd
+				if [ -n "${LDID:-}" ]; then "$LDID" -S obj/redwood_nacd; fi
+			fi
 		fi
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -framework CoreFoundation -lobjc \
@@ -868,6 +878,12 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			printf 'f\t755\t0\t0\t/private/var/hakios/bin/redwood_anisetted\t/var/hakios/bin/redwood_anisetted\n' >> root/etc/var.skel
 			printf 'f\t644\t0\t0\t/private/var/hakios_sapd/anisette_url.txt\t/var/hakios_sapd/anisette_url.txt\n' >> root/etc/var.skel
 		fi
+		if [ -f obj/redwood_nacd ] && [ "${SLIM_VAR_LIBS:-}" != 1 ]; then
+			mkdir -p root/var/hakios/bin
+			cp obj/redwood_nacd root/var/hakios/bin/redwood_nacd
+			chmod 755 root/var/hakios/bin/redwood_nacd
+			printf 'f\t755\t0\t0\t/private/var/hakios/bin/redwood_nacd\t/var/hakios/bin/redwood_nacd\n' >> root/etc/var.skel
+		fi
 	fi
 	# the third-party install helper (rc.jobs.apptest5): a list line cannot carry ">> FILE 2>&1",
 	# and the /var/jb graft's links have to be replaced by real files before an app can exec
@@ -922,6 +938,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		install -m 0644 com.hakios.sapd.plist root/LaunchDaemons/
 		if [ -f obj/redwood_anisetted ]; then
 			install -m 0644 com.hakios.anisetted.plist root/LaunchDaemons/
+		fi
+		if [ -f obj/redwood_nacd ]; then
+			install -m 0644 com.hakios.nacd.plist root/LaunchDaemons/
 		fi
 	fi
 	VOLUME=""

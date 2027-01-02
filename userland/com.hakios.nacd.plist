@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnablePressuredExit</key>
+	<false/>
+	<key>ExitTimeOut</key>
+	<integer>3</integer>
+	<key>KeepAlive</key>
+	<dict>
+		<key>PathState</key>
+		<dict>
+			<key>/private/var/hakios_sapd/anisette_url.txt</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>Label</key>
+	<string>com.hakios.nacd</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/private/var/hakios/bin/redwood_nacd</string>
+		<string>--state-dir</string>
+		<string>/private/var/hakios_sapd/nac</string>
+		<string>--port</string>
+		<string>19836</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/private/var/nacd.log</string>
+	<key>StandardOutPath</key>
+	<string>/private/var/nacd.log</string>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>UserName</key>
+	<string>root</string>
+</dict>
+</plist>

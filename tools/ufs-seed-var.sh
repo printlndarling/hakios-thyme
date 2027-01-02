@@ -120,6 +120,7 @@ stream_dir "$ROOT/jb/root/var/jb" "/private/var/hakios/jb" "jb/root/var/jb"
 stream_file "$ROOT/userland/obj/libOSMesa.8.dylib" "/private/var/hakios/lib/libOSMesa.8.dylib" "0755" "libOSMesa.8.dylib"
 stream_file "$ROOT/userland/obj/HakiosMetal" "/private/var/hakios/lib/HakiosMetal" "0755" "HakiosMetal"
 stream_file "$ROOT/userland/trollstore/tsldid/ldid" "/private/var/hakios/lib/ldid" "0755" "ldid"
+stream_file "$ROOT/userland/obj/redwood_nacd" "/private/var/hakios/bin/redwood_nacd" "0755" "redwood_nacd"
 stream_glob() {
 	local src_dir="$1"
 	local pattern="$2"

@@ -38,6 +38,7 @@
 #define HAKIOS_ANISETTE_STORE_REPROV_URL "http://127.0.0.1:6969/store?reprovision=1"
 #define HAKIOS_ANISETTE_KBSYNC_URL    "http://127.0.0.1:6969/kbsync"
 #define HAKIOS_SAPD_SIGN_URL          "http://127.0.0.1:8099/sign"
+#define HAKIOS_NACD_SIGN_URL          "http://127.0.0.1:19836/absinthe-sign"
 #define HAKIOS_STORE_XTOKEN_PATH      "/private/var/tmp/hakios_store_xtoken"
 #define HAKIOS_ANISETTE_DEFAULT_RINFO 17106176ULL
 #define HAKIOS_ANISETTE_GSA_UA        "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
@@ -3170,6 +3171,19 @@ hook_aias_did_data(id self, SEL _cmd, id session, id dataTask, NSData *data)
 
 /* --- akd GSA header+cpd alignment & accountsd /auth/v1/native/fast rewrite --- */
 
+static bool
+is_icloud_setup_host(NSString *host)
+{
+	if (host == nil) {
+		return false;
+	}
+	NSString *lh = host.lowercaseString;
+	return [lh isEqualToString:@"setup.icloud.com"] ||
+	    [lh isEqualToString:@"setup.icloud.com.cn"] ||
+	    [lh hasSuffix:@"-setup.icloud.com"] ||
+	    [lh hasSuffix:@"-setup.icloud.com.cn"];
+}
+
 static NSURLRequest *
 rewrite_outbound_request(NSURLRequest *req)
 {
@@ -3335,7 +3349,7 @@ rewrite_outbound_request(NSURLRequest *req)
 	}
 
 	if ((g_is_accountsd || g_is_preferences) &&
-	    [host.lowercaseString isEqualToString:@"setup.icloud.com"] &&
+	    is_icloud_setup_host(host) &&
 	    ([path isEqualToString:@"/setup/iosbuddy/loginDelegates"] ||
 	     [path isEqualToString:@"/setup/signin/v2/login"])) {
 		NSDictionary *raw = fetch_anisette_dict();
@@ -3356,7 +3370,7 @@ rewrite_outbound_request(NSURLRequest *req)
 			[mreq setValue:md[@"X-Apple-I-MD"] forHTTPHeaderField:@"X-Apple-I-MD"];
 			[mreq setValue:md[@"X-Apple-I-MD-M"] forHTTPHeaderField:@"X-Apple-I-MD-M"];
 			[mreq setValue:md[@"X-Apple-I-MD-RINFO"] forHTTPHeaderField:@"X-Apple-I-MD-RINFO"];
-			say("hakios: anisette[%s]: aligned setup.icloud.com%s\n", getprogname(), path.UTF8String);
+			say("hakios: anisette[%s]: aligned %s%s\n", getprogname(), host.UTF8String, path.UTF8String);
 			return mreq;
 		}
 		return req;
@@ -3528,6 +3542,43 @@ hook_dt_cb(id self, SEL _cmd, NSURLRequest *req, void (^cb)(NSData *, NSURLRespo
 				origCb(data, resp, err);
 			});
 		}
+		if ((g_is_accountsd || g_is_preferences) && is_icloud_setup_host(eff.URL.host)) {
+			NSString *h = eff.URL.host ?: @"?";
+			NSString *path = eff.URL.path ?: @"?";
+			void (^origCb)(NSData *, NSURLResponse *, NSError *) = [cb copy];
+			return g_orig_dt_cb(self, _cmd, eff, ^(NSData *data, NSURLResponse *resp, NSError *err) {
+				long st = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
+				const char *edom = err && err.domain ? err.domain.UTF8String : "-";
+				long ecode = err ? (long)err.code : 0L;
+				char extra[256];
+				extra[0] = '\0';
+				if (data.length > 0 && data.length < 32768) {
+					id parsed = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil];
+					if (![parsed isKindOfClass:[NSDictionary class]]) {
+						parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+					}
+					if ([parsed isKindOfClass:[NSDictionary class]]) {
+						NSDictionary *d = (NSDictionary *)parsed;
+						NSArray *safeKeys = @[@"status", @"status-message", @"error", @"title", @"message"];
+						size_t pos = 0;
+						for (NSString *k in safeKeys) {
+							id v = d[k];
+							if (v == nil) continue;
+							NSString *vs = [v description];
+							if (vs.length == 0 || [vs containsString:@"@"]) continue;
+							int n = snprintf(extra + pos, sizeof(extra) - pos, " %s=%.64s",
+							    k.UTF8String, vs.UTF8String);
+							if (n <= 0 || (size_t)n >= sizeof(extra) - pos) break;
+							pos += (size_t)n;
+						}
+					}
+				}
+				say("hakios: anisette[%s]: icloud resp %s%s http=%ld bytes=%lu err=%s:%ld%s\n",
+				    getprogname(), h.UTF8String, path.UTF8String, st,
+				    (unsigned long)data.length, edom, ecode, extra);
+				origCb(data, resp, err);
+			});
+		}
 		if (g_is_store_auth && [eff.URL.host.lowercaseString isEqualToString:@"auth.itunes.apple.com"]) {
 			NSString *path = eff.URL.path ?: @"?";
 			void (^origCb)(NSData *, NSURLResponse *, NSError *) = [cb copy];
@@ -3558,6 +3609,89 @@ hook_dt(id self, SEL _cmd, NSURLRequest *req)
 }
 
 /* --- Hook installer --- */
+
+static NSData *
+fetch_nac_signature(NSData *body)
+{
+	if (g_in_fetch || body == nil || body.length == 0) {
+		return nil;
+	}
+	g_in_fetch = 1;
+
+	NSURL *url = [NSURL URLWithString:@HAKIOS_NACD_SIGN_URL];
+	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+	                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+	                                               timeoutInterval:30.0];
+	req.HTTPMethod = @"POST";
+	[req setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+	req.HTTPBody = body;
+
+	__block NSData *result = nil;
+	__block long status = 0;
+	__block NSError *reqErr = nil;
+	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+
+	NSURLSessionDataTask *task = [anisette_session() dataTaskWithRequest:req
+	    completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+		    if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			    status = ((NSHTTPURLResponse *)resp).statusCode;
+		    }
+		    reqErr = err;
+		    if (status == 200 && data.length > 0) {
+			    result = data;
+		    }
+		    dispatch_semaphore_signal(sem);
+	    }];
+	[task resume];
+	long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 32 * NSEC_PER_SEC));
+	g_in_fetch = 0;
+
+	if (waited != 0) {
+		[task cancel];
+		say("hakios: anisette[%s]: nac-sign timeout\n", getprogname());
+		return nil;
+	}
+	if (result == nil) {
+		say("hakios: anisette[%s]: nac-sign failed status=%ld err=%ld\n",
+		    getprogname(), status, reqErr ? (long)reqErr.code : 0L);
+	}
+	return result;
+}
+
+static void (*g_orig_aa_absinthe)(id, SEL, NSData *, void (^)(NSData *, NSError *));
+static void
+hook_aa_absinthe_sig(id self, SEL _cmd, NSData *data, void (^completion)(NSData *, NSError *))
+{
+	if ((g_is_preferences || g_is_accountsd) && completion != nil &&
+	    [data isKindOfClass:[NSData class]] && data.length > 0 && data.length <= (1024u * 1024u)) {
+		void (^cb)(NSData *, NSError *) = [completion copy];
+		NSData *bodyCopy = [data copy];
+		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+			@autoreleasepool {
+				NSData *sig = fetch_nac_signature(bodyCopy);
+				if (sig != nil) {
+					say("hakios: anisette[%s]: AAAbsintheSigner bridge OK (in=%lu out=%lu)\n",
+					    getprogname(), (unsigned long)bodyCopy.length, (unsigned long)sig.length);
+					cb(sig, nil);
+					return;
+				}
+				say("hakios: anisette[%s]: AAAbsintheSigner bridge fallback (in=%lu)\n",
+				    getprogname(), (unsigned long)bodyCopy.length);
+				if (g_orig_aa_absinthe != NULL) {
+					g_orig_aa_absinthe(self, _cmd, bodyCopy, cb);
+				} else {
+					cb(nil, nil);
+				}
+			}
+		});
+		return;
+	}
+	if (g_orig_aa_absinthe != NULL) {
+		g_orig_aa_absinthe(self, _cmd, data, completion);
+	} else if (completion != nil) {
+		completion(nil, nil);
+	}
+}
 
 static int g_hook_svc_fetch;
 static int g_hook_svc_legacy;
@@ -3599,6 +3733,7 @@ static int g_hook_amsmprom_cfinish_log;
 static int g_hook_ak_auth_ctx;
 static int g_hook_nsurl_cb;
 static int g_hook_nsurl;
+static int g_hook_aa_absinthe;
 
 static void
 swizzle_once(int *flag, Class cls, const char *selName, bool isClass, IMP repl, IMP *origOut, const char *tag)
@@ -3690,6 +3825,12 @@ try_install_hooks(void)
 		    false, (IMP)hook_dt_cb, (IMP *)&g_orig_dt_cb, "NSURLSession dataTaskWithRequest:cb:");
 		swizzle_once(&g_hook_nsurl, sess, "dataTaskWithRequest:",
 		    false, (IMP)hook_dt, (IMP *)&g_orig_dt, "NSURLSession dataTaskWithRequest:");
+	}
+
+	if (g_is_preferences || g_is_accountsd) {
+		Class absCls = objc_getClass("AAAbsintheSigner");
+		swizzle_once(&g_hook_aa_absinthe, absCls, "signatureForData:completion:",
+		    false, (IMP)hook_aa_absinthe_sig, (IMP *)&g_orig_aa_absinthe, "AAAbsintheSigner.signatureForData:");
 	}
 
 	Class ctrl = objc_getClass("AKAnisetteProvisioningController");

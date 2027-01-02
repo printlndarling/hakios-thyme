@@ -25,6 +25,7 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 | Qualcomm/Xiaomi UEFI driver binaries | `devices/redwood/uefi/files/Binaries/` | Qualcomm / Xiaomi (from device `xbl.img`) | vendor's — **to verify** | needed only to rebuild UEFI; removable, re-extract with UEFIReader |
 | FocalTech touch firmware header | `drivers/input/hakios.focaltech_fw.h` | FocalTech (device firmware blob) | vendor's — **to verify** | candidate to move to pull-from-device |
 | Apple host headers (build only) | `xnu-deps/hostinc/mach-o/`, `.../mach/` | Apple (open-source cctools/xnu headers) | APSL 2.0 | host-side Mach-O headers for the cross build |
+| Zero-VM NAC daemon (`redwood_nacd`) | `userland/src/redwood_nacd.mm`, `userland/src/rw_apns_crypto.h`, `userland/com.hakios.nacd.plist` | [GIT-LINCC/nx789j-hakios-ios26](https://github.com/GIT-LINCC/nx789j-hakios-ios26) (inspired by [tiann/iauth](https://github.com/tiann/iauth)) | GPL-3.0-or-later | links Unicorn Engine 2.1.1 and WindySha/iOSStore fetched by `tools/mk-nacd-deps.sh` |
 | Pre-built kernel & user space | `prebuilt/` | built from this repo | APSL 2.0 / MIT (as source) | reproducible from source here |
 
 ## Fetched at build time, never committed
@@ -48,6 +49,8 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 | Procursus / Sileo packages | `tools/mk-jb.sh` | Procursus team | their own licenses |
 | ldid (arm64 binary, TrollStore's helper needs it) | `userland/trollstore/tsldid/ldid`, staged by `userland/build.sh` | Jay Freeman's ldid, Procursus build `v2.1.5-procursus7` | **to verify**: ldid is under GPL; the exact version of this Procursus build's licence needs reading and writing down here |
 | Phone firmware (GPU, Wi-Fi, DSP, modem, haptics, cameras) | `devices/redwood/pull-firmware.sh` | Qualcomm / Xiaomi | vendor's — user's own device |
+| Unicorn Engine 2.1.1 | `tools/mk-nacd-deps.sh`, pinned at `d568885d` | [unicorn-engine/unicorn](https://github.com/unicorn-engine/unicorn) | GPL-2.0-or-later | statically linked into `redwood_nacd` |
+| WindySha/iOSStore (NAC subset) | `tools/mk-nacd-deps.sh`, pinned at `9883225c` | [WindySha/iOSStore](https://github.com/WindySha/iOSStore) | MIT | statically linked into `redwood_nacd` |
 
 ## A binary built with `M2V=1`: to verify
 
